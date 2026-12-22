@@ -1,0 +1,265 @@
+# -*- coding: utf-8 -*-
+"""specs.json -> 通过 LayaAir IDE MCP 把节点树落成 .lh 皮肤，并做落盘校正 + IDE 校验。
+
+流程（每个画板/unit）:
+  1) ExecutePluginScript: scene.createNode 建树 -> scene.createPrefab(rootId, outDir, fileName) 落盘 -> 删临时根
+  2) fix: IDE 落盘时会把 Image 尺寸回退自然尺寸/useSourceSize 置 true、把 Box/List 宽高按场景重算、
+          半像素取整、Root 改名 —— 这里按 spec 逐节点写回期望值（幂等）
+  3) Laya_RefreshAssetDatabase + Laya_ValidateLayaAsset 校验
+
+前提: LayaAir IDE 3.3+ 已打开目标项目并启用 AI/MCP 服务（127.0.0.1:18090）。
+
+用法: python build_lh.py --specs <specs.json> --out-dir pages/activity/package/xxx [--only 1 2]
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.stdout.reconfigure(encoding="utf-8")
+from laya_mcp import LayaMcp, ping
+
+def _default_project():
+    """LayaAir 工程根目录：优先 $LAYA_PROJECT，其次从当前目录向上找含 assets/atlas 的目录。"""
+    p = os.environ.get("LAYA_PROJECT")
+    if p:
+        return p
+    cur = os.getcwd()
+    while True:
+        if os.path.isdir(os.path.join(cur, "assets", "atlas")):
+            return cur
+        nxt = os.path.dirname(cur)
+        if nxt == cur:
+            return os.getcwd()
+        cur = nxt
+
+
+DEFAULT_PROJECT = _default_project()
+CH = "_$child"
+
+EDITOR_CODE = r'''
+export async function main(args) {
+    const B = args;
+    const scene = Editor.sceneManager.activeScene;
+    const root = scene.rootNode2D;
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    async function make(spec, parent) {
+        let n = await scene.createNode(spec.type, spec.props, parent);
+        if (!n) throw new Error("createNode failed: " + JSON.stringify(spec.props && spec.props.name));
+        await scene.addNode(parent, n);
+        await scene.syncNode(n);
+        if (spec.children) {
+            for (const c of spec.children) await make(c, n);
+        }
+        return n;
+    }
+    let top;
+    try { top = await make(B.tree, root); }
+    catch (e) { return { error: "make: " + (e && e.stack || e) }; }
+    let saved;
+    try { saved = await scene.createPrefab(top.id, B.savePath, B.saveName); }
+    catch (e) { return { error: "createPrefab: " + (e && e.message || e) }; }
+    try { await scene.deleteNode(top); } catch (e) {}
+    return { ok: true, file: saved && saved.asset && saved.asset.file };
+}
+'''
+
+CLEANUP_CODE = r'''
+export async function main(args) {
+    const scene = Editor.sceneManager.activeScene;
+    const root = scene.rootNode2D;
+    const removed = [];
+    for (const ch of [...(root.children || [])]) {
+        const nm = (ch.props || {}).name || "";
+        if (/^Root(_\d+)?$/.test(nm)) {
+            removed.push(nm);
+            try { await scene.deleteNode(ch); } catch (e) {}
+        }
+    }
+    return { removed, left: [...(root.children || [])].map(c => (c.props || {}).name) };
+}
+'''
+
+
+# ------------------------------------------------------------------ fix（按 spec 写回落盘偏差）
+class Fixer:
+    def __init__(self, assets):
+        self.assets = assets
+        self.n = 0
+
+    def setk(self, d, k, v):
+        if k not in d or d[k] != v:
+            d[k] = v
+            self.n += 1
+
+    def fix(self, actual, spec, path=""):
+        if spec.get("prefab"):
+            raise RuntimeError("prefab 实例装配尚未启用: %s" % spec["props"]["name"])
+        typ = spec["type"]
+        props = spec["props"]
+        want = props.get("name")
+        if want and actual.get("name") != want:
+            self.setk(actual, "name", want)
+        if path != "":
+            self.setk(actual, "x", _num(props.get("x", 0)))
+            self.setk(actual, "y", _num(props.get("y", 0)))
+        if typ == "Image":
+            self.setk(actual, "width", _num(props["width"]))
+            self.setk(actual, "height", _num(props["height"]))
+            self.setk(actual, "useSourceSize", bool(props.get("useSourceSize")))
+            self.setk(actual, "skin", props["skin"])
+            if props.get("sizeGrid"):
+                self.setk(actual, "sizeGrid", props["sizeGrid"])
+        elif typ == "Button":
+            self.setk(actual, "width", _num(props["width"]))
+            self.setk(actual, "height", _num(props["height"]))
+            self.setk(actual, "skin", props["skin"])
+            self.setk(actual, "stateNum", props["stateNum"])
+            for k in ("labelColors", "labelSize", "label", "labelAlign", "labelVAlign"):
+                if k in props:
+                    self.setk(actual, k, props[k])
+        elif typ == "List":
+            for k in ("width", "height", "repeatX", "repeatY", "spaceX", "spaceY", "scrollType"):
+                if k in props:
+                    self.setk(actual, k, _num(props[k]))
+            ach = actual.get(CH) or []
+            assert len(ach) == 1, ("List expects one itemRender child", path, len(ach))
+            self.setk(actual, "itemTemplate", {"_$ref": ach[0]["_$id"], "_$tmpl": "itemRender"})
+            if props.get("_comp") is not None:
+                self.setk(actual, "_$comp", props["_comp"])
+            self.fix(ach[0], spec["children"][0], path + "/" + props["name"] + "/itemRender")
+            return
+        elif typ == "Box":
+            self.setk(actual, "width", _num(props["width"]))
+            self.setk(actual, "height", _num(props["height"]))
+        elif typ == "Label":
+            self.setk(actual, "text", props.get("text", ""))
+            self.setk(actual, "fontSize", props.get("fontSize", 24))
+            self.setk(actual, "color", props.get("color", "#ffffff"))
+            self.setk(actual, "fitContent", props.get("fitContent", "yes"))
+            for k in ("bold", "stroke", "strokeColor", "leading", "wordWrap", "align", "valign"):
+                if k in props:
+                    self.setk(actual, k, props[k])
+            if props.get("wordWrap"):
+                self.setk(actual, "width", _num(props["width"]))
+                self.setk(actual, "height", _num(props["height"]))
+        # 根节点对齐属性（spec 里可选）
+        if path == "":
+            for k in ("bgColor", "mouseThrough"):
+                if k in props:
+                    self.setk(actual, k, props[k])
+        ach = actual.get(CH) or []
+        sch = spec.get("children") or []
+        assert len(ach) == len(sch), ("child count mismatch", path, len(ach), len(sch))
+        pending = []
+        for a, s in zip(ach, sch):
+            w = s.get("props", {}).get("name")
+            if w and a.get("name") != w:
+                pending.append((a, w))
+        if pending:
+            for i, (a, _) in enumerate(pending):
+                a["name"] = "__rn%03d" % i
+            for a, w in pending:
+                a["name"] = w
+            self.n += len(pending)
+        for a, s in zip(ach, sch):
+            self.fix(a, s, path + "/" + s["props"]["name"])
+
+
+def _num(v):
+    v = float(v)
+    return int(v) if v.is_integer() else v
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--specs", required=True)
+    ap.add_argument("--out-dir", required=True, help="相对 assets 的输出目录，如 pages/<模块>/<目录>/xxx")
+    ap.add_argument("--project", default=DEFAULT_PROJECT)
+    ap.add_argument("--only", nargs="*", type=int, default=None, help="只构建指定 unit index")
+    ap.add_argument("--no-fix", action="store_true")
+    args = ap.parse_args()
+
+    ok, msg = ping()
+    if not ok:
+        print("!! LayaAir IDE MCP 不可用（%s）。请打开 LayaAir IDE 3.3+、打开项目 %s，并在 IDE 设置里启用 AI/MCP 服务（端口 18090）" % (msg, args.project))
+        sys.exit(3)
+
+    assets = os.path.join(args.project, "assets")
+    out_dir = args.out_dir.strip("/").replace("\\", "/")
+    abs_dir = os.path.join(assets, out_dir.replace("/", os.sep))
+    os.makedirs(abs_dir, exist_ok=True)
+    specs = json.load(open(args.specs, encoding="utf-8"))
+    mcp = LayaMcp()
+    fixer = Fixer(assets)
+
+    def clean_temp():
+        try:
+            cr = mcp.tool("ExecutePluginScript", {"editorCode": CLEANUP_CODE, "args": {}, "timeoutMs": 60000})
+            cv = cr.get("data", cr).get("value", cr) if isinstance(cr, dict) else cr
+            if isinstance(cv, dict) and cv.get("removed"):
+                print("清理场景残留临时 Root:", cv["removed"])
+        except Exception as e:
+            print("cleanup warn:", str(e)[:120])
+
+    clean_temp()
+    built = []
+    for u in specs:
+        if args.only and u["index"] not in args.only:
+            continue
+        t0 = time.time()
+        r = mcp.tool("ExecutePluginScript", {"editorCode": EDITOR_CODE, "timeoutMs": 120000,
+                                             "args": {"tree": u["tree"], "savePath": out_dir, "saveName": u["file"]}})
+        val = r.get("data", r).get("value", r) if isinstance(r, dict) else r
+        if isinstance(val, dict) and val.get("error"):
+            print("[%d] %-24s BUILD FAIL %.1fs %s" % (u["index"], u["file"], time.time() - t0, val["error"][:300]))
+            continue
+        lh = os.path.join(abs_dir, u["file"])
+        if not os.path.exists(lh):
+            print("[%d] %-24s BUILD FAIL: 未找到落盘文件 %s" % (u["index"], u["file"], lh))
+            continue
+        nfix = 0
+        if not args.no_fix:
+            d = json.load(open(lh, encoding="utf-8"))
+            before = fixer.n
+            fixer.fix(d, u["tree"])
+            nfix = fixer.n - before
+            with open(lh, "w", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(d, ensure_ascii=False, indent=2))
+        node_count = _count_lh(d if not args.no_fix else json.load(open(lh, encoding="utf-8")))
+        print("[%d] %-24s OK  nodes=%d fixed=%d  %.1fs" % (u["index"], u["file"], node_count, nfix, time.time() - t0))
+        built.append(u)
+
+    # 清掉可能残留的临时 Root（不保存场景）
+    clean_temp()
+
+    # 校验
+    mcp.tool("Laya_RefreshAssetDatabase", {})
+    bad = 0
+    for u in built:
+        rel = "assets/" + out_dir + "/" + u["file"]
+        vr = mcp.tool("Laya_ValidateLayaAsset", {"file_path": rel})
+        valid = bool(vr.get("success")) and bool((vr.get("data") or {}).get("valid", True))
+        if not valid:
+            bad += 1
+        print("  validate %-24s %s %s" % (u["file"], "VALID" if valid else "INVALID", "" if valid else json.dumps(vr, ensure_ascii=False)[:220]))
+    print("built=%d invalid=%d -> %s" % (len(built), bad, abs_dir))
+    if bad:
+        sys.exit(1)
+
+
+def _count_lh(d):
+    def c(ch):
+        n = 0
+        for x in ch or []:
+            n += 1
+            n += c(x.get("_$child"))
+        return n
+    return c(d.get("_$child"))
+
+
+if __name__ == "__main__":
+    main()

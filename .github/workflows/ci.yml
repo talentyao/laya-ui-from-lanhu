@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: pip install requests pillow numpy
+      - name: Syntax check
+        run: python -m compileall -q scripts tests
+      - name: Offline tests
+        run: python -W ignore -m unittest discover -s tests -v
+      - name: LF line endings (text files only)
+        run: |
+          bad=0
+          for f in $(git ls-files | grep -Ei '\.(py|md|json|ya?ml|mjs|ts|txt|gitignore|gitattributes)$|(^|/)\.gitignore$|(^|/)\.gitattributes$'); do
+            if python -c "import sys;sys.exit(1 if b'\r' in open(sys.argv[1],'rb').read() else 0)" "$f"; then :; else echo "::error file=$f::contains CR (expect LF)"; bad=1; fi
+          done
+          exit $bad
+      - name: No secrets
+        run: |
+          python - <<'EOF'
+          import os, re, sys
+          pats = [
+              re.compile(r'ghp_[A-Za-z0-9]{20,}'), re.compile(r'github_pat_[A-Za-z0-9_]{20,}'),
+              re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'),
+              re.compile(r'(?i)\b(?:cookie|authorization|password|token|secret)\s*[:=]\s*["\']?[A-Za-z0-9_\-\.%]{24,}'),
+              re.compile(r'[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{20,}'),  # JWT
+          ]
+          bad = []
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('.git', 'vendor', '.github', '__pycache__')]
+              for fn in files:
+                  p = os.path.join(root, fn)
+                  try:
+                      t = open(p, encoding='utf-8').read()
+                  except Exception:
+                      continue
+                  for i, line in enumerate(t.splitlines(), 1):
+                      if any(x.search(line) for x in pats):
+                          bad.append((p, i, line.strip()[:100]))
+          for p, i, l in bad:
+              print(f'::error file={p},line={i}::{l}')
+          sys.exit(1 if bad else 0)
+          EOF

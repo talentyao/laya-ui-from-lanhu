@@ -1,0 +1,205 @@
+import axios from 'axios'
+import type { AxiosInstance } from 'axios'
+import { ensureCookie, clearCookie, loginAndGetCookie, getUserAgent } from './auth.js'
+
+const BASE_URL = 'https://lanhuapp.com'
+
+export interface DesignImageInfo {
+  id: string
+  name: string
+  width: number
+  height: number
+  url: string
+  updateTime: string
+}
+
+export interface DesignListResult {
+  projectName: string
+  designs: DesignImageInfo[]
+}
+
+export interface DesignJsonResult {
+  sketchData: any
+  sliceScale: number
+  isFigma: boolean
+  previewUrl: string
+}
+
+export class LanhuApiClient {
+  private client: AxiosInstance | null = null
+  private cookie: string = ''
+
+  private async getClient(): Promise<AxiosInstance> {
+    if (this.client) return this.client
+
+    this.cookie = await ensureCookie()
+    this.client = axios.create({
+      timeout: 30_000,
+      headers: {
+        'User-Agent': getUserAgent(),
+        'Referer': 'https://lanhuapp.com/web/',
+        'Accept': 'application/json, text/plain, */*',
+        'Cookie': this.cookie,
+        'request-from': 'web',
+        'real-path': '/item/project/product',
+      },
+    })
+    return this.client
+  }
+
+  /** 认证失败时自动重试：清除 cookie，重新登录，再重试请求 */
+  private async withAuthRetry<T>(fn: (client: AxiosInstance) => Promise<T>): Promise<T> {
+    const client = await this.getClient()
+    try {
+      return await fn(client)
+    } catch (err: any) {
+      const status = err?.response?.status
+      const code = err?.response?.data?.code
+      const isAuthError = status === 401 || status === 403 || code === 4002
+
+      if (!isAuthError) throw err
+
+      // Cookie 过期，重新登录
+      clearCookie()
+      this.cookie = await loginAndGetCookie()
+      this.client = null
+      const newClient = await this.getClient()
+      return fn(newClient)
+    }
+  }
+
+  /** 当前账号加入的团队列表 */
+  async getTeams(): Promise<any[]> {
+    return this.withAuthRetry(async (client) => {
+      const res = await client.get(`${BASE_URL}/api/account/user_teams`, { params: { need_open_related: true } })
+      if (res.data.code !== '00000') throw new Error(`蓝湖 API 错误: ${res.data.msg} (code=${res.data.code})`)
+      return res.data.result ?? []
+    })
+  }
+
+  /** 当前账号默认团队（web 端 user_settings 里的 teamStatus，缺省取第一个团队） */
+  async getDefaultTeamId(): Promise<string> {
+    return this.withAuthRetry(async (client) => {
+      try {
+        const res = await client.get(`${BASE_URL}/api/account/user_settings`, { params: { settings_type: 'web_main' } })
+        const raw = res.data?.result
+        const obj = typeof raw === 'string' ? JSON.parse(raw) : raw
+        if (obj?.teamStatus?.team_id) return obj.teamStatus.team_id as string
+      } catch { /* fall through */ }
+      const teams = await this.getTeams()
+      if (!teams.length) throw new Error('当前账号没有可用团队')
+      return teams[0].id as string
+    })
+  }
+
+  /** 团队工作台文件列表：parentId=0 为项目列表；parentId 为项目 sourceId 时为项目内分组/设计条目 */
+  async getAbstractFiles(tenantId: string, parentId: string | number = 0): Promise<any[]> {
+    return this.withAuthRetry(async (client) => {
+      const res = await client.post(
+        `${BASE_URL}/workbench/api/workbench/abstractfile/list`,
+        { tenantId, parentId },
+        { headers: { Referer: 'https://lanhuapp.com/', 'Content-Type': 'application/json' } },
+      )
+      if (res.data.code !== 0) throw new Error(`蓝湖工作台 API 错误: ${res.data.msg} (code=${res.data.code})`)
+      return res.data.data ?? []
+    })
+  }
+
+  /** 获取项目中的设计图列表 */
+  async getDesigns(projectId: string, teamId: string): Promise<DesignListResult> {
+    return this.withAuthRetry(async (client) => {
+      const res = await client.get(`${BASE_URL}/api/project/images`, {
+        params: {
+          project_id: projectId,
+          team_id: teamId,
+          dds_status: 1,
+          position: 1,
+          show_cb_src: 1,
+          comment: 1,
+        },
+      })
+
+      const data = res.data
+      if (data.code !== '00000') {
+        throw new Error(`蓝湖 API 错误: ${data.msg} (code=${data.code})`)
+      }
+
+      const projectData = data.data ?? {}
+      const images = projectData.images ?? []
+
+      return {
+        projectName: projectData.name ?? '',
+        designs: images.map((img: any) => ({
+          id: img.id,
+          name: img.name,
+          width: img.width,
+          height: img.height,
+          url: img.url,
+          updateTime: img.update_time,
+        })),
+      }
+    })
+  }
+
+  /** 获取设计稿元信息并下载完整的 Sketch JSON */
+  async getDesignJson(projectId: string, imageId: string, teamId: string): Promise<DesignJsonResult> {
+    return this.withAuthRetry(async (client) => {
+      // 第一步：获取设计稿元信息（包含 json_url）
+      const metaRes = await client.get(`${BASE_URL}/api/project/image`, {
+        params: {
+          image_id: imageId,
+          project_id: projectId,
+          team_id: teamId,
+          dds_status: 1,
+        },
+      })
+
+      const metaData = metaRes.data
+      const result = metaData.result ?? metaData.data
+      if (!result?.versions?.[0]?.json_url) {
+        throw new Error('从蓝湖 API 获取设计稿 JSON URL 失败')
+      }
+
+      const version = result.versions[0]
+      const jsonUrl = version.json_url
+
+      // 设计稿预览图 URL
+      const previewUrl: string = result.url ?? version.url ?? ''
+
+      // 第二步：下载完整的 Sketch JSON
+      const jsonRes = await client.get(jsonUrl)
+      const sketchData = jsonRes.data
+
+      // 提取元信息
+      const meta = sketchData.meta ?? {}
+      const sliceScale = Number(
+        sketchData.sliceScale ?? sketchData.exportScale ?? meta.sliceScale ?? 2
+      )
+      const isFigma = meta?.host?.name === 'figma'
+
+      return { sketchData, sliceScale, isFigma, previewUrl }
+    })
+  }
+
+  /** 获取 cookie 字符串（供 Playwright 页面访问使用） */
+  async getCookie(): Promise<string> {
+    await this.getClient()
+    return this.cookie
+  }
+
+  /**
+   * 用带蓝湖 Cookie / Referer 的 client 下载图片。
+   * 裸 axios.get(alipic URL) 会报 `Parse Error: Data after Connection: close`，
+   * 必须复用同源请求头才能稳定下载预览图与切图。
+   */
+  async downloadImage(url: string): Promise<Buffer> {
+    return this.withAuthRetry(async (client) => {
+      const res = await client.get(url, {
+        responseType: 'arraybuffer',
+        timeout: 60_000,
+        headers: { Accept: 'image/*', Referer: 'https://lanhuapp.com/web/' },
+      })
+      return Buffer.from(res.data)
+    })
+  }
+}

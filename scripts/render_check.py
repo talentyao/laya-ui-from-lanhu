@@ -1,0 +1,222 @@
+# -*- coding: utf-8 -*-
+"""离线渲染生成的 .lh，与蓝湖整板预览图按画板 origin 裁出的参考图并排对比（不依赖游戏运行时）。
+
+输出: <work>/check_<n>_side.png（左=蓝湖设计稿 右=.lh 渲染）与 check_sheet.png（缩略总览）
+
+用法: python render_check.py --specs <specs.json> --out-dir pages/.../skilltest --project <LayaAir工程根目录>
+"""
+import argparse
+import json
+import os
+import sys
+
+from PIL import Image, ImageDraw, ImageFont
+
+sys.stdout.reconfigure(encoding="utf-8")
+def _default_project():
+    """LayaAir 工程根目录：优先 $LAYA_PROJECT，其次从当前目录向上找含 assets/atlas 的目录。"""
+    p = os.environ.get("LAYA_PROJECT")
+    if p:
+        return p
+    cur = os.getcwd()
+    while True:
+        if os.path.isdir(os.path.join(cur, "assets", "atlas")):
+            return cur
+        nxt = os.path.dirname(cur)
+        if nxt == cur:
+            return os.getcwd()
+        cur = nxt
+
+
+DEFAULT_PROJECT = _default_project()
+FONT = r"C:\Windows\Fonts\msyh.ttc"
+PF_NAMES = {"89f7bd99": "HomeHeadResourceView", "00b0bb56": "Button1", "4b32ffc4": "Button2", "b81c5e01": "IconItem",
+            "e2759059": "HeroHeadItem", "f2ed88a3": "CommonHeadItem", "c3e3c0e2": "CostIconText",
+            "a23ca623": "PanelProgressBar", "8c222ffe": "CommonItem", "2a559fea": "CommonDialogView"}
+W, H = 720, 1280
+
+
+def slice9(im, w, h, grid):
+    parts = [int(float(v)) for v in grid.split(",")]
+    top, right, bottom, left = parts[:4]
+    sw, sh = im.size
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    xs_src = [(0, left), (left, sw - right), (sw - right, sw)]
+    ys_src = [(0, top), (top, sh - bottom), (sh - bottom, sh)]
+    xs_dst = [(0, left), (left, w - right), (w - right, w)]
+    ys_dst = [(0, top), (top, h - bottom), (h - bottom, h)]
+    for j, (y0, y1) in enumerate(ys_src):
+        for i, (x0, x1) in enumerate(xs_src):
+            tw, th = xs_dst[i][1] - xs_dst[i][0], ys_dst[j][1] - ys_dst[j][0]
+            if tw <= 0 or th <= 0 or x1 <= x0 or y1 <= y0:
+                continue
+            out.paste(im.crop((x0, y0, x1, y1)).resize((tw, th), Image.LANCZOS), (xs_dst[i][0], ys_dst[j][0]))
+    return out
+
+
+def render_lh(d_lh, assets):
+    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0}
+    missing = []
+
+    def paste(im, left, top):
+        left, top = int(round(left)), int(round(top))
+        sx0, sy0 = max(0, -left), max(0, -top)
+        sx1, sy1 = min(im.width, W - left), min(im.height, H - top)
+        if sx1 <= sx0 or sy1 <= sy0:
+            return
+        canvas.alpha_composite(im.crop((sx0, sy0, sx1, sy1)), (max(0, left), max(0, top)))
+
+    def draw(node, ox, oy):
+        nonlocal canvas
+        typ = node.get("_$type")
+        ax, ay = node.get("anchorX", 0), node.get("anchorY", 0)
+        w, h = node.get("width"), node.get("height")
+        x, y = ox + node.get("x", 0), oy + node.get("y", 0)
+        if node.get("_$prefab"):
+            stat["prefab"] += 1
+            key = node["_$prefab"][:8]
+            pw, ph = w or 0, h or 0
+            dr = ImageDraw.Draw(canvas)
+            dr.rectangle([x, y, x + pw - 1, y + ph - 1], fill=(40, 40, 20, 150), outline=(255, 230, 0, 255), width=2)
+            dr.text((x + pw / 2, y + ph / 2), "<%s>" % PF_NAMES.get(key, key), font=ImageFont.truetype(FONT, 12), fill=(255, 230, 0), anchor="mm")
+            return
+        if typ == "Image":
+            stat["image"] += 1
+            skin = node.get("skin")
+            if not skin:
+                return
+            p = os.path.join(assets, skin.replace("/", os.sep))
+            if not os.path.exists(p):
+                missing.append(skin)
+                return
+            im = Image.open(p).convert("RGBA")
+            if node.get("useSourceSize"):
+                w, h = im.size
+            left, top = x - w * ax, y - h * ay
+            if node.get("sizeGrid"):
+                im = slice9(im, int(w), int(h), node["sizeGrid"])
+            elif im.size != (int(w), int(h)):
+                im = im.resize((int(w), int(h)), Image.LANCZOS)
+            paste(im, left, top)
+        elif typ == "List":
+            stat["list"] += 1
+            real = canvas
+            sub = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            canvas = sub
+            tmpl = (node.get("_$child") or [None])[0]
+            if tmpl:
+                iw, ih = tmpl.get("width", 0), tmpl.get("height", 0)
+                for rr in range(int(node.get("repeatY") or 1)):
+                    for cc in range(int(node.get("repeatX") or 1)):
+                        ix = x + cc * (iw + node.get("spaceX", 0))
+                        iy = y + rr * (ih + node.get("spaceY", 0))
+                        for ch in tmpl.get("_$child") or []:
+                            draw(ch, ix, iy)
+            canvas = real
+            vx0, vy0 = int(round(x)), int(round(y))
+            sx0, sy0 = max(0, vx0), max(0, vy0)
+            sx1, sy1 = min(W, vx0 + int(w)), min(H, vy0 + int(h))
+            if sx1 > sx0 and sy1 > sy0:
+                canvas.alpha_composite(sub.crop((sx0, sy0, sx1, sy1)), (sx0, sy0))
+        elif typ == "Button":
+            stat["button"] += 1
+            skin = node.get("skin")
+            left, top = x - (w or 0) * ax, y - (h or 0) * ay
+            if skin:
+                p = os.path.join(assets, skin.replace("/", os.sep))
+                if not os.path.exists(p):
+                    missing.append(skin)
+                    return
+                im = Image.open(p).convert("RGBA")
+                sn = int(node.get("stateNum", 1) or 1)
+                if sn > 1:
+                    im = im.crop((0, 0, im.width, im.height // sn))
+                if im.size != (int(w), int(h)):
+                    im = im.resize((int(w), int(h)), Image.LANCZOS)
+                paste(im, left, top)
+        elif typ == "Label":
+            stat["label"] += 1
+            text = node.get("text", "")
+            if not text:
+                return
+            dr = ImageDraw.Draw(canvas)
+            fnt = ImageFont.truetype(FONT, node.get("fontSize", 20))
+            dr.text((x, y), text, font=fnt, fill=node.get("color", "#ffffff"), anchor="mm",
+                    stroke_width=node.get("stroke", 0) or 0, stroke_fill=node.get("strokeColor", "#000000"))
+        elif typ == "Box":
+            stat["box"] += 1
+            for c in node.get("_$child") or []:
+                draw(c, x, y)
+
+    for c in d_lh.get("_$child") or []:
+        draw(c, 0, 0)
+    if missing:
+        stat["missing_skin"] = len(missing)
+    return canvas.convert("RGB"), stat, missing
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--specs", required=True)
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--project", default=DEFAULT_PROJECT)
+    ap.add_argument("--preview", default=None, help="默认取 specs.json 同目录的 preview.png")
+    ap.add_argument("--only", nargs="*", type=int, default=None)
+    args = ap.parse_args()
+    assets = os.path.join(args.project, "assets")
+    specs_dir = os.path.dirname(os.path.abspath(args.specs))
+    lh_dir = os.path.join(assets, args.out_dir.replace("/", os.sep))
+    pv = args.preview or os.path.join(specs_dir, "preview.png")
+    shot = Image.open(pv).convert("RGB") if os.path.exists(pv) else None
+    if shot is None:
+        print("!! 没有预览图，跳过对比（仅渲染 .lh）")
+    specs = json.load(open(args.specs, encoding="utf-8"))
+    thumbs = []
+    for u in specs:
+        if args.only and u["index"] not in args.only:
+            continue
+        d = json.load(open(os.path.join(lh_dir, u["file"]), encoding="utf-8"))
+        img, stat, missing = render_lh(d, assets)
+        img.save(os.path.join(specs_dir, "check_%02d_lh.png" % u["index"]))
+        if shot is not None:
+            ox, oy = int(round(u["origin"][0])), int(round(u["origin"][1]))
+            ref = Image.new("RGB", (W, H), (30, 30, 30))
+            sx0, sy0 = max(0, ox), max(0, oy)
+            sx1, sy1 = min(shot.width, ox + W), min(shot.height, oy + H)
+            if sx1 > sx0 and sy1 > sy0:
+                ref.paste(shot.crop((sx0, sy0, sx1, sy1)), (sx0 - ox, sy0 - oy))
+            ref.save(os.path.join(specs_dir, "check_%02d_ref.png" % u["index"]))
+            side = Image.new("RGB", (W * 2 + 16, H), (30, 30, 30))
+            side.paste(ref, (0, 0))
+            side.paste(img, (W + 16, 0))
+            side.save(os.path.join(specs_dir, "check_%02d_side.png" % u["index"]))
+            t = Image.new("RGB", (360 * 2 + 8, 640 + 24), (20, 20, 20))
+            t.paste(ref.resize((360, 640), Image.LANCZOS), (0, 24))
+            t.paste(img.resize((360, 640), Image.LANCZOS), (368, 24))
+            ImageDraw.Draw(t).text((6, 4), "#%02d %s | %s" % (u["index"], u["group"], u["file"]),
+                                   font=ImageFont.truetype(FONT, 14), fill=(255, 255, 255))
+            thumbs.append(t)
+            # 粗指标：整帧平均绝对差（0~255，含文字抗锯齿与字体差异，只作趋势参考）
+            try:
+                import numpy as np
+                a = np.asarray(ref.convert("L"), dtype=np.int16)
+                b = np.asarray(img.convert("L"), dtype=np.int16)
+                stat["mean_abs_diff"] = round(float(np.abs(a - b).mean()), 2)
+            except Exception:
+                pass
+        print("[%d] %-22s %s%s" % (u["index"], u["file"], stat, (" 缺skin=%d" % len(missing)) if missing else ""))
+    if thumbs:
+        cols = min(4, len(thumbs))
+        rows = (len(thumbs) + cols - 1) // cols
+        tw, th = thumbs[0].size
+        sheet = Image.new("RGB", (cols * (tw + 6), rows * (th + 6)), (10, 10, 10))
+        for i, t in enumerate(thumbs):
+            sheet.paste(t, ((i % cols) * (tw + 6), (i // cols) * (th + 6)))
+        sp = os.path.join(specs_dir, "check_sheet.png")
+        sheet.save(sp)
+        print("sheet:", sp, sheet.size)
+
+
+if __name__ == "__main__":
+    main()

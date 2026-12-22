@@ -1,0 +1,4 @@
+{
+  "lanhu_repo": "",
+  "_说明": "lanhu_repo: 你们内网托管的 lanhu-mcp fork 地址（git URL 或本地目录）。留空则使用技能自带的 vendor/lanhu-mcp 源码。lanhu_src: 备选本地源码目录。"
+}

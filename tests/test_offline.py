@@ -1,0 +1,216 @@
+# -*- coding: utf-8 -*-
+"""离线自测（不访问蓝湖、不需要 LayaAir IDE），CI 里跑这个。
+
+覆盖：
+  * 蓝湖链接参数解析（web 链接 / detailDetach 的 child 优先）
+  * Sketch JSON -> raw-tree：三种坐标方言优先级、多画板、散件平铺画板识别
+  * 切图名模糊归一化候选（不误配不同款式）
+  * to_specs.py 端到端：假工程 assets/atlas + 合成 raw-tree -> specs.json（Image/Label/List/九宫格/缺失清单）
+"""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts")
+sys.path.insert(0, SCRIPTS)
+
+import lanhu_api as LA  # noqa: E402
+import to_specs  # noqa: E402
+
+
+def _text(name, x, y, w, h, txt, size=24, color=None):
+    layer = {"type": "textLayer", "name": name, "left": x, "top": y, "width": w, "height": h,
+             "textInfo": {"text": txt, "size": size}}
+    if color:
+        layer["textInfo"]["color"] = color
+    return layer
+
+
+def _img(name, x, y, w, h):
+    return {"type": "layer", "name": name, "left": x, "top": y, "width": w, "height": h}
+
+
+def _artboard(name, left, top, layers, w=720, h=1280):
+    return {"type": "layerSection", "name": name, "bounds": {"left": left, "top": top, "right": left + w, "bottom": top + h},
+            "layers": layers}
+
+
+def _rnode(layer):
+    """把合成 Sketch 图层转成 raw-tree 节点（to_specs 的输入格式）。"""
+    if layer["type"] == "textLayer":
+        ti = layer["textInfo"]
+        ts = {"text": ti["text"], "size": ti.get("size")}
+        c = ti.get("color")
+        if c:
+            ts["color"] = "#%02X%02X%02X" % (c["r"], c["g"], c["b"])
+        return {"name": layer["name"], "type": "text", "x": layer["left"], "y": layer["top"],
+                "width": layer["width"], "height": layer["height"], "visible": True, "textStyle": ts}
+    return {"name": layer["name"], "type": "unknown", "x": layer["left"], "y": layer["top"],
+            "width": layer["width"], "height": layer["height"], "visible": True}
+
+
+class TestUrl(unittest.TestCase):
+    def test_stage_url(self):
+        p = LA.parse_lanhu_url("https://lanhuapp.com/web/#/item/project/stage?pid=P1&tid=T1&image_id=I1")
+        self.assertEqual((p["project_id"], p["team_id"], p["image_id"], p["child_id"]), ("P1", "T1", "I1", None))
+        self.assertEqual(LA.pick_image_id(p), ("I1", "url"))
+
+    def test_detail_detach_child_first(self):
+        p = LA.parse_lanhu_url("https://lanhuapp.com/web/#/item/project/detailDetach?pid=P1&tid=T1&image_id=PARENT&child=CHILD")
+        self.assertEqual(LA.pick_image_id(p), ("CHILD", "child"))
+        self.assertEqual(LA.pick_image_id(p, "EXPLICIT"), ("EXPLICIT", "explicit"))
+
+    def test_docid_alias(self):
+        p = LA.parse_lanhu_url("https://lanhuapp.com/web/#/item/project/stage?pid=P1&tid=T1&docId=D9")
+        self.assertEqual(p["image_id"], "D9")
+
+    def test_missing_pid(self):
+        with self.assertRaises(LA.LanhuError):
+            LA.parse_lanhu_url("https://lanhuapp.com/web/#/item/project/stage?tid=T1")
+
+
+class TestRaw(unittest.TestCase):
+    def test_bounds_priority_over_orgbounds(self):
+        # 带 _orgBounds 的蒙版层：flat(left/top/w/h) 才是归一化坐标，绝不能被 _orgBounds 覆盖
+        layer = {"left": 10, "top": 20, "width": 30, "height": 40,
+                 "_orgBounds": {"left": 999, "top": 999, "right": 1999, "bottom": 1999}}
+        b = LA.layer_box(layer)
+        self.assertEqual((b["left"], b["top"], b["width"], b["height"]), (10, 20, 30, 40))
+
+    def test_multi_artboard(self):
+        a1 = _artboard("画板A", 0, 0, [_text("标题", 100, 100, 200, 30, "开始游戏", 28, {"r": 255, "g": 255, "b": 255})])
+        a2 = _artboard("画板B", 720, 0, [_img("img_a", 10, 10, 100, 50)])
+        bg = {"type": "backgroundLayer", "name": "背景", "left": 0, "top": 0, "width": 1440, "height": 1280}
+        raw = LA.to_raw_design({"board": {"name": "demo", "width": 1440, "height": 1280, "visible": [a1, a2, bg]}})
+        self.assertEqual([a["name"] for a in raw["artboards"]], ["画板A", "画板B"])
+        node = raw["nodes"]["画板A"][0]
+        self.assertEqual((node["type"], node["x"], node["y"]), ("text", 100, 100))
+        self.assertEqual(node["textStyle"]["text"], "开始游戏")
+        self.assertEqual(node["textStyle"]["size"], 28)
+        self.assertEqual(node["textStyle"]["color"], "#FFFFFF")
+        self.assertEqual(raw["nodes"]["画板B"][0]["name"], "img_a")
+
+    def test_same_name_artboard_suffix(self):
+        a1 = _artboard("组 1", 0, 0, [_img("x", 0, 0, 10, 10)])
+        a2 = _artboard("组 1", 720, 0, [_img("y", 0, 0, 10, 10)])
+        raw = LA.to_raw_design({"board": {"name": "d", "visible": [a1, a2]}})
+        self.assertEqual([a["name"] for a in raw["artboards"]], ["组 1", "组 1#2"])
+
+    def test_flat_board(self):
+        # 散件平铺稿：图层直接挂 board.visible，另夹一个 720x1275 的页签栏组
+        vis = [{"type": "layerSection", "name": "组 1", "bounds": {"left": 0, "top": 5, "right": 720, "bottom": 1280},
+                "layers": [_img("btn_tab", 0, 1200, 100, 50)]}]
+        vis += [_img("img_bg_part", i * 10, i * 10, 50, 50) for i in range(6)]
+        vis += [_text("t%d" % i, i * 5, 0, 80, 20, "字%d" % i) for i in range(6)]
+        vis += [{"type": "backgroundLayer", "name": "背景", "left": 0, "top": 0, "width": 720, "height": 1280}]
+        raw = LA.to_raw_design({"board": {"name": "签到福利01", "width": 720, "height": 1280, "visible": vis}})
+        self.assertEqual(len(raw["artboards"]), 1)
+        a = raw["artboards"][0]
+        self.assertEqual((a["name"], a["left"], a["top"], a["width"], a["height"]), ("签到福利01", 0, 0, 720, 1280))
+        self.assertGreaterEqual(LA.count_nodes(raw["nodes"]["签到福利01"]), 13)
+
+    def test_multi_artboard_with_few_stray_layers_stays_multi(self):
+        # 画板组之外只有少量共享浮层（竞技场1 那种 7 层）：不能误判成平铺
+        vis = [_artboard("屏%d" % i, i * 720, 0, [_img("img_%d" % i, 0, 0, 100, 100)]) for i in range(4)]
+        vis += [_img("img_top", 0, 0, 720, 60), _text("次数", 0, 10, 80, 20, "次数:3/10")]
+        raw = LA.to_raw_design({"board": {"name": "d", "visible": vis}})
+        self.assertEqual(len(raw["artboards"]), 4)
+
+
+class TestFuzzy(unittest.TestCase):
+    def test_candidates(self):
+        c = to_specs.Atlas.fuzzy_candidates
+        self.assertIn("img_mp_huang", c("img_mp_huang1"))
+        self.assertIn("img_mp_lan", c("img_mp_lan缩放80"))
+        self.assertIn("img_com_djmb", c("img_com_djmb_透明度到80%"))
+        self.assertIn("btn_zjm_zc", c("btn_zjm_zc选中"))
+        # 不同款式（dz1 vs dz4）不能互为候选
+        self.assertNotIn("img_llbk_dz4", c("img_llbk_dz1"))
+
+
+class TestToSpecs(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="laya_skill_test_")
+        self.proj = os.path.join(self.tmp, "proj")
+        atlas = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(atlas)
+        from PIL import Image
+        Image.new("RGBA", (100, 100), (10, 20, 30, 255)).save(os.path.join(atlas, "img_com_kls.png"))
+        Image.new("RGBA", (10, 10), (200, 0, 0, 255)).save(os.path.join(atlas, "img_mp_huang.png"))
+        self.raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 5}],
+            "nodes": {"主界面": [_rnode(x) for x in [
+                _img("img_com_kls 拷贝", 20, 100, 680, 500),         # 九宫格（拉伸） + 去「拷贝」
+                _img("img_mp_huang1", 30, 30, 102, 103),              # 模糊命中 img_mp_huang
+                _img("img_not_exist", 0, 0, 50, 50),                  # 缺失：疑似漏切图
+                _text("标题", 200, 40, 200, 30, "排行榜", 30, {"r": 247, "g": 250, "b": 255}),
+                _text("段落", 100, 700, 500, 90, "第一行\r第二行，很长的段落文本", 22, {"r": 51, "g": 51, "b": 55}),
+                _img("bg_full", 0, 0, 720, 1280),                     # 缺失但名为 bg_
+                _img("img_row_1", 50, 900, 600, 60), _img("img_row_2", 50, 970, 600, 60),
+            ]]},
+        }
+        # 让 img_row_* 命中：补一张图
+        from PIL import Image
+        Image.new("RGBA", (600, 60), (1, 2, 3, 255)).save(os.path.join(atlas, "img_row.png"))
+        self.work = os.path.join(self.tmp, "work")
+        os.makedirs(self.work)
+        json.dump(self.raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _run(self, *extra):
+        cmd = [sys.executable, os.path.join(SCRIPTS, "to_specs.py"), "--raw", self.work, "--project", self.proj,
+               "--name", "DemoView"] + list(extra)
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def test_end_to_end_specs(self):
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace"))
+        specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
+        self.assertEqual(len(specs), 1)
+        u = specs[0]
+        self.assertEqual(u["file"], "DemoView.lh")
+        self.assertEqual(u["tree"]["props"]["width"], 720)
+        kids = u["tree"]["children"]
+        by = {k["props"]["name"]: k for k in kids}
+        # 逆序：最后声明的在 children[0]
+        self.assertIn("img_com_kls", by)
+        self.assertEqual(by["img_com_kls"]["type"], "Image")
+        self.assertIn("sizeGrid", by["img_com_kls"]["props"])            # grid_db: 100x100 切图拉到 680x500
+        self.assertEqual(by["img_com_kls"]["props"]["skin"], "atlas/common/img_com_kls.png")
+        self.assertEqual(by["img_mp_huang1"]["props"]["skin"], "atlas/common/img_mp_huang.png")  # 模糊命中
+        self.assertIn("txt_排行榜", by)
+        self.assertEqual(by["txt_排行榜"]["props"]["fontSize"], 30)
+        self.assertEqual(by["txt_排行榜"]["props"]["color"], "#f7faff")
+        seg = [k for k in kids if k.get("type") == "Label" and k["props"]["text"].startswith("第一行")][0]
+        self.assertTrue(seg["props"].get("wordWrap"))
+        self.assertEqual(seg["props"]["fitContent"], "height")
+        self.assertEqual(seg["props"]["text"], "第一行\n第二行，很长的段落文本")
+        # 简单 List 检测：两个等高同宽、等距的兄弟图片不是 container，所以仍是 Image —— 这里只验证不崩
+        miss = json.load(open(os.path.join(self.work, "specs.missing.json"), encoding="utf-8"))
+        mnames = {m["name"] for m in miss}
+        self.assertIn("img_not_exist", mnames)
+        self.assertIn("bg_full", mnames)
+        md = open(os.path.join(self.work, "specs.missing.md"), encoding="utf-8").read()
+        self.assertIn("疑似漏切图", md)
+
+    def test_multi_artboard_name_rejected(self):
+        raw = dict(self.raw)
+        raw["artboards"] = [self.raw["artboards"][0], dict(self.raw["artboards"][0], name="第二屏")]
+        raw["nodes"] = {"主界面": self.raw["nodes"]["主界面"], "第二屏": self.raw["nodes"]["主界面"]}
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--names", r.stdout.decode("utf-8", "replace"))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "specs.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

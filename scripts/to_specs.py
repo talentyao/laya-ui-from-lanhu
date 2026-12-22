@@ -1,0 +1,524 @@
+# -*- coding: utf-8 -*-
+"""raw-tree.json -> 流水线内部 specs 格式（Image/Label/Box/List 节点树 + 坐标 + 尺寸 + skin 路径）。
+
+转换规则（与已验证的军团 13 屏流水线一致，并加入学习得到的改进）:
+  1) 坐标: raw 节点是相对画板的绝对坐标; Image/Box/List 取左上角, Label 取 bbox 中心 + anchor 0.5;
+     容器 Box 的尺寸/原点取「子节点递归 bbox」; 子节点坐标相对父
+  2) 类型: text -> Label; container -> Box; image/unknown/shape -> 用清理后的名字查 atlas, 命中 -> Image, 否则记入缺失清单
+  3) 顺序: Sketch 从上到下 -> Laya 从底到顶, children = raw 逆序
+  4) 重复容器组 (兄弟 container 去数字后同名 >=2 且规则排列) -> List + itemRender(首行首列作模板)
+  5) 命名: 清掉 " 拷贝 N" / "*NN%" / 多余空格; Label 名 = "txt_"+去空白文本; 同层重名 _2,_3
+  6) 文本: fontSize = round(raw size), color 小写; align=center / valign=middle / fitContent=yes
+  7) 切图名模糊归一化: img_mp_huang1 -> img_mp_huang, img_mp_lan缩放80 -> img_mp_lan, btn_zjm_zc选中 -> btn_zjm_zc
+     (只去「缩放/透明度/选中/改色」描述后缀或尾数字, 且必须 atlas 真有该文件)
+  8) 九宫格: 切图被拉伸/压缩(尺寸 != 切图自然尺寸)且 rules/grid_db.json 有该切图经验值时自动写 sizeGrid
+
+用法:
+  python to_specs.py --raw <dir或raw-tree.json> --names "组 249=MailDetailView" [--name X] [--out specs.json]
+"""
+import argparse
+import glob
+import io
+import json
+import os
+import re
+import sys
+from collections import defaultdict
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SKILL_DIR = os.path.dirname(HERE)
+def _default_project():
+    """LayaAir 工程根目录：优先 $LAYA_PROJECT，其次从当前目录向上找含 assets/atlas 的目录。"""
+    p = os.environ.get("LAYA_PROJECT")
+    if p:
+        return p
+    cur = os.getcwd()
+    while True:
+        if os.path.isdir(os.path.join(cur, "assets", "atlas")):
+            return cur
+        nxt = os.path.dirname(cur)
+        if nxt == cur:
+            return os.getcwd()
+        cur = nxt
+
+
+DEFAULT_PROJECT = _default_project()
+
+ITEM_LIST_COMP = [{"_$type": "8880cee8-37d5-453a-97d6-63294b3faec4",
+                   "scriptPath": "../src/script/ItemListRenderHandler.ts"}]
+ATLAS_ORDER = ["common", "btnTab", "avatar", "item_frame", "corps", "conquest", "mojin"]
+BG_RULES = {}          # 由项目 rules/bg_rules.json 提供（可选）
+MISSING_PREFIX = re.compile(r"^(img_|btn_|bg_|icon_|title_|progress_|mg_|pic_|tab_|bar_|mask_|frame_|box_|txt_|lab_)")
+
+
+def load_rules(rules_dir):
+    g = {}
+    p = os.path.join(rules_dir, "grid_db.json")
+    if os.path.exists(p):
+        g = json.load(open(p, encoding="utf-8"))
+    bg = {}
+    p = os.path.join(rules_dir, "bg_rules.json")
+    if os.path.exists(p):
+        bg = json.load(open(p, encoding="utf-8"))
+    return g, bg
+
+
+# ---------------------------------------------------------------- atlas
+class Atlas:
+    def __init__(self, assets):
+        self.assets = assets
+        self.idx = defaultdict(list)
+        for pat in (os.path.join(assets, "atlas", "**", "*.png"), os.path.join(assets, "atlas", "**", "*.jpg")):
+            for p in glob.glob(pat, recursive=True):
+                rel = os.path.relpath(p, assets).replace("\\", "/")
+                self.idx[os.path.splitext(os.path.basename(p))[0]].append(rel)
+        for b in self.idx:
+            self.idx[b].sort(key=self._pref)
+        self._nat = {}
+
+    @staticmethod
+    def _pref(rel):
+        parts = rel.split("/")
+        try:
+            i = ATLAS_ORDER.index(parts[1])
+        except ValueError:
+            i = 99
+        return (i, len(rel), rel)
+
+    def natural_size(self, rel):
+        if rel not in self._nat:
+            try:
+                from PIL import Image
+                with Image.open(os.path.join(self.assets, rel.replace("/", os.sep))) as im:
+                    self._nat[rel] = im.size
+            except Exception:
+                self._nat[rel] = None
+        return self._nat[rel]
+
+    @staticmethod
+    def fuzzy_candidates(nm):
+        out = []
+        b = re.split(r"[_]?(?:缩放|透明度|改色|选中|置灰|高亮|透明)\d*%?", nm)[0]
+        if b and b != nm:
+            out.append(b)
+        for x in list(out) + [nm]:
+            m = re.match(r"^(.*?)(\d+)$", x)
+            if m and not x.endswith("）"):
+                out.append(m.group(1))
+        res = []
+        for x in out:
+            x = x.strip("_")
+            if x and x != nm and x not in res:
+                res.append(x)
+        return res
+
+    def lookup(self, nm):
+        """返回 (skin_rel, via)；via = exact / fuzzy / None"""
+        if not nm:
+            return None, None
+        if self.idx.get(nm):
+            return self.idx[nm][0], "exact"
+        for c in self.fuzzy_candidates(nm):
+            if self.idx.get(c):
+                return self.idx[c][0], "fuzzy"
+        return None, None
+
+
+# ---------------------------------------------------------------- helpers
+def num(v):
+    v = round(float(v), 4)
+    return int(v) if v.is_integer() else v
+
+
+def clean_name(n):
+    prev = None
+    while prev != n:
+        prev = n
+        n = n.strip()
+        n = re.sub(r"\s+拷贝(\s+\d+)?$", "", n).strip()
+        n = re.sub(r"\s*\*\d+%$", "", n).strip()
+    n = re.sub(r"\s+\$", "$", n)
+    n = re.sub(r"\s+", "_", n)
+    return n
+
+
+def norm_base(nm):
+    return re.sub(r"_?\d+$", "", clean_name(nm))
+
+
+def dedup(used, name):
+    if name not in used:
+        used.add(name)
+        return name
+    i = 2
+    while "%s_%d" % (name, i) in used:
+        i += 1
+    nm = "%s_%d" % (name, i)
+    used.add(nm)
+    return nm
+
+
+def extent(n):
+    x, y, w, h = n.get("x", 0), n.get("y", 0), n.get("width", 0), n.get("height", 0)
+    box = [x, y, x + w, y + h]
+    if n.get("type") == "container" and n.get("children"):
+        kids = [extent(c) for c in n["children"] if c.get("visible", True)]
+        if kids:
+            box = [min(box[0], min(k[0] for k in kids)), min(box[1], min(k[1] for k in kids)),
+                   max(box[2], max(k[2] for k in kids)), max(box[3], max(k[3] for k in kids))]
+    return box
+
+
+def find_groups(nodes):
+    conts = [n for n in nodes if n.get("type") == "container" and n.get("children")]
+    by = defaultdict(list)
+    for c in conts:
+        by[norm_base(c.get("name", ""))].append(c)
+    groups = []
+    for base, mem in by.items():
+        if len(mem) < 2:
+            continue
+        cnts = sorted(len(m.get("children", [])) for m in mem)
+        med = cnts[len(cnts) // 2]
+        tol = max(3, int(med * 0.25))
+        if any(abs(len(m.get("children", [])) - med) > tol for m in mem):
+            continue
+        ms = sorted(mem, key=lambda n: (n.get("y", 0), n.get("x", 0)))
+        rows = []
+        for m in ms:
+            cy = extent(m)[1]
+            if rows and abs(cy - rows[-1]["y"]) <= 8:
+                rows[-1]["items"].append(m)
+            else:
+                rows.append({"y": cy, "items": [m]})
+        for r in rows:
+            r["items"].sort(key=lambda n: extent(n)[0])
+        cols = max(len(r["items"]) for r in rows)
+        if cols <= 1:
+            minxs = [extent(r["items"][0])[0] for r in rows]
+            if max(minxs) - min(minxs) > 10:
+                continue
+            hs = [extent(r["items"][0])[3] - extent(r["items"][0])[1] for r in rows]
+            if max(hs) - min(hs) > max(8, 0.08 * sorted(hs)[len(hs) // 2]):
+                continue
+            if len(rows) >= 2:
+                ys = [extent(r["items"][0])[1] for r in rows]
+                diffs = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)]
+                if len(diffs) >= 2:
+                    m = sum(diffs) / len(diffs)
+                    if any(abs(d - m) > max(3, m * 0.08) for d in diffs):
+                        continue
+        else:
+            if len(set(len(r["items"]) for r in rows)) != 1:
+                continue
+            bad = False
+            for r in rows:
+                xs = [extent(m)[0] for m in r["items"]]
+                if len(xs) >= 2:
+                    diffs = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+                    avg = sum(diffs) / len(diffs)
+                    if max(diffs) - min(diffs) > max(3, avg * 0.08):
+                        bad = True
+                        break
+            if bad:
+                continue
+        groups.append({"base": base, "rows": rows, "members": mem, "done": False})
+    return groups
+
+
+class Ctx:
+    def __init__(self, atlas, grid_db, bg_rules, use_grid=True):
+        self.atlas = atlas
+        self.grid_db = grid_db
+        self.bg_rules = bg_rules
+        self.use_grid = use_grid
+
+
+def convert_children(raw_nodes, ox, oy, stats, ctx):
+    nodes = [n for n in raw_nodes if n.get("visible", True)]
+    groups = find_groups(nodes)
+    gid = {}
+    for g in groups:
+        for m in g["members"]:
+            gid[id(m)] = g
+    used = set()
+    out = []
+    for n in reversed(nodes):
+        g = gid.get(id(n))
+        if g is not None:
+            if g["done"]:
+                continue
+            g["done"] = True
+            node = make_list(g, ox, oy, used, stats, ctx)
+            if node:
+                out.append(node)
+        else:
+            node = make_node(n, ox, oy, used, stats, ctx)
+            if node:
+                out.append(node)
+    return out
+
+
+def make_list(g, ox, oy, used, stats, ctx):
+    rows = g["rows"]
+    nrows = len(rows)
+    cols = max(len(r["items"]) for r in rows)
+    tpl = rows[0]["items"][0]
+    tb = extent(tpl)
+    itemW = tb[2] - tb[0]
+    itemH = tb[3] - tb[1]
+    if cols <= 1:
+        bs = [extent(r["items"][0]) for r in rows]
+        pitchY = (bs[-1][1] - bs[0][1]) / (nrows - 1) if nrows > 1 else itemH
+        spaceY = pitchY - itemH
+        totalH = pitchY * (nrows - 1) + itemH
+        W = max(b[2] - b[0] for b in bs)
+        rx, ry, sx, sy = 1, nrows, 0, spaceY
+        kind = "rowList"
+    else:
+        row0 = rows[0]["items"]
+        bxs = [extent(m) for m in row0]
+        pitchX = (bxs[-1][0] - bxs[0][0]) / (cols - 1) if cols > 1 else 0
+        pitchY = (extent(rows[-1]["items"][0])[1] - extent(rows[0]["items"][0])[1]) / (nrows - 1) if nrows > 1 else itemH
+        spaceX = pitchX - itemW
+        spaceY = pitchY - itemH
+        W = pitchX * (cols - 1) + itemW
+        totalH = pitchY * (nrows - 1) + itemH
+        rx, ry, sx, sy = cols, nrows, spaceX, spaceY
+        kind = "gridList"
+    x, y = tb[0], tb[1]
+    nm = dedup(used, kind)
+    item_kids = convert_children(tpl.get("children", []), x, y, stats, ctx)
+    item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
+                                     "width": num(itemW), "height": num(itemH)}, "children": item_kids}
+    props = {"name": nm, "x": num(x - ox), "y": num(y - oy),
+             "width": num(W), "height": num(totalH),
+             "repeatX": rx, "repeatY": ry, "spaceX": num(sx), "spaceY": num(sy), "scrollType": 2,
+             "_comp": ITEM_LIST_COMP}
+    stats["lists"].append("%s %s r%dx%d %dx%d" % (nm, g["base"] or "(num)", rx, ry, num(W), num(totalH)))
+    return {"type": "List", "props": props, "children": [item]}
+
+
+def make_node(n, ox, oy, used, stats, ctx):
+    t = n.get("type")
+    if t == "text":
+        ts = n.get("textStyle") or {}
+        txt = (ts.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
+        if not txt.strip():
+            return None
+        size = int(round(ts.get("size") or 24))
+        cx = n.get("x", 0) + n.get("width", 0) / 2.0
+        cy = n.get("y", 0) + n.get("height", 0) / 2.0
+        base = "txt_" + re.sub(r"\s+", "", txt)
+        props = {"name": dedup(used, base[:24]),
+                 "x": num(cx - ox), "y": num(cy - oy),
+                 "width": num(n.get("width", 0)), "height": num(n.get("height", 0)),
+                 "anchorX": 0.5, "anchorY": 0.5,
+                 "text": txt,
+                 "fontSize": size,
+                 "color": (ts.get("color") or "#ffffff").lower(),
+                 "fitContent": "yes", "align": "center", "valign": "middle"}
+        # 多行段落（含换行符，或文本框明显高于一行字）: 项目现有写法是 wordWrap + fitContent=height（按宽度折行，高度自适应）
+        if "\n" in txt or n.get("height", 0) > size * 1.75:
+            props.update({"text": "\n".join(ln.strip() for ln in txt.split("\n")).strip(),
+                          "wordWrap": True, "fitContent": "height",
+                          "align": "left" if (ts.get("align") or "left") == "left" else "center"})
+            if ts.get("leading"):
+                props["leading"] = int(round(ts["leading"]))
+            stats["wrap"] += 1
+        if ts.get("bold"):
+            props["bold"] = True
+        stats["label"] += 1
+        return {"type": "Label", "props": props}
+
+    if t in ("unknown", "shape", "image"):
+        nm0 = clean_name(n.get("name", ""))
+        skin, via = ctx.atlas.lookup(nm0)
+        if not skin:
+            stats["skip"].append({"name": nm0 or n.get("name"), "w": num(n.get("width", 0)),
+                                  "h": num(n.get("height", 0)), "type": t})
+            return None
+        if via == "fuzzy":
+            stats["fuzzy"].append("%s->%s" % (nm0, os.path.splitext(os.path.basename(skin))[0]))
+        w, h = num(n.get("width", 0)), num(n.get("height", 0))
+        props = {"name": dedup(used, nm0 or "img"),
+                 "x": num(n.get("x", 0) - ox), "y": num(n.get("y", 0) - oy),
+                 "width": w, "height": h, "skin": skin, "color": "#ffffff"}
+        base = os.path.splitext(os.path.basename(skin))[0]
+        if base in ctx.bg_rules:
+            r = ctx.bg_rules[base]
+            props.update({"x": r.get("x", props["x"]), "y": r["y"], "width": r["w"], "height": r["h"], "useSourceSize": True})
+        elif ctx.use_grid and base in ctx.grid_db:
+            nat = ctx.atlas.natural_size(skin)
+            if nat and (abs(nat[0] - w) > 1 or abs(nat[1] - h) > 1) and w > 0 and h > 0:
+                props["sizeGrid"] = ctx.grid_db[base]
+                stats["grid"] += 1
+        stats["image"] += 1
+        return {"type": "Image", "props": props}
+
+    if t == "container":
+        b = extent(n)
+        kids = convert_children(n.get("children", []), b[0], b[1], stats, ctx)
+        nm0 = clean_name(n.get("name", "")) or "box"
+        if not kids:
+            stats["skip"].append({"name": nm0, "type": "emptyContainer"})
+            return None
+        props = {"name": dedup(used, nm0),
+                 "x": num(b[0] - ox), "y": num(b[1] - oy),
+                 "width": num(b[2] - b[0]), "height": num(b[3] - b[1])}
+        stats["box"] += 1
+        return {"type": "Box", "props": props, "children": kids}
+
+    stats["skip"].append({"name": "%s:%s" % (t, n.get("name")), "type": t or "?"})
+    return None
+
+
+def count_nodes(ns):
+    c = 0
+    for n in ns:
+        c += 1
+        if n.get("type") == "List":
+            c += count_nodes(n["children"][0].get("children", []))
+        else:
+            c += count_nodes(n.get("children", []))
+    return c
+
+
+def walk_names(ns):
+    for n in ns:
+        yield n["props"]["name"]
+        if n.get("type") == "List":
+            yield from walk_names(n["children"][0].get("children", []))
+        else:
+            yield from walk_names(n.get("children", []))
+
+
+def parse_names(s):
+    m = {}
+    for part in (s or "").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            m[k.strip()] = v.strip()
+    return m
+
+
+def resolve_view_names(arts, name, names_map, prefix):
+    out = []
+    ascii_ok = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    for i, a in enumerate(arts):
+        an = a["name"]
+        v = None
+        if an in names_map:
+            v = names_map[an]
+        elif name and len(arts) == 1:
+            v = name
+        elif prefix:
+            v = "%s_%d" % (prefix, i + 1)
+        elif ascii_ok.match(clean_name(an)):
+            v = clean_name(an)
+        else:
+            v = "View%02d" % (i + 1)
+        out.append(v)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--raw", default="lanhu_raw", help="raw-tree.json 或其所在目录")
+    ap.add_argument("--out", default=None, help="specs.json 输出路径（默认与 raw-tree 同目录）")
+    ap.add_argument("--name", default=None, help="单画板时的 View 名（不含 .lh），如 MailDetailView")
+    ap.add_argument("--names", default=None, help='多画板映射: "画板名=ViewName,画板2=Name2"')
+    ap.add_argument("--prefix", default=None, help="多画板未命中映射时的统一前缀，如 Mail -> Mail_1..N")
+    ap.add_argument("--project", default=DEFAULT_PROJECT)
+    ap.add_argument("--rules", default=os.path.join(SKILL_DIR, "rules"))
+    ap.add_argument("--no-grid", action="store_true")
+    ap.add_argument("--bg-color", default=None, help="根节点底色，如 #f7ffff")
+    ap.add_argument("--suffix", default="", help="追加到文件名的后缀，如 _ai")
+    args = ap.parse_args()
+
+    raw_path = os.path.join(args.raw, "raw-tree.json") if os.path.isdir(args.raw) else args.raw
+    raw_dir = os.path.dirname(os.path.abspath(raw_path))
+    out_path = args.out or os.path.join(raw_dir, "specs.json")
+    raw = json.load(open(raw_path, encoding="utf-8"))
+    assets = os.path.join(args.project, "assets")
+    if not os.path.isdir(assets):
+        raise SystemExit("找不到项目 assets 目录: %s（检查 --project）" % assets)
+    grid_db, bgr = load_rules(args.rules)
+    ctx = Ctx(Atlas(assets), grid_db, bgr, use_grid=not args.no_grid)
+
+    arts = raw["artboards"]
+    names_map = parse_names(args.names)
+    if args.name and not names_map and len(arts) > 1:
+        print("!! 该设计稿有 %d 个画板，--name 只适用于单画板。请改用 --names \"画板名=ViewName,...\"：" % len(arts))
+        for a in arts:
+            print("   画板 %r (%sx%s)" % (a["name"], a["width"], a["height"]))
+        sys.exit(2)
+    vnames = resolve_view_names(arts, args.name, names_map, args.prefix)
+    for a, v in zip(arts, vnames):
+        if a["name"] not in names_map and not ascii_ok_name(v):
+            print("  ! 画板 %r -> 文件名 %r 非纯英文，建议用 --names 指定" % (a["name"], v))
+
+    out, missing = [], []
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0}
+    for i, (a, vn) in enumerate(zip(arts, vnames)):
+        nodes = raw["nodes"].get(a["name"])
+        if nodes is None:
+            print("!! no nodes for artboard %r" % a["name"])
+            continue
+        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": [], "lists": [], "fuzzy": [], "grid": 0, "wrap": 0}
+        kids = convert_children(nodes, 0, 0, stats, ctx)
+        stats["list"] = len(stats["lists"])
+        aw, ah = a.get("width") or 720, a.get("height") or 1280
+        rw = 720 if 700 <= aw <= 770 else num(aw)
+        rh = 1280 if 1240 <= ah <= 1320 else num(ah)
+        root_props = {"name": "Root", "x": 0, "y": 0, "width": rw, "height": rh, "mouseThrough": True}
+        if rw != 720:
+            print("  ! 画板尺寸 %sx%s 非标准 720x1280，根节点按画板实际尺寸建（%sx%s）" % (aw, ah, rw, rh))
+        if args.bg_color:
+            root_props["bgColor"] = args.bg_color
+        unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
+                "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
+        out.append(unit)
+        for k in ("image", "label", "box", "list", "grid", "fuzzy", "wrap"):
+            total[k] += len(stats[k]) if k == "fuzzy" else stats[k]
+        total["skip"] += len(stats["skip"])
+        for s in stats["skip"]:
+            s2 = dict(s)
+            s2.update({"artboard": a["name"], "file": unit["file"]})
+            missing.append(s2)
+        print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d skip=%2d  %s" % (
+            i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
+            stats["grid"], len(stats["fuzzy"]), len(stats["skip"]), "; ".join(stats["lists"])[:60]))
+
+    json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    mp = os.path.splitext(out_path)[0] + ".missing.json"
+    json.dump(missing, open(mp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    # 缺失清单可读版
+    from collections import Counter
+    agg = Counter()
+    ex = {}
+    for s in missing:
+        k = (s["name"], s.get("w", 0), s.get("h", 0), s.get("type", ""))
+        agg[k] += 1
+        ex.setdefault(k, s.get("artboard", ""))
+    mdp = os.path.splitext(out_path)[0] + ".missing.md"
+    lines = ["# atlas 里找不到的图层（疑似漏切图）", "", "| 图层名 | 尺寸 | 类型 | 次数 | 画板 | 判定 |", "|---|---|---|---|---|---|"]
+    for (nm, w, h, t), c in sorted(agg.items(), key=lambda x: (-x[1], str(x[0][0]))):
+        kind = "疑似漏切图" if MISSING_PREFIX.match(str(nm)) and t in ("unknown", "shape", "image") else "动态/非规范"
+        lines.append("| %s | %sx%s | %s | %d | %s | %s |" % (nm, w, h, t, c, ex[(nm, w, h, t)], kind))
+    open(mdp, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d grid=%d fuzzy=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["grid"], total["fuzzy"], total["skip"]))
+    print("specs:", out_path)
+    print("missing:", mp, "(%d 层 / %d 种)" % (len(missing), len(agg)))
+
+
+def ascii_ok_name(v):
+    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", v or ""))
+
+
+if __name__ == "__main__":
+    main()
