@@ -47,6 +47,18 @@ export async function main(args) {
     const root = scene.rootNode2D;
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     async function make(spec, parent) {
+        if (spec.prefab) {
+            const p = spec.props || {};
+            let n = await scene.instantiatePrefab(spec.prefab, {name: p.name || "Prefab"}, parent);
+            if (!n) throw new Error("instantiatePrefab failed: " + (p.name || spec.prefab));
+            await scene.addNode(parent, n);
+            if (p.x !== undefined) n.props.x = p.x;
+            if (p.y !== undefined) n.props.y = p.y;
+            if (p.width !== undefined) n.props.width = p.width;
+            if (p.height !== undefined) n.props.height = p.height;
+            await scene.syncNode(n);
+            return n;
+        }
         let n = await scene.createNode(spec.type, spec.props, parent);
         if (!n) throw new Error("createNode failed: " + JSON.stringify(spec.props && spec.props.name));
         await scene.addNode(parent, n);
@@ -97,7 +109,18 @@ class Fixer:
 
     def fix(self, actual, spec, path=""):
         if spec.get("prefab"):
-            raise RuntimeError("prefab 实例装配尚未启用: %s" % spec["props"]["name"])
+            # prefab 实例节点：落盘只有 _$prefab + name/active/x/y/visible（+ 可选的宽高覆盖），子节点不在本文件里
+            props = spec["props"]
+            want = props.get("name")
+            if want and actual.get("name") != want:
+                self.setk(actual, "name", want)
+            if path != "":
+                self.setk(actual, "x", _num(props.get("x", 0)))
+                self.setk(actual, "y", _num(props.get("y", 0)))
+            for k in ("width", "height"):
+                if k in props:
+                    self.setk(actual, k, _num(props[k]))
+            return
         typ = spec["type"]
         props = spec["props"]
         want = props.get("name")

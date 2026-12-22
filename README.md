@@ -22,8 +22,9 @@
 - **缺失图片自动补齐 + 缺图提醒**：工程 atlas 没有的切图，先按「图层名+尺寸」查 `rules/name_alias.json` 认到工程已有切图/预制体/纯色块（`底`/`返回按钮`/`组 266`/`顶部` 等），再按名到美术资源目录递归查找，命中就拷到 `assets/atlas/<与导出目录同名>/` 并直接生成 Image；**真正两边都没有的（缺素材/位图、疑似漏切图、整屏/拼合截图位图）才会进 `specs.missing.md` 顶部「⚠️ 需要补图」和控制台 `!! 提醒`**（其中整屏/拼合截图位图单独归为「向美术确认底图」），预制体/动态道具头像/形状等占位单独归入「不算缺图」。
 - **切图名模糊归一化**：`img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；只去描述后缀/尾数字且 atlas 必须真有该文件（不同款式 `dz1` 不会误配到 `dz4`）。
 - **九宫格经验库**：`rules/grid_db.json` 收录 301 种切图的真实 `sizeGrid`（从 1000+ 已实现 `.lh` 统计），仅当切图被拉伸/压缩时自动套用。
-- **重复行/网格 → `List`**：① 规则排列的兄弟容器；② 平铺散层等距行（每行压成一张 ~550×153 位图、按钮/次数/价格散在同层）——同基名+同尺寸+同 x+等距 y ≥3 行即生成 `List`，以第 1 行（含 ±12px 内按钮/文本）作 `itemRender`，`spaceY = 行距-行高`（`scrollType:2`、内联 `itemRender`、挂 `ItemListRenderHandler.ts`）；不规则布局保持静态。
+- **重复行/网格 → `List`**：① 规则排列的兄弟容器；② 平铺散层等距行（每行压成一张 ~550×153 位图、按钮/次数/价格散在同层）——同基名+同尺寸+同 x+等距 y ≥3 行即生成 `List`，以第 1 行（含 ±12px 内按钮/文本）作 `itemRender`，`spaceY = 行距-行高`（`scrollType:2`、挂 `ItemListRenderHandler.ts`）；行模板命中 `rules/prefab_rules.json` 的 `list_items` 时 `itemRender` 直接用工程 prefab 实例（如 `组 1` 550×153 → `LimitGiftItem.lh`），否则内联在当前 `.lh`；不规则布局保持静态。
 - **按钮生成 `Button`**：切图名 `btn_` 开头且 ≥40×30 → `Button`，`stateNum` 按切图自然高 ÷ 节点高推断（两态合并图如 `btn_com_mzmy` 190×124 放 176×62 → 2），视觉与工程按钮一致。
+- **公共 prefab 自动装配**：`rules/prefab_rules.json` 登记「设计稿特征 → 工程 prefab」（uuid 从 `<项目>/assets/<prefab>.meta` 读）——`顶部` 693×124 → `HomeHeadResourceView.lh`（放 0,0）；`元宝资源`+`铜钱资源` 顶层散件 → `CommonTopResItem.lh`（放 176,26，连同 `微信关闭` 一起吸收）；`组 1` 550×153 平铺行 → List.itemRender 用 `LimitGiftItem.lh`。`build_lh.py` 走 IDE `scene.instantiatePrefab` 落盘，结果与工程里手工摆的 prefab 实例同构（`_$prefab`+`name`+`x/y`+`active/visible`）。
 - **文本折行**：含换行或文本框明显高于一行 → `wordWrap + fitContent=height`；单行 `fitContent=yes` + 中心锚点。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、重算 Box/List 宽高、半像素取整——`build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 - **环境自举**：`bootstrap.py` 检查 Python 依赖、自动安装 `lanhu-mcp` fork（仓库自带 `vendor/lanhu-mcp` 源码）、登记 `mcp.json`（改前备份）、提醒登录蓝湖与打开 LayaAir IDE 的 AI/MCP 服务。
@@ -114,12 +115,12 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 
 | 产物 | 说明 |
 |---|---|
-| `specs.json` | 内部规格：每个画板 `{index, group, cn, file, origin, tree}`；`tree` 为 Laya `.lh` 同构节点树（Image/Label/Box/List） |
+| `specs.json` | 内部规格：每个画板 `{index, group, cn, file, origin, tree}`；`tree` 为 Laya `.lh` 同构节点树（Image/Label/Box/List/Button/Prefab） |
 | `specs.missing.md/.json` | atlas（和素材搜索目录）找不到的图层。三类：**缺素材/位图**（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、**疑似漏切图**（规范前缀 `img_/btn_/bg_/icon_/…` 但工程没有）、**整屏拼合位图 / 拼合截图位图**（720×1280 默认名位图或登记的区块截图，文字/头像已烤进图，不是切图，需向美术确认底图）；另有「预制体占位 / 动态预制体 / 动态非规范 / 空图层 / 空容器」等不算缺图的占位。图层名里手滑的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt_xbt3`）；「素材库」列 ✅ 表示素材目录里有（已导入或可加 `--copy-found`），❌ 无的汇总在顶部「⚠️ 需要补图」（① 要补切图 / ② 拼合截图位图需确认）并在控制台 `!! 提醒` 打印名字 |
 | `check_sheet.png` / `check_NN_side.png` | 离线渲染与设计稿并排对比（左设计稿裁图，右 `.lh` 渲染） |
 | `meta.json` / `preview.png` | 设计稿信息与整板预览图 |
 
-**不做的事**：不生成游戏逻辑 TS；不从设计稿自动切图（只在 atlas → 美术资源目录里按名查找并拷贝，两边都没有的列清单提醒）；`btn_` 切图生成 `Button` 但不挂 `Button.ts`/`Reddot.ts` 脚本，公共 prefab（`CommonDialogView`/`IconItem`/`PanelProgressBar`/`CommonTopResItem` 等）不自动装配；离线渲染里 `List` 各行是同一模板重复（运行时由 `ItemListRenderHandler` 填数据），不是错位。
+**不做的事**：不生成游戏逻辑 TS；不从设计稿自动切图（只在 atlas → 美术资源目录里按名查找并拷贝，两边都没有的列清单提醒）；`btn_` 切图生成 `Button` 但不挂 `Button.ts`/`Reddot.ts` 脚本；公共 prefab 只自动装配 `rules/prefab_rules.json` 里登记的三类（`HomeHeadResourceView` / `CommonTopResItem` / 列表项 `LimitGiftItem`），其它（`CommonDialogView`/`IconItem`/`PanelProgressBar` 等）不自动装配；prefab 实例里运行时才填的内容（头像/道具格/文案）静态为空壳；离线渲染里 `List` 各行是同一模板重复（运行时由 `ItemListRenderHandler` 填数据），不是错位。
 
 ## 转换规则摘要
 
@@ -132,7 +133,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 素材搜索导入与提醒 / 用户配置，共 22 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 用户配置，共 28 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测、文本文件 LF 检查、常见密钥模式扫描。
@@ -154,6 +155,7 @@ scripts/
 rules/
   grid_db.json               301 种切图九宫格经验值
   name_alias.json            乱名/占位层 ↔ 工程已有切图/预制体/动态资源（底/返回按钮/组 266/全服奖励/顶部/组 29=IconItem/元宝资源等顶部散件/道具头像 id/拼合截图位图登记等）
+  prefab_rules.json          公共 prefab 自动装配：bind（顶部→HomeHeadResourceView；元宝资源+铜钱资源→CommonTopResItem）、list_items（组 1 550×153→LimitGiftItem）
   bootstrap.json             可选：内网 lanhu-mcp fork 地址
 vendor/lanhu-mcp/            蓝湖 MCP fork 源码（自动安装用）
 tests/
@@ -167,6 +169,8 @@ tests/
 - 散件平铺且整板宽 > 820 的稿（疑似多屏并排但没有任何画板组/整屏位图）目前按一块处理会右溢出；先在蓝湖里拆开再转。
 - 补图只按名查找+拷贝：素材目录里也没有的新版整屏背景/拼合截图位图（如 `img_gg_bjtu`、`bg_com_mb`、`图层 919`、`图层 573`、`图层 80`）需要美术重新出图或设计稿切片；这些层生成时跳过，整屏背景沿用工程旧版切图。
 - 蓝湖 Sketch JSON 未导出的层（组件内部/位图化浮层）无法生成，只能靠对比图发现。
+- `rules/prefab_rules.json` 里的 prefab 路径/触发尺寸来自某款工程的标准答案，换项目要么改这份规则（`bind`/`list_items` 里的 `prefab`、`detect`、`name/w/h`），要么删掉它退回占位处理；规则里 prefab 的 `.meta` 不存在会自动跳过。
+- 列表项/顶部资源条换成 prefab 后，离线渲染只能画 prefab 的静态壳（运行时才填的头像、道具格、文本为空），与设计稿整行位图的 `mean_abs_diff` 会偏高（限时活动 16.3 → 25.4），结构请对照工程标准 `.lh` 看。
 - `rules/grid_db.json` 是从某款三国题材手游工程统计的，换项目建议重新统计；不复用也能跑，只是少了自动九宫格。
 - 九宫格只在切图尺寸 ≠ 节点尺寸时套用；`btn_` 切图按自然高 ÷ 节点高推断 `stateNum`（≈2/≈3 态），非整倍数的特殊切法识别不到，会退回 1 态。
 

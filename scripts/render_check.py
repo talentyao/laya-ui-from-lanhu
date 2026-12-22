@@ -54,10 +54,43 @@ def slice9(im, w, h, grid):
     return out
 
 
+class AssetIndex:
+    """uuid -> 资源绝对路径（惰性遍历 assets 下的 *.meta，仅在遇到 res:// 或 prefab 实例时才建）。"""
+    EXTS = (".png", ".jpg", ".jpeg", ".webp", ".lh")
+
+    def __init__(self, assets):
+        self.assets = assets
+        self.by_uuid = None
+
+    def lookup(self, uuid):
+        if not uuid:
+            return None
+        if self.by_uuid is None:
+            idx = {}
+            for root, _dirs, files in os.walk(self.assets):
+                for fn in files:
+                    if not fn.endswith(".meta"):
+                        continue
+                    stem = fn[:-5]
+                    if os.path.splitext(stem)[1].lower() not in self.EXTS:
+                        continue
+                    try:
+                        with open(os.path.join(root, fn), encoding="utf-8") as f:
+                            u = json.load(f).get("uuid")
+                    except Exception:
+                        continue
+                    if u:
+                        idx[u] = os.path.join(root, stem)
+            self.by_uuid = idx
+        return self.by_uuid.get(uuid)
+
+
 def render_lh(d_lh, assets):
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0}
     missing = []
+    index = AssetIndex(assets)
+    pf_cache = {}
 
     def paste(im, left, top):
         left, top = int(round(left)), int(round(top))
@@ -67,14 +100,47 @@ def render_lh(d_lh, assets):
             return
         canvas.alpha_composite(im.crop((sx0, sy0, sx1, sy1)), (max(0, left), max(0, top)))
 
-    def draw(node, ox, oy):
+    def load_prefab(uuid):
+        """按 uuid 找 prefab(.lh) 并读入；找不到/解析失败返回 None。"""
+        if uuid in pf_cache:
+            return pf_cache[uuid]
+        d = None
+        p = index.lookup(uuid)
+        if p and p.lower().endswith(".lh"):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+            except Exception:
+                d = None
+        pf_cache[uuid] = d
+        return d
+
+    def draw(node, ox, oy, pdepth=0, count=True):
         nonlocal canvas
+        if node.get("visible") is False:
+            return
         typ = node.get("_$type")
         ax, ay = node.get("anchorX", 0), node.get("anchorY", 0)
         w, h = node.get("width"), node.get("height")
+        sx1, sy1 = node.get("scaleX", 1), node.get("scaleY", 1)
+        if sx1 in (None, 0):
+            sx1 = 1
+        if sy1 in (None, 0):
+            sy1 = 1
+        if w is not None and sx1 != 1:
+            w = w * sx1
+        if h is not None and sy1 != 1:
+            h = h * sy1
         x, y = ox + node.get("x", 0), oy + node.get("y", 0)
         if node.get("_$prefab"):
-            stat["prefab"] += 1
+            if count:
+                stat["prefab"] += 1
+            pf = load_prefab(node["_$prefab"]) if pdepth < 6 else None
+            if pf is not None:
+                # 展开 prefab：把实例当透明容器，按实例位置画 prefab 根下的子节点（子节点坐标相对 prefab 根）
+                for c in pf.get("_$child") or []:
+                    draw(c, x, y, pdepth + 1, False)
+                return
             key = node["_$prefab"][:8]
             pw, ph = w or 0, h or 0
             dr = ImageDraw.Draw(canvas)
@@ -86,13 +152,18 @@ def render_lh(d_lh, assets):
             skin = node.get("skin")
             if not skin:
                 return
-            p = os.path.join(assets, skin.replace("/", os.sep))
-            if not os.path.exists(p):
+            if skin.startswith("res://"):
+                p = index.lookup(skin[6:])
+            else:
+                p = os.path.join(assets, skin.replace("/", os.sep))
+            if not p or not os.path.exists(p):
                 missing.append(skin)
                 return
             im = Image.open(p).convert("RGBA")
             if node.get("useSourceSize"):
                 w, h = im.size
+                if sx1 != 1 or sy1 != 1:
+                    w, h = w * sx1, h * sy1
             left, top = x - w * ax, y - h * ay
             if node.get("sizeGrid"):
                 im = slice9(im, int(w), int(h), node["sizeGrid"])
@@ -111,21 +182,30 @@ def render_lh(d_lh, assets):
                     for cc in range(int(node.get("repeatX") or 1)):
                         ix = x + cc * (iw + node.get("spaceX", 0))
                         iy = y + rr * (ih + node.get("spaceY", 0))
-                        for ch in tmpl.get("_$child") or []:
-                            draw(ch, ix, iy)
+                        if tmpl.get("_$prefab"):
+                            # 列表项模板是 prefab 实例：直接展开画（实例自带宽高），重复项不重复计数
+                            if count and rr == 0 and cc == 0:
+                                stat["prefab"] += 1
+                            draw(tmpl, ix - tmpl.get("x", 0), iy - tmpl.get("y", 0), pdepth, False)
+                        else:
+                            for ch in tmpl.get("_$child") or []:
+                                draw(ch, ix, iy, pdepth)
             canvas = real
             vx0, vy0 = int(round(x)), int(round(y))
             sx0, sy0 = max(0, vx0), max(0, vy0)
-            sx1, sy1 = min(W, vx0 + int(w)), min(H, vy0 + int(h))
-            if sx1 > sx0 and sy1 > sy0:
-                canvas.alpha_composite(sub.crop((sx0, sy0, sx1, sy1)), (sx0, sy0))
+            sx2, sy2 = min(W, vx0 + int(w)), min(H, vy0 + int(h))
+            if sx2 > sx0 and sy2 > sy0:
+                canvas.alpha_composite(sub.crop((sx0, sy0, sx2, sy2)), (sx0, sy0))
         elif typ == "Button":
             stat["button"] += 1
             skin = node.get("skin")
             left, top = x - (w or 0) * ax, y - (h or 0) * ay
             if skin:
-                p = os.path.join(assets, skin.replace("/", os.sep))
-                if not os.path.exists(p):
+                if skin.startswith("res://"):
+                    p = index.lookup(skin[6:])
+                else:
+                    p = os.path.join(assets, skin.replace("/", os.sep))
+                if not p or not os.path.exists(p):
                     missing.append(skin)
                     return
                 im = Image.open(p).convert("RGBA")
@@ -140,14 +220,17 @@ def render_lh(d_lh, assets):
             text = node.get("text", "")
             if not text:
                 return
+            # prefab 内部（运行时才填数据的模板）的默认占位文案不画，避免 "Label/label" 干扰对比
+            if pdepth > 0 and text in ("Label", "label", "Title", "title"):
+                return
             dr = ImageDraw.Draw(canvas)
-            fnt = ImageFont.truetype(FONT, node.get("fontSize", 20))
+            fnt = ImageFont.truetype(FONT, int(round(node.get("fontSize", 20) * sy1)))
             dr.text((x, y), text, font=fnt, fill=node.get("color", "#ffffff"), anchor="mm",
                     stroke_width=node.get("stroke", 0) or 0, stroke_fill=node.get("strokeColor", "#000000"))
         elif typ == "Box":
             stat["box"] += 1
             for c in node.get("_$child") or []:
-                draw(c, x, y)
+                draw(c, x, y, pdepth, count)
 
     for c in d_lh.get("_$child") or []:
         draw(c, 0, 0)

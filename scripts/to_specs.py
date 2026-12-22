@@ -91,6 +91,24 @@ def load_alias(rules_dir):
 ALIAS_CFG = load_alias(os.path.join(SKILL_DIR, "rules"))
 
 
+def load_prefab_rules(rules_dir):
+    """公共 prefab 装配规则：设计稿里出现的公共 prefab 截图/散件 -> 工程 prefab 路径（rules/prefab_rules.json）。"""
+    p = os.path.join(rules_dir, "prefab_rules.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            d.setdefault("bind", [])
+            d.setdefault("list_items", [])
+            return d
+        except Exception:
+            pass
+    return {"bind": [], "list_items": []}
+
+
+PREFAB_CFG = load_prefab_rules(os.path.join(SKILL_DIR, "rules"))
+
+
 def _name_eq(a, b):
     a, b = str(a or "").strip(), str(b or "").strip()
     if not a or not b:
@@ -421,6 +439,19 @@ class Ctx:
         self.search = search
         self.copy_found = copy_found
         self.found_dir = found_dir or "atlas/_found"
+        self._pf_uuid = {}
+
+    def prefab_uuid(self, rel):
+        """工程 prefab（.lh）的 uuid，从 <assets>/<rel>.meta 读；不存在返回 None。"""
+        if not rel or not self.project:
+            return None
+        if rel not in self._pf_uuid:
+            p = os.path.join(self.project, "assets", rel.replace("/", os.sep) + ".meta")
+            try:
+                self._pf_uuid[rel] = json.load(open(p, encoding="utf-8")).get("uuid")
+            except Exception:
+                self._pf_uuid[rel] = None
+        return self._pf_uuid[rel]
 
     def import_found(self, src):
         """把素材目录里找到的图拷到 <project>/assets/<found_dir>/，返回相对 assets 的 skin 路径。"""
@@ -495,20 +526,29 @@ def make_flat_list(f, ox, oy, used, stats, ctx, parent=None):
     tpl, comps = f["template"], f["template_companions"]
     w, h, pitch = f["w"], f["h"], f["pitch"]
     x, y = extent(tpl)[0], extent(tpl)[1]
-    item_parent = {"name": "List", "w": num(w), "h": num(h)}
-    kids = []
-    if tpl.get("type") == "container":
-        kids += convert_children(tpl.get("children", []), x, y, stats, ctx, item_parent)
+    li = list_item_rule(f["base"], w, h, raw_name=tpl.get("name"))
+    li_uuid = ctx.prefab_uuid(li.get("prefab") or "") if li else None
+    if li and li_uuid:
+        # 行模板命中工程已有列表项 prefab（如 限时礼包行 = LimitGiftItem.lh）：itemRender 直接用 prefab 实例
+        pname = li.get("name_en") or os.path.splitext(os.path.basename(li["prefab"]))[0]
+        item = {"type": "Prefab", "prefab": li_uuid, "prefab_path": li["prefab"],
+                "props": {"name": pname, "x": 0, "y": 0, "width": num(w), "height": num(h)}}
+        stats["prefab"].append("%s(itemRender) <- %s" % (pname, li["prefab"]))
     else:
-        c = make_node(tpl, x, y, used, stats, ctx, item_parent)
-        if c:
-            kids.append(c)
-    for comp in comps:
-        c = make_node(comp, x, y, used, stats, ctx, item_parent)
-        if c:
-            kids.append(c)
-    item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
-                                     "width": num(w), "height": num(h)}, "children": kids}
+        item_parent = {"name": "List", "w": num(w), "h": num(h)}
+        kids = []
+        if tpl.get("type") == "container":
+            kids += convert_children(tpl.get("children", []), x, y, stats, ctx, item_parent)
+        else:
+            c = make_node(tpl, x, y, used, stats, ctx, item_parent)
+            if c:
+                kids.append(c)
+        for comp in comps:
+            c = make_node(comp, x, y, used, stats, ctx, item_parent)
+            if c:
+                kids.append(c)
+        item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
+                                         "width": num(w), "height": num(h)}, "children": kids}
     totalH = pitch * (len(rows) - 1) + h
     props = {"name": dedup(used, "rowList"), "x": num(x - ox), "y": num(y - oy),
              "width": num(w), "height": num(totalH),
@@ -518,9 +558,103 @@ def make_flat_list(f, ox, oy, used, stats, ctx, parent=None):
     return {"type": "List", "props": props, "children": [item]}
 
 
+def _prefab_name(rule):
+    return rule.get("name") or os.path.splitext(os.path.basename(rule.get("prefab", "")))[0]
+
+
+def find_prefab_binds(nodes, ctx):
+    """在兄弟节点里找公共 prefab 的触发特征（rules/prefab_rules.json 的 bind）：
+    detect 里每一项都要在同级找到一个「名字 + 尺寸」对得上的层；命中后 absorb 列出的层换成 prefab 实例节点。"""
+    out = []
+    for rule in PREFAB_CFG.get("bind", []):
+        rel = rule.get("prefab") or ""
+        uuid = ctx.prefab_uuid(rel)
+        if not uuid:
+            continue
+        dets = rule.get("detect") or []
+        if not dets:
+            continue
+        matched, ids, ok = [], set(), True
+        for det in dets:
+            tol = det.get("tol", 3)
+            hit = None
+            for n in nodes:
+                if id(n) in ids or not _name_eq(n.get("name", ""), det.get("name")):
+                    continue
+                w, h = n.get("width") or 0, n.get("height") or 0
+                if det.get("w") is not None and abs(w - det["w"]) > tol:
+                    continue
+                if det.get("h") is not None and abs(h - det["h"]) > tol:
+                    continue
+                hit = n
+                break
+            if hit is None:
+                ok = False
+                break
+            ids.add(id(hit))
+            matched.append(hit)
+        if not ok:
+            continue
+        anames = rule.get("absorb") or [d.get("name") for d in dets]
+        detnames = {re.sub(r"\s+", "", str(d.get("name") or "")) for d in dets}
+        absorbed = []
+        for n in nodes:
+            raw = str(n.get("name") or "")
+            if not any(_name_eq(raw, an) for an in anames):
+                continue
+            # detect 重名的层只吸收真正命中的那个，避免误伤
+            if re.sub(r"\s+", "", raw) in detnames and id(n) not in ids:
+                continue
+            absorbed.append(n)
+        place = rule.get("place") or {}
+        if "x" in place and "y" in place:
+            x, y = place["x"], place["y"]
+        else:
+            src = None
+            for n in absorbed + matched:
+                if _name_eq(n.get("name", ""), place.get("from", "")):
+                    src = n
+                    break
+            if src is None:
+                src = matched[0]
+            ex = extent(src)
+            x, y = ex[0] + place.get("dx", 0), ex[1] + place.get("dy", 0)
+        out.append({"rule": rule, "uuid": uuid, "rel": rel, "name": _prefab_name(rule),
+                    "x": x, "y": y, "absorbed": absorbed, "done": False})
+    return out
+
+
+def make_prefab_node(b, ox, oy, used, stats, ctx):
+    nm = dedup(used, b["name"])
+    stats["prefab"].append("%s <- %s" % (nm, b["rel"]))
+    return {"type": "Prefab", "prefab": b["uuid"], "prefab_path": b["rel"],
+            "props": {"name": nm, "x": num(b["x"] - ox), "y": num(b["y"] - oy)}}
+
+
+def list_item_rule(base, w, h, tol=3, raw_name=None):
+    """平铺行模板 -> 工程列表项 prefab。base 是 norm_base 后的基名（会去掉尾部数字，如 组 1 -> 组），
+    所以同时用模板原始层名（clean_name 后）再比一次，规则里写的是设计稿里的真实层名。"""
+    cands = [base]
+    if raw_name:
+        cands.append(clean_name(raw_name))
+    for r in PREFAB_CFG.get("list_items", []):
+        if not any(_name_eq(nm, r.get("name")) for nm in cands):
+            continue
+        if abs((w or 0) - r.get("w", -99)) <= tol and abs((h or 0) - r.get("h", -99)) <= tol:
+            return r
+    return None
+
+
 def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     nodes = [n for n in raw_nodes if n.get("visible", True)]
-    groups = find_groups(nodes)
+    # 公共 prefab 自动装配：命中特征（如 顶部 693x124 / 元宝资源+铜钱资源 散件）的层换成 prefab 实例
+    pbinds = find_prefab_binds(nodes, ctx)
+    by_abs = {}
+    for b in pbinds:
+        for m in b["absorbed"]:
+            by_abs[id(m)] = b
+    rest = [n for n in nodes if id(n) not in by_abs]
+    groups = find_groups(rest)
     gid = {}
     consumed = set()
     for g in groups:
@@ -528,7 +662,7 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
             gid[id(m)] = g
             consumed.add(id(m))
     # 平铺散层列表：在常规 container 分组之外再识别一轮
-    flat = find_flat_rows([n for n in nodes if id(n) not in consumed])
+    flat = find_flat_rows([n for n in rest if id(n) not in consumed])
     fid = {}
     for f in flat:
         for m in f["members"]:
@@ -536,6 +670,14 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     used = set()
     out = []
     for n in reversed(nodes):
+        b = by_abs.get(id(n))
+        if b is not None:
+            if not b["done"]:
+                b["done"] = True
+                node = make_prefab_node(b, ox, oy, used, stats, ctx)
+                if node:
+                    out.append(node)
+            continue
         g = gid.get(id(n))
         if g is not None:
             if g["done"]:
@@ -805,8 +947,9 @@ def main():
     ap.add_argument("--found-dir", default=None,
                     help="导入目录（相对 assets），如 atlas/<UI导出目录名>；默认 atlas/_found")
     args = ap.parse_args()
-    global ALIAS_CFG
+    global ALIAS_CFG, PREFAB_CFG
     ALIAS_CFG = load_alias(args.rules)
+    PREFAB_CFG = load_prefab_rules(args.rules)
 
     raw_path = os.path.join(args.raw, "raw-tree.json") if os.path.isdir(args.raw) else args.raw
     raw_dir = os.path.dirname(os.path.abspath(raw_path))
@@ -842,13 +985,13 @@ def main():
             print("  ! 画板 %r -> 文件名 %r 非纯英文，建议用 --names 指定" % (a["name"], v))
 
     out, missing = [], []
-    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
             print("!! no nodes for artboard %r" % a["name"])
             continue
-        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "grid": 0, "wrap": 0}
+        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "grid": 0, "wrap": 0}
         kids = convert_children(nodes, 0, 0, stats, ctx)
         stats["list"] = len(stats["lists"])
         aw, ah = a.get("width") or 720, a.get("height") or 1280
@@ -862,8 +1005,8 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        for k in ("image", "label", "box", "list", "button", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
-            total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors") else stats[k]
+        for k in ("image", "label", "box", "list", "button", "prefab", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
+            total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors", "prefab") else stats[k]
         total["skip"] += len(stats["skip"])
         for s in stats["skip"]:
             s2 = dict(s)
@@ -954,8 +1097,8 @@ def main():
         if conf:
             print("   （其中 %d 个是设计稿导出的整屏/拼合截图位图，不是切图，向美术确认底图即可：%s）" % (len(conf), "、".join(conf)))
 
-    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
-        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["grid"], total["fuzzy"],
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["fuzzy"],
         total["found"], total["alias"], total["colors"], total["skip"]))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)

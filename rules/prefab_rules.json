@@ -1,0 +1,31 @@
+{
+ "_doc": "公共 prefab 自动装配规则（来自与工程已实现 .lh 的比对）。bind: 设计稿里出现这些层（名字+尺寸双匹配）时，把 absorb 列出的层换成 prefab 实例节点；place 给固定 x/y 或相对 from 层的偏移。list_items: 平铺等距行的模板命中时，List.itemRender 直接用该 prefab 实例。prefab 路径相对 <项目>/assets/，uuid 从同名 .meta 读取，缺失则整条规则不生效（退回原来的占位/缺图处理）。",
+ "bind": [
+  {
+   "id": "top_bar_home",
+   "prefab": "pages/home/HomeHeadResourceView.lh",
+   "detect": [{"name": "顶部", "w": 693, "h": 124}],
+   "absorb": ["顶部"],
+   "place": {"x": 0, "y": 0},
+   "why": "顶部资源条（头像/战力/元宝铜钱/返回）：工程 MailView/RankView/DailySignView 都挂 HomeHeadResourceView（720x135，放 0,0）；设计稿里是一张 693x124 的位图截图"
+  },
+  {
+   "id": "top_bar_flat",
+   "prefab": "pages/common/CommonTopResItem.lh",
+   "detect": [{"name": "元宝资源", "h": 43}, {"name": "铜钱资源", "h": 45}],
+   "absorb": ["元宝资源", "铜钱资源", "微信关闭"],
+   "place": {"from": "元宝资源", "dx": 1, "dy": 3},
+   "why": "限时活动等设计稿把顶部资源条拆成 元宝资源/铜钱资源/微信关闭 三个顶层散件；工程 LimitGiftView 放的是公共 prefab CommonTopResItem（522x40，x=176,y=26，正好覆盖 元宝资源 175..332 与 铜钱资源 359..516），微信关闭 是运行时胶囊不生成"
+  }
+ ],
+ "list_items": [
+  {
+   "name": "组 1",
+   "w": 550,
+   "h": 153,
+   "prefab": "pages/limitgift/LimitGiftItem.lh",
+   "name_en": "LimitGiftItem",
+   "why": "限时活动/限购的礼包行（550x153）：工程 LimitGiftView.giftList 的 itemRender 就是 LimitGiftItem 预制体（img_xslb_lbdi 底条+角标+标题+次数+rewardList(IconItem)+Button btn）"
+  }
+ ]
+}

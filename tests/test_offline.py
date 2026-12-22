@@ -417,6 +417,99 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual((b2["type"], b2["props"]["stateNum"]), ("Button", 2))   # 190x124 两态切图
         self.assertIn("button=2", out)
 
+    def _mk_prefab(self, rel, uuid):
+        """在假工程里造一个 prefab（.lh + .meta），返回相对 assets 的路径。"""
+        p = os.path.join(self.proj, "assets", rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"_$ver": 1, "_$type": "Box", "name": "Root", "_$child": []}, f)
+        with open(p + ".meta", "w", encoding="utf-8") as f:
+            json.dump({"uuid": uuid}, f)
+        return rel
+
+    def test_prefab_bind_top_bar(self):
+        # 公共 prefab 自动装配：顶部 693x124 -> HomeHeadResourceView；元宝资源+铜钱资源(+微信关闭) 散件 -> CommonTopResItem
+        u_home = "89f7bd99-1111-4111-8111-111111111111"
+        u_top = "23292c02-2222-4222-8222-222222222222"
+        self._mk_prefab("pages/home/HomeHeadResourceView.lh", u_home)
+        self._mk_prefab("pages/common/CommonTopResItem.lh", u_top)
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 4}],
+            "nodes": {"主界面": [
+                {"name": "顶部", "type": "unknown", "x": 0, "y": 0, "width": 693, "height": 124, "visible": True},
+                {"name": "元宝资源", "type": "unknown", "x": 175, "y": 23, "width": 157, "height": 43, "visible": True},
+                {"name": "铜钱资源", "type": "unknown", "x": 359, "y": 22, "width": 157, "height": 45, "visible": True},
+                {"name": "微信关闭", "type": "unknown", "x": 542, "y": 15, "width": 160, "height": 60, "visible": True},
+            ]},
+        }
+        with open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8") as f:
+            json.dump(raw, f, ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual([k["props"]["name"] for k in kids], ["CommonTopResItem", "HomeHeadResourceView"])   # 逆序
+        home = kids[1]
+        self.assertEqual((home["type"], home["prefab"], home["prefab_path"]),
+                         ("Prefab", u_home, "pages/home/HomeHeadResourceView.lh"))
+        self.assertEqual((home["props"]["x"], home["props"]["y"]), (0, 0))
+        top = kids[0]
+        self.assertEqual((top["type"], top["prefab"]), ("Prefab", u_top))
+        self.assertEqual((top["props"]["x"], top["props"]["y"]), (176, 26))   # 元宝资源(175,23) + (1,3)
+        self.assertIn("prefab=2", out)
+        miss = json.load(open(os.path.join(self.work, "specs.missing.json"), encoding="utf-8"))
+        self.assertEqual([m["name"] for m in miss], [])
+
+    def test_flat_rows_prefab_item(self):
+        # 平铺等距行（550x153 的 组 1）命中 rules/prefab_rules.json list_items -> List.itemRender 直接用 LimitGiftItem 预制体
+        u_item = "b08a99a2-7ae4-4dbd-9545-eb5be8e81c83"
+        self._mk_prefab("pages/limitgift/LimitGiftItem.lh", u_item)
+        rows = [{"name": "组 1", "type": "container", "x": 152, "y": 338, "width": 550, "height": 153,
+                 "visible": True, "children": [{"name": "bg", "type": "unknown", "x": 152, "y": 338,
+                                                "width": 550, "height": 153, "visible": True}]}]
+        for i, y in enumerate((498, 658, 818)):
+            rows.append({"name": "组 1 拷贝 %d" % (i + 9), "type": "unknown", "x": 152, "y": y,
+                         "width": 550, "height": 153, "visible": True})
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 4}],
+            "nodes": {"主界面": rows},
+        }
+        with open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8") as f:
+            json.dump(raw, f, ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        lp = kids[0]
+        self.assertEqual(lp["type"], "List")
+        self.assertEqual((lp["props"]["x"], lp["props"]["y"], lp["props"]["width"], lp["props"]["height"]), (152, 338, 550, 633))
+        self.assertEqual((lp["props"]["repeatX"], lp["props"]["repeatY"], lp["props"]["spaceY"]), (1, 4, 7))
+        item = lp["children"][0]
+        self.assertEqual((item["type"], item["prefab"], item["props"]["name"]), ("Prefab", u_item, "LimitGiftItem"))
+        self.assertEqual((item["props"]["width"], item["props"]["height"], item["props"]["x"], item["props"]["y"]), (550, 153, 0, 0))
+        self.assertIn("prefab=1", out)
+
+    def test_prefab_rule_skipped_without_meta(self):
+        # prefab 的 .meta 不存在（工程里没这个预制体）时规则整条不生效，退回原处理（不生成悬空 prefab 引用）
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 1}],
+            "nodes": {"主界面": [
+                {"name": "元宝资源", "type": "unknown", "x": 175, "y": 23, "width": 157, "height": 43, "visible": True},
+            ]},
+        }
+        with open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8") as f:
+            json.dump(raw, f, ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertFalse(any(k["type"] == "Prefab" for k in kids))
+        self.assertIn("prefab=0", out.split("TOTAL")[-1])
+
     def test_view_names_trailing_space(self):
         # 画板名带尾空格（蓝湖常见）：--names 映射仍能命中
         arts = [{"name": "每月限购 "}, {"name": "每周限购"}]

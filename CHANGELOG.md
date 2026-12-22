@@ -2,6 +2,48 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.2.1] - 2026-12-22
+
+对齐标准答案的剩余结构差距：把工程里已实现页面挂的**公共 prefab** 自动装配到生成的 `.lh` 里（之前只按 Image 还原外观或标 `预制体占位`）。
+
+### Added
+
+- **`rules/prefab_rules.json`（新建）**：设计稿特征 → 工程 prefab。
+  - `bind`：`顶部` 693×124 → `pages/home/HomeHeadResourceView.lh`（放 `0,0`，吸收 `顶部`）；同级同时有 `元宝资源`(h≈43)+`铜钱资源`(h≈45) → `pages/common/CommonTopResItem.lh`（放 `元宝资源` 左上角 +(1,3)，实测 `175,23 → 176,26`，吸收 `元宝资源/铜钱资源/微信关闭`）。
+  - `list_items`：平铺行模板 `组 1` 550×153 → `pages/limitgift/LimitGiftItem.lh`（工程 `LimitGiftView.giftList` 的 itemRender 同款）。
+  - prefab uuid 从 `<项目>/assets/<prefab>.meta` 读取；缺 `.meta` 时整条规则不生效，退回原占位/内联处理。
+- **`to_specs.py`**：`load_prefab_rules / Ctx.prefab_uuid / find_prefab_binds / make_prefab_node / list_item_rule`。`convert_children` 先按 `bind` 吸收触发层与相关散层，再做容器分组与平铺行识别（生成 `Prefab` 节点，子节点不写入 spec）；`make_flat_list` 命中 `list_items` 时 `itemRender` 生成带 `width/height` 的 prefab 实例（`list_item_rule` 兼容 `norm_base` 去尾数字后的基名，同时用模板原始层名再比一次）；统计新增 `prefab=N`（= `.lh` 里实际序列化的 prefab 实例数，列表项算 1 个）。
+- **`build_lh.py`**：spec 里 `prefab` 节点走 `scene.instantiatePrefab(uuid, {name}, parent)` + `addNode` + 设 `x/y`（列表项再加 `width/height`）+ `syncNode`；`Fixer.fix` 对 prefab 实例只校 `name/x/y/宽高覆盖`，不再抛「prefab 实例装配尚未启用」。
+- **`render_check.py`**：prefab 实例按 `<assets>/**/*.meta` 的 uuid 反查 `.lh` 递归展开渲染（`res://` 贴图同样按 uuid 解析，嵌套 prefab、`visible:false`、`scaleX/Y`、`anchorX/Y` 支持；List 模板是 prefab 时按实例宽高重复）；prefab 内运行时占位默认文案（`Label`/`label`/`Title`）不画；找不到 prefab 时保留黄色 `<uuid>` 占位框。
+- 离线单测 28 例（新增：顶部/资源条 prefab bind、平铺行 itemRender 用 prefab、缺 `.meta` 时规则跳过）。
+
+### Verified
+
+落盘结构对照工程标准答案逐键一致：
+
+| 生成文件 | 节点 | 生成结果 | 标准答案 |
+|---|---|---|---|
+| `LimitActivity{Daily,Weekly,Monthly}View.lh` | 顶部 | `{"_$prefab":"23292c02-…","name":"CommonTopResItem","x":176,"y":26}` | `LimitGiftView.lh` 同名同坐标同 uuid |
+| 同上 | 中间列表 | `组_54 > List rowList (x13,y246,550×793, r1×5, spaceY7)`，itemRender `{"_$prefab":"b08a99a2-…","name":"LimitGiftItem","width":550,"height":153}` | `LimitGiftView.giftList (x152,y338,550×830,r1×6,spaceY7)`，itemRender 同 uuid |
+| `BagSupplementTestView.lh`、`MailAwardView.lh`、`RankMainView.lh`、`RankEmptyView.lh`、`SignWelfareView.lh` | 顶部 | `{"_$prefab":"89f7bd99-…","name":"HomeHeadResourceView","x":0,"y":0,"centerX":0}` | `BagView.lh` 同 uuid 同字段 |
+
+| 稿 | prefab | 缺图提醒变化 | mean_abs_diff 1.2.0 → 1.2.1 | VALID |
+|---|---|---|---|---|
+| 限时活动 每日/每周/每月限购 | 各 2（CommonTopResItem + LimitGiftItem） | 6 个动态/预制体占位 → **0 缺图** | 16.33/16.38/16.36 → 25.34/25.43/25.41（静态壳见下） | 全 VALID |
+| 背包补充 | 1（HomeHeadResourceView） | 仅剩 1 个道具 id 占位 | 11.10 → **10.37** | VALID |
+| 邮件 MailAwardView | 1（HomeHeadResourceView） | 顶部不再计入占位 | 65.03 → 65.62 | VALID |
+| 排行榜 RankMainView / RankEmptyView | 各 1 | 不变 | 21.61 → **21.03** / 51.98 → **50.13** | VALID |
+| 签到福利01、限时礼包、MailDetail、RankReward、RankServer | 0/1/0/0/0 | 不变 | 102.69 → **101.04** / 45.29 / 32.18 / 14.65 / 21.86 | 全 VALID |
+
+- 限时活动 `mean_abs_diff` 上升是预期的：值钱的行位图被换成 `LimitGiftItem` 预制体实例，离线渲染只能画 prefab 的静态壳（`rewardList` 的 `IconItem` 是空模板、标题/次数/按钮文字运行时才填），设计稿那侧是烤好图的整行位图。结构正确性以 `.lh` 与 `LimitGiftView.lh` 逐节点比对为准。
+- 13 个生成 `.lh` 全部通过 `Laya_ValidateLayaAsset`。
+
+### Still missing (未做)
+
+- 其它公共 prefab：`IconItem` 整格（`组 29` 102×103）、`CommonDialogView`、`PanelProgressBar`、`CommonHeadItem` 等未登记，仍按占位/Image 处理。
+- `Button.ts` / `Reddot.ts` 脚本组件不自动挂（`Button` 只有 `_$type:"Button"` + `stateNum` 等属性）。
+- prefab 实例里运行时数据（头像、道具格、文本）静态不填；`重置时间` 等运行时文本仍按设计稿静态值生成。
+
 ## [1.2.0] - 2026-12-22
 
 以工程已实现 `.lh` 为标准答案对齐抽测稿：限时购的中间列表在标准答案里是 `LimitGiftView.giftList`（`List repeat(1,6) spaceY=7`，itemRender 为 `LimitGiftItem` 预制体），而我们之前生成的是静态散节点。本轮补齐两类结构性差距。
