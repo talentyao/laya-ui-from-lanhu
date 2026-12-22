@@ -1,6 +1,6 @@
 ---
 name: laya-ui-from-lanhu
-description: 把蓝湖（lanhuapp.com）设计稿链接自动转成 LayaAir 3.x 的 .lh 皮肤文件并落盘到工程：拉取设计稿原始数据 → 解析 720×1280 画板（含顶层浮层归属、散件屏补全）→ 查项目 atlas 切图，缺失的到美术资源目录搜索并补齐到 atlas 同名目录 → 生成节点树（Image/Label/Box/List、九宫格、文本折行）→ 通过 LayaAir IDE MCP 落盘并校验 → 离线渲染与设计稿并排对比，并给出"工程和素材目录都找不到"的缺图提醒。首次启用会要求用户提供项目路径、UI 导出目录名、缺失图片搜索路径。当用户贴出蓝湖链接要求"帮我转成 lh / 生成 UI / 还原这个界面"时使用；需要 Node（lanhu-mcp 登录用）和已打开并启用 AI/MCP 的 LayaAir IDE 3.3+。
+description: 把蓝湖（lanhuapp.com）设计稿链接转成 LayaAir 3.x 的 .lh 皮肤并落盘到工程。分工：脚本只做确定性的活——拉取设计稿原始数据、解析 720×1280 画板、查工程 atlas/素材库、九宫格、缺图清单、扫工程现有 .lh 自动生成「项目事实」（公共 prefab 用法、脚本组件、真实 overrides 样例）、通过 LayaAir IDE MCP 落盘校验、离线渲染并排对比；**组件选型与装配判断由模型来做**（哪些层该换成公共 prefab、哪些按钮挂 Reddot.ts、两态页签的选中态、占位文本填不填），脚本给出默认建议并逐条记账（specs.decisions.md）供模型复核推翻，模型可直接改 specs.json 后重建。当用户贴出蓝湖链接要求"帮我转成 lh / 生成 UI / 还原这个界面"，或问某个 .lh 里的按钮/进度条/头像/prefab 是不是没用对时使用；需要 Node（lanhu-mcp 登录用）和已打开并启用 AI/MCP 的 LayaAir IDE 3.3+。
 agent_created: true
 ---
 
@@ -9,132 +9,141 @@ agent_created: true
 ## 用途与边界
 
 输入：一条蓝湖设计稿链接（`https://lanhuapp.com/web/#/item/project/...?tid=...&pid=...&image_id=...` 或带 `child=` 的 detailDetach 链接）。
-输出：`<项目>/assets/pages/<UI导出目录名>/<ViewName>.lh`（每个 720×1280 画板一份），外加缺切图清单与渲染对比图。
+输出：`<项目>/assets/pages/<UI导出目录名>/<ViewName>.lh`（每个 720×1280 画板一份），外加决策记录、缺切图清单与渲染对比图。
 
-只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并**在控制台/清单里醒目提醒用户找美术补图**。
+只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
+
+## 工作方式（最重要）：脚本出事实，模型做判断
+
+设计稿 → `.lh` 没有唯一解：同一个界面，不同开发对「哪里用公共 prefab、哪里沿用切图、哪个按钮带红点、文本占位填不填」会有不同取舍。本技能**不把取舍写死成规则**，而是：
+
+| 层 | 谁做 | 内容 |
+|---|---|---|
+| 确定性事实 | 脚本 | raw-tree 解析、atlas/素材库查图、九宫格（`grid_db.json` + 切图 `.meta` 的 `sizeGrid`）、缺图分类、补图导入 |
+| 项目通用做法 | 脚本现扫工程 | `project_facts.py` 扫 `assets/pages/**/*.lh`：脚本组件 `_$comp` 的 uuid/scriptPath、Button 挂 Button.ts/Reddot.ts 的真实皮肤清单、各公共 prefab 的 uuid / 内部子节点 id / 使用次数 / **真实实例 overrides 样例**。写进 `<work>/project_facts.md`（摘要）+ `project_facts.json` |
+| 默认底稿 | 脚本 | `to_specs.py` 把设计稿转成 `specs.json`（Image/Label/Box/List/Button + 明确的装配：如顶部条→`HomeHeadResourceView`、`<底图>`+`<底图>$bar` 成对→`PanelProgressBar`），并在 **`specs.decisions.md`** 里逐条写明「装了什么、依据是什么、哪些是推断（选中态/整图页签/红点先例）」 |
+| **装配判断 / 复核** | **模型** | 读 `preview.png` / `project_facts.md` / `specs.decisions.md`，对照设计稿检查并**直接改 `specs.json`**（或加 `--reddot` 等参数重跑），再 `build_lh` + `render_check` 看并排图，直到与设计稿一致且符合工程习惯 |
+
+模型必须真正复核的几件事（脚本只给默认值/提示，不替你做主）：
+
+1. **公共 prefab 选型**：`project_facts.md` 里列了工程在用的 prefab（`IconItem` 道具格、`SkinItem`、`CommonDialogView`、`CommonHeadItem`、`PanelProgressBar`、`CommonTopResItem`、`HomeHeadResourceView`、`Button1/Button2`、`CostIconText`、`SpineItem`、`HeroHeadItem`…）及真实用法。设计稿里的整格图标/头像/弹窗/进度条/整行礼包，优先按工程惯例换成对应 prefab；`rules/prefab_rules.json` 只是已确认的「设计稿哪几层组合 = 哪个 prefab」分派线索，没覆盖到的由模型看 `facts` 自己决定并写进 `specs.json`。
+2. **脚本组件**：所有 `btn_` 切图生成 `Button` 时自动挂 `Button.ts`（组件 uuid 取自项目事实）。**`Reddot.ts` 不按名字猜**——`specs.decisions.md` 会标出「工程里同皮肤按钮有红点先例 ×n」；由模型决定哪些按钮要红点：重跑时加 `--reddot 层名或切图基名,...`，或直接改 `specs.json` 里对应 Button 的 `props._comp` 追加 `{"_$type":"<Reddot.ts 的 uuid>","scriptPath":"../src/script/prefab/Reddot.ts","text":""}`。红点也可能挂在 Box/Image 上（工程事实 `reddot_on_plain_nodes` 有先例）。
+3. **两态/多态按钮与整图页签**：`stateNum` 有默认推断；设计稿把两态竖排整图（如 120×204）当一层导出时，默认按工程 `RankAloneView` 写法取单态尺寸 `120×102` 贴底并标 `selected:true`（`props.selected`）；普通多态按钮的选中态由 preview 像素比对给出（`how` 列写明），模型看 `check_side.png` 确认。
+4. **prefab 里的设计值**：静态 `.lh` 里 prefab 实例的运行时内容（进度条 skin/已完成宽度、文本 `15/20`、标题、头像贴图）默认按设计稿填进 `overrides` 方便开发时预览；这靠实例节点的 `_$child: [{"_$override": <prefab 子节点 id>, ...props}]` 表达。想清空某处（让运行时自己填）就删掉对应 override。
+
+### 改 `specs.json` 的格式速查
+
+`specs.json` 就是 `build_lh.py` 的输入（`[{index, file, tree}, ...]`），可直接编辑：
+
+```jsonc
+// 普通节点
+{"type": "Button", "props": {"name":"btn_x","x":..,"y":..,"width":..,"height":..,"skin":"atlas/..png",
+  "stateNum":2,"selected":true,"label":"","labelSize":24,"labelColors":"#56596b,#56596b,#56596b",
+  "_comp":[{"_$type":"<Button.ts uuid>","scriptPath":"../src/script/Button.ts"}]}}
+// prefab 实例
+{"type": "Prefab", "prefab": "<uuid>", "prefab_path": "pages/common/PanelProgressBar.lh",
+ "props": {"name":"bar","x":11,"y":115,"width":100,"height":18},
+ "overrides": [{"_$override":"<子节点id>","skin":"atlas/bag/progress_bbdj_di.png","width":100,"height":18,"useSourceSize":false}, ...]}
+```
+
+`_$override` 的 id 来自 prefab 自身 `.lh`（`project_facts.md` 展开里有，或看 `<项目>/assets/<prefab>.lh`）。改完只要重跑第 3、4 步，不用重跑 `to_specs`。
 
 ## 启用时先收集三项用户配置（写进 `~/.laya-ui-from-lanhu/config.json`，之后自动复用）
-
-技能每次启用/首次使用，**先向用户确认这三项再做别的**（缺什么问什么；用户已提供过就直接读配置）：
 
 | 项 | 字段 | 说明 |
 |---|---|---|
 | 项目路径 | `--project` / `project` | LayaAir 工程根目录（含 `assets/atlas`） |
 | UI 导出目录名 | `--out-dir` / `out_dir` | `.lh` 统一放 `<项目>/assets/pages/<目录名>`；从素材目录补进来的图片统一放 `<项目>/assets/atlas/<同名目录>` |
-| 缺失图片搜索路径 | `--asset-search` / `asset_search` | 美术资源导出目录（如 `D:\art\ui_export`），可多个；atlas 找不到的切图按名去这里找 |
+| 缺失图片搜索路径 | `--asset-search` / `asset_search` | 美术资源导出目录（如 `D:\art\ui_export`），可多个 |
 
 ```bash
 python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --project "<项目路径>" --out-dir "<UI导出目录名>" --asset-search "<缺失图片搜索路径>"
-python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/user_config.py show   # 查看/核对当前配置与解析出的目录
+python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/user_config.py show
 ```
 
-## 环境与首次装配（技能启用后先跑一次）
+## 环境与首次装配
 
 ```bash
 python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py            # 只体检（含用户配置是否齐全）
 python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 缺 lanhu-mcp 就自动装 + 登记 mcp.json
 ```
 
-`bootstrap.py` 自动做四件事：
+`bootstrap.py` 四件事：Python 依赖检查（`requests`、`pillow`，可选 `numpy`）；lanhu-mcp（fork）自动装到 `~/.lanhu-mcp/server` 并登记 `~/.workbuddy/mcp.json`；蓝湖登录态需人工调一次 MCP `lanhu_login`（cookie 存 `~/.lanhu-mcp/cookie.json`，流水线直连 API 只用它）；LayaAir IDE MCP（`http://127.0.0.1:18090/ai/mcp`）只能提醒——IDE 没开/没开项目/没启用服务时脚本报不可用。体检全绿再往下走。
 
-| 项 | 自动程度 | 说明 |
-|---|---|---|
-| Python 依赖 | 检查 | 需要 `requests`、`pillow`（对比图用 `numpy`，可选）；缺了按提示 `pip install` |
-| lanhu-mcp（fork） | **自动安装** | 技能自带源码 `vendor/lanhu-mcp` → 拷到 `~/.lanhu-mcp/server` → `npm install --legacy-peer-deps` → `npm run build`；并在 `~/.workbuddy/mcp.json` 登记 `lanhu`（改前自动备份）。没有 Node 时提示先装 Node 18+ |
-| 蓝湖登录态 | 需人工 | `~/.lanhu-mcp/cookie.json` 不存在时，让用户**调用一次 MCP 工具 `lanhu_login`**（弹系统 Edge 登录，登录一次长期有效）。生成流水线本身直连蓝湖 API，只读这个 cookie |
-| LayaAir IDE MCP | **只能提醒** | 探测 `http://127.0.0.1:18090/ai/mcp`；不可达时告诉用户：打开 LayaAir IDE 3.3+ → 打开目标工程 → 在 IDE 里启用 AI/MCP 服务，然后重跑体检。IDE 是本地 GUI，脚本不能代启动；`mcp.json` 里的 `layaair` 地址会自动补登 |
+## 流水线（分步，脚本都在 `scripts/` 下）
 
-体检全绿（`全部就绪 ✔`）再往下走。MCP 工具在会话里的可见性：`bootstrap` 新登记的 `lanhu` 服务要重开会话才会出现在工具列表里，但**登录之外的步骤都不依赖它**。
-
-## 流水线（一条命令或分步）
-
-先确认三项用户配置（见上一节；`bootstrap.py --project/--out-dir/--asset-search` 会保存，之后流水线可省略），再确认 View 命名：
-
-1. **UI 导出目录名** `--out-dir`：`assets/pages` 下的目录名（也可给相对路径如 `activity/package/xxx/ui`，或直接给 `assets/pages/...` 下的绝对路径）；缺省取配置 `out_dir`。
-2. **View 命名**：PascalCase 且以 `View` 结尾（与工程一致，如 `MailDetailView`）。单画板用 `--name XxxView`；多画板用 `--names "画板名A=XxxView,画板名B=YyyView"`（画板名以 `fetch_raw` 打印的为准，中文带空格要加引号；画板名有首尾空格时映射会自动 trim 匹配）。
-3. **补图策略**：默认开（素材目录命中的图拷到 `assets/atlas/<同名目录>` 并直接生成 Image）；只定位不拷贝用 `--no-copy-found` 或 `user_config.py set --no-copy-found`。
-
-### 方式 A：一条命令
-
-```bash
-python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" \
-  --names "组 259=RankMainView,组 255=RankEmptyView,组 262=RankRewardView,散件屏@2267(img_bj_ptm)=RankServerView"
-```
-
-可选参数：`--project`、`--out-dir`、`--asset-search`、`--copy-found/--no-copy-found`、`--work <中间目录>`（默认 `./lanhu_out/<导出目录名>`）、`--bg-color "#f7ffff"`（画板底色留白/背景切图缺失时）、`--no-grid`、`--suffix _ai`、`--stop-after fetch|specs`（先看画板/缺图清单再决定命名）。
-
-### 方式 B：分步（排查或部分重跑时用，脚本都在 `scripts/` 下）
+先确认 `--out-dir` 与 View 命名：PascalCase 且以 `View` 结尾；单画板 `--name XxxView`，多画板 `--names "画板名A=XxxView,画板名B=YyyView"`（画板名以 `fetch_raw` 打印为准，带首尾空格会自动 trim 匹配）。
 
 | 步骤 | 命令 | 产物 |
 |---|---|---|
-| 1 取数 | `fetch_raw.py "<URL>" --out <work>` | `<work>/raw-tree.json`（画板 + 节点树）、`meta.json`（画板 origin/尺寸/节点数）、`preview.png`（整板预览图） |
-| 2 转规格 | `to_specs.py --raw <work> --names "..."` | `<work>/specs.json`、`specs.missing.json/.md` |
-| 3 落盘 | `build_lh.py --specs <work>/specs.json --out-dir pages/...` | `assets/pages/.../<View>.lh`（IDE 分配节点 id + 落盘校正 + VALID 校验） |
-| 4 自检 | `render_check.py --specs ... --out-dir ...` | `<work>/check_NN_side.png`（左设计稿 右 .lh 渲染）、`check_sheet.png` |
+| 0 项目事实 | `project_facts.py --project <P> --out <work> [--refresh] [--only 关键字] [--detail N]` | `<work>/project_facts.md`（项目惯例摘要）、`project_facts.json`。扫一次缓存于 `~/.laya-ui-from-lanhu/cache/`；改了工程后可 `--refresh` |
+| 1 取数 | `fetch_raw.py "<URL>" --out <work>` | `raw-tree.json`、`meta.json`、`preview.png` |
+| 2 底稿 | `to_specs.py --raw <work> --names "..." [--reddot a,b] [--refresh-facts]` | `specs.json`、`specs.decisions.md`、`specs.missing.json/.md` |
+| 3 落盘 | `build_lh.py --specs <work>/specs.json --out-dir pages/...` | `<项目>/assets/pages/.../<View>.lh`（VALID 校验） |
+| 4 自检 | `render_check.py --specs <work>/specs.json --out-dir pages/...` | `<work>/check_NN_side.png`（左设计稿 右 .lh 渲染）、`check_sheet.png` |
+| 5 复核 | **模型**：读 `project_facts.md` + `specs.decisions.md` + 看 `check_sheet.png`，改 `specs.json`（或 `--reddot` 重跑 2），重复 3–4 | 决策落实、并排图对齐 |
 
-没给 `image_id/child` 的链接（只有项目地址）：`fetch_raw.py "<URL>" --list [--keyword 邮件]` 列出项目设计稿 id，再用 `--image-id <id>` 或带 `image_id` 的链接。
+`pipeline.py "<URL>"` 是 1→4 的一条命令快捷方式（可选 `--project --out-dir --asset-search --copy-found/--no-copy-found --work --bg-color --no-grid --suffix --stop-after fetch|specs`），适合常规稿先跑通再复核；**交付前仍要做第 5 步**。
 
-## 转换规则（`to_specs.py`，与已验证的军团 13 屏流水线同源）
+没给 `image_id/child` 的链接：`fetch_raw.py "<URL>" --list [--keyword 邮件]` 列出设计稿 id，再用 `--image-id <id>` 或带 `image_id` 的链接。
 
-- **画板识别**（`lanhu_api.py`，移植自 lanhu-mcp 的 `raw.ts` 并增强）：设计稿常见三种组织（可混用）——① 多画板：`board.visible` 下是若干 ~720×1280 的 `layerSection/groupLayer/group`，每个是一屏（宽度接受 650~920，被溢出撑大的 803 宽画板组仍算一屏，建屏时规范为 720×1280）；② 散件平铺：整块 board 就是一屏，图层直接挂在 `board.visible` 下（如 签到福利01、限时礼包）。没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板（名字取 design 名，origin 0,0）；③ 多屏排版里某屏没有画板组而是散件：顶层出现整屏大小（≥650×1200）且中心不在任何画板组内的位图 → 补一屏「散件屏@<x>(<位图名>)」。其余挂在 board 顶层的浮层（弹窗/按钮/整屏位图，如邮件的 `组 250`/`btn_com_huangs`/`img_com_kls`）按「中心点到画板矩形的曼哈顿距离 ≤160px」归属到最近一屏，并保持 z 序叠在画板组上方。坐标方言 `bounds > flat > _orgBounds`。PS 位图层（`pixels:true`）打 `pixel` 标记。
-- **坐标**：raw 节点是画板内绝对坐标；Image/Box/List 取左上角，Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 取其子节点递归包围盒；子节点相对父。
-- **类型**：`text` → Label；`container` → Box；`image/unknown/shape` → 名字清洗后查 `assets/atlas/**` 命中 → Image；**切图名 `btn_` 开头且尺寸 ≥40×30 的生成 `Button`**（`stateNum` 按切图自然高 ÷ 节点高推断：≈2 → 2 态、≈3 → 3 态，如 `btn_com_mzmy` 190×124 放 176×62 → 2 态；`btn_com_huangs` 200×73 → 1 态，统计 `button=N`）；否则查素材搜索目录（见下）；都没有进缺失清单。
-- **公共 prefab 自动装配**（`rules/prefab_rules.json`，来自与工程已实现 `.lh` 的比对；prefab uuid 读 `<项目>/assets/<prefab>.meta`，缺 `.meta` 则整条规则不生效、退回原处理）：`bind`——① 同级有 `顶部` 693×124 → 换成 `pages/home/HomeHeadResourceView.lh` 实例（放 `0,0`，吸收 `顶部`）；② 同级同时有 `元宝资源`(h≈43) 与 `铜钱资源`(h≈45) → 换成 `pages/common/CommonTopResItem.lh` 实例（放 `元宝资源` 左上角 +(1,3) → `176,26`，吸收 `元宝资源/铜钱资源/微信关闭`；关闭按钮是运行时胶囊）；`list_items`——平铺行模板 `组 1` 550×153 → List.itemRender 直接用 `pages/limitgift/LimitGiftItem.lh` 实例。落盘后与标准答案同构：`{"_$prefab":"<uuid>","name":"CommonTopResItem","x":176,"y":26}`，统计 `prefab=N`（含列表项 prefab）。
+## 底稿规则（`to_specs.py`，确定性部分；判断部分见上）
+
+- **画板识别**（`lanhu_api.py`）：设计稿常见三种组织（可混用）——① 多画板：`board.visible` 下若干 ~720×1280 的 `layerSection/groupLayer/group` 各是一屏（宽 650~920）；② 散件平铺：整块 board 即一屏；没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板；③ 多屏里某屏无画板组而是散件：顶层出现 ≥650×1200 且中心不在任何画板组内的位图 → 补「散件屏@<x>(<位图名>)」。顶层浮层（弹窗/按钮/整屏位图）按「中心点到画板矩形的曼哈顿距离 ≤160px」归属最近一屏，保持 z 序叠在画板组上方。坐标方言 `bounds > flat > _orgBounds`；PS 位图层打 `pixel` 标记。
+- **坐标**：raw 是画板内绝对坐标；Image/Box/List 取左上角，Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 取子节点递归包围盒；子节点相对父。
+- **类型**：`text`→Label；`container`→Box；`image/unknown/shape`→名字清洗查 `assets/atlas/**`→Image；**`btn_` 开头且 ≥40×30 → Button**（`stateNum` 按切图自然高÷节点高推断，±0.25 内取 2/3；整张竖排两态页签取单态尺寸贴底 `selected`；多态按钮选中态由 preview 像素比判定）；否则查素材目录→命中可 `--copy-found` 导入；都没有进缺图清单。
 - **顺序**：Sketch 从上到下 → `.lh` children 逆序（下层在前）。
-- **List**：两种来源——① 兄弟容器（同名去尾数字）≥2、子节点数相近且排列规则（纵向等高/等距/左对齐，或网格等高数列距均匀）→ `List`；② **平铺散层等距行**（设计稿把每行压成一张 ~550×153 位图、按钮/次数/价格等散落在同层）：同基名+同尺寸+同 x+等距 y 且 ≥3 行 → 以第 1 行内容建 `itemRender`（container 取子节点，位图取自身，并把覆盖范围内 ±12px 的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`（如限时购 `rowList r1x5 550x793 spaceY=7`，对应工程 `LimitGiftView.giftList repeat(1,6) spaceY=7`）；`scrollType:2`、挂 `ItemListRenderHandler.ts`。行模板若命中 `rules/prefab_rules.json` 的 `list_items`（`组 1` 550×153 → `pages/limitgift/LimitGiftItem.lh`，标准答案 `LimitGiftView.giftList` 的 itemRender 就是它），`itemRender` 直接用该 prefab 实例（带 `width/height` 覆盖，`itemTemplate` 引用它），不再内联行内散层。不规则布局保持静态 Box，不硬凑。
-- **文本**：字号取 raw `textStyle.size`，颜色取 raw `textStyle.color`（缺省 24 / `#ffffff`）；单行 `fitContent=yes`、中心锚点；含换行或文本框明显高于一行 → `wordWrap:True + fitContent:height + align:left`（段落按宽度折行）。
-- **切图名规范化**：清掉尾空格、` 拷贝 N`、`*NN%`、全角/半角括号缩放描述 `（缩放90）/(缩放90%)`；模糊兜底：去 `缩放NN/透明度到NN%/选中/改色` 描述后缀、去尾数字 ⇒ `img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；`img_llbk_dz1` 这类 atlas 只有 `dz4` 的不会误配。
-- **缺失图片搜索与补图**：atlas 找不到时，按名（精确→模糊）在 `asset_search`（递归扫 `.png/.jpg/.jpeg/.webp`，同名优先取 `切片库 > 通用 > 按钮 > 图标 > …`）里找；命中且 `copy_found` 开启 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名目录>/<文件名>`，直接生成 Image；命中但未开补图 → 清单「素材库」列标 ✅ 路径；**两边都没有且属「缺素材/位图 / 疑似漏切图 / 整屏拼合位图 / 拼合截图位图」→ 清单顶部「⚠️ 需要补图」+ 控制台 `!! 提醒` 列出名字**（其中整屏/拼合截图位图单独归为「需向美术确认底图」）。图层名里手滑打的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt__xbt3` → 命中 `atlas/friendjb/img_jbxt_xbt3.png`，统计 `fuzzy=N`，via=`exact-norm`）。
-- **乱名层别名**（`rules/name_alias.json`，来自与工程已实现 `.lh` 的比对，按「图层名 + 尺寸」双匹配才生效）：`底`(720×107)→`atlas/common/img_com_yqqhd.png`（39×107 九宫格拉伸）、`返回按钮`(78×52)→`atlas/common/btn_com_fh.png`、`组 266`(288×89)→`atlas/rank/img_phb_mq01b.png`、`全服奖励`(100×107)→`atlas/rank/btn_phb_qfujl.png`（已实现 RankView 节点 btnQf 同款）；生成为普通 Image（统计里 `alias=N`）。
-- **整屏/拼合截图位图不降级成切图**：720×1280 的 `图层 N`/`组 N` 这类默认名位图，视觉上是设计稿把整屏已拼好的界面导出成一张图（文字/头像/按钮都烤进图里），归 `整屏拼合位图`；`rules/name_alias.json` 的 `composite_bitmaps` 里按名字+尺寸登记过的区块截图（`未标题-2` 496×428 / 379×328、`组 261` 594×56、`组 1` 550×153 限购整行）归 `拼合截图位图`。名字带 `img_/bg_/btn_…` 规范前缀的整屏位图（`img_gg_bjtu`、`bg_com_mb`）不降级，仍按缺图提醒。
-- **纯色块图层** `纯色：e1eef5` → 生成 `Box{ bgColor:"#e1eef5" }`（与工程现有 `RankView.lh` 写法一致，统计 `color=N`），不当缺图。
-- **不当作缺图的占位**：位于公共预制体容器内（`顶部` 693×124 = `pages/home/HomeHeadResourceView.lh`，含头像/头像框/钻石/金币/矩形/微信关闭）或整格预制体截图（`组 29` 102×103 = `pages/common/IconItem.lh` 奖励格）→ `预制体占位`；顶部资源条被平铺在顶层的子层（`元宝资源` 157×43、`铜钱资源` 157×45、`微信关闭` 160×60，见 `prefab_parts`）也算预制体占位——这两类已优先被上面的 prefab 装配吸收成真正的 prefab 实例，只有工程缺对应 `.meta` 时才退回占位；`i340051`、`i322401`、`head_i1000_1` 等动态 id → `动态/预制体`；0×0 → `空图层`；这些不计入提醒，只在清单「不算缺图」段落与明细里备查。
-- **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 切图自然尺寸）且 `rules/grid_db.json` 有该切图经验值时自动写 `sizeGrid`（301 种，来自工程 1049 个 `.lh` 的统计）。
-- **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、把 Box/List 宽高按场景重算、半像素取整、根节点加 `left/right/top/bottom` —— `build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。spec 里带 `prefab` 的节点走 `scene.instantiatePrefab(uuid,{name},parent)` + 设 `x/y`（列表项再设 `width/height`）+ `syncNode`，落盘即 `{"_$prefab":"<uuid>","name":…,"active":true,"x":…,"y":…,"visible":true}`，与工程里手工摆的 prefab 实例同构。
+- **List**：① 兄弟容器（同名去尾数字）≥2 且排列规则（纵/横向等高等距对齐，或网格）→ List + `ItemListRenderHandler.ts`；② **平铺散层等距行**（每行压成 ~550×153 位图、按钮/次数/价格散落同层）：同基名同尺寸同 x 等距 y ≥3 行 → 以第 1 行建 `itemRender`（±12px 内的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`；行模板命中 `list_items`（`组 1` 550×153 → `LimitGiftItem.lh`）时 `itemRender` 直接用该 prefab 实例并填文本 overrides。不规则布局保持静态 Box。
+- **文本**：字号/颜色取 raw `textStyle`（缺省 24 / `#ffffff`）；单行 `fitContent=yes` 中心锚点；含换行或框高 > 字号×1.75 → `wordWrap + fitContent:height + align:left`。
+- **切图名规范化**：去尾空格、` 拷贝 N`、`*NN%`、括号缩放描述；模糊兜底去 `缩放NN/透明度到NN%/选中/改色`、尾数字（`img_mp_huang1→img_mp_huang`、`btn_zjm_zc选中→btn_zjm_zc`）；不误配不同款式（`img_llbk_dz1` 不配 `dz4`）。
+- **缺失图片搜索与补图**：atlas 找不到时按名（精确→模糊）在 `asset_search`（递归 `.png/.jpg/.jpeg/.webp`，同名优先 切片库 > 通用 > 按钮 > 图标）找；命中且 `copy_found` 开 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名>/<文件名>`；`specs.missing.md` 分类：缺素材/位图、疑似漏切图、整屏拼合位图/拼合截图位图、预制体占位、动态/预制体、动态/非规范、空图层、空容器；顶部「⚠️ 需要补图」两组：① 要美术补切图 ② 设计稿给的是整屏/拼合截图需向美术确认底图。
+- **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
+- **纯色块** `纯色：e1eef5` → `Box{bgColor:"#e1eef5"}`。
+- **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。
+- **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、Box/List 宽高重算、半像素取整、根加边距——`build_lh.py` 按 spec 逐节点写回（幂等），prefab 实例走 `instantiatePrefab` 并写回 `_$child` overrides、`_$comp` 脚本、Button `selected`；清残留临时 `Root*`。
 
 ## 验收与汇报（每次生成完必须给）
 
-- `build_lh.py` 输出 `VALID`/`INVALID` 统计（走 `Laya_ValidateLayaAsset`）。
-- 打开（或直接把路径给用户）`<work>/check_sheet.png`：左设计稿、右离线渲染，肉眼核对错位/缺图/折行。离线渲染会把 prefab 实例展开画其内部静态节点（按 `<assets>/**/*.meta` 的 uuid 反查 `.lh`/贴图，`res://` 贴图同样按 uuid 解析，嵌套 prefab 递归、`visible:false` 不画）；prefab 里留给运行时填的默认文案（`Label`/`label`/`Title`）不画。
-- 缺切图：`specs.missing.md` 分类——「缺素材/位图」（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、「疑似漏切图」（`img_/btn_/bg_/icon_…` 前缀但 atlas 没有）、「整屏拼合位图 / 拼合截图位图」（720×1280 默认名位图或已登记的区块截图：已把文字/头像烤进图，不是切图）、「预制体占位」（公共预制体/IconItem 等整格截图）、「动态/预制体」（道具/头像 id）、「动态/非规范 / 空图层 / 空容器」；「素材库」列 ✅ 表示素材目录里有（已导入或可用 `--copy-found` 导入）。顶部「⚠️ 需要补图」分两组：**① 缺图，要美术补切图**（缺素材/位图、疑似漏切图）、**② 设计稿给的是整屏/拼合截图位图，需向美术确认底图**。
-- **必须转告用户的提醒**：`to_specs` 控制台会打印 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录 UI 都找不到，需要向美术补图/确认：…`（并注明其中哪几个是整屏/拼合截图位图）；汇报时把这份名单原样（或按重要度）给用户，不要省略。
-- 汇报用表格：文件、节点数（img/lbl/box/list/button/prefab/grid/fuzzy/skip）、VALID、缺图 top 项、已知差异（如 raw 里没有的浮层——蓝湖 Sketch JSON 未导出时 preview 有但生成没有，不是 bug）。
+- `build_lh.py` 输出 `VALID`/`INVALID`；**必须打开 `check_sheet.png` / `check_NN_side.png` 亲眼核对**错位、缺图、折行、选中态、九宫格，不要只看数字。
+- 读 `specs.decisions.md` 在汇报里交代模型复核结论：哪些自动装配确认无误、哪些被改过（如手工改了 `specs.json` 或 `--reddot` 补挂）、哪些留作运行时处理。
+- 缺切图：`to_specs` 控制台 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录都找不到…` 必须转告用户（含哪些是整屏/拼合截图位图）；汇报表格给 文件、节点数、VALID、缺图 top、已知差异（如 raw 没导出的动态层、整屏位图）。
+- 渲染里 prefab 内部留给运行时的默认占位（`Label`/`label`/`Title`）不画；但被 overrides 填了设计值的会画出来。
 
-## 已知限制（遇到如实说，不要硬编）
+## 已知限制（遇到如实说）
 
-- `btn_` 切图已生成 `Button`（含 `stateNum`），但 `Button.ts`/`Reddot.ts` 脚本组件不自动挂；公共 prefab 已能按 `rules/prefab_rules.json` 自动装配：`HomeHeadResourceView`（`顶部` 693×124）、`CommonTopResItem`（`元宝资源`+`铜钱资源` 散件）、列表项 `LimitGiftItem`（`组 1` 550×153 平铺行），落盘为与工程同构的 prefab 实例；其它公共 prefab（`CommonDialogView`/`IconItem` 整格 `组 29`/`PanelProgressBar`/`CommonHeadItem` 等）仍未自动装配，只按 Image 还原外观或标为预制体占位；List 的 itemRender 未命中 `list_items` 规则时仍内联在当前 `.lh`；prefab 实例里运行时才填的内容（头像、道具格、文本）静态 `.lh` 中为空壳，由脚本运行时生成；点击事件、Tab 选中态、红点等交互逻辑不在范围内。
-- 全屏背景默认按节点 bbox 拉伸；若切图比设计稿窄（留白）或需 `y=-160` 偏移，用 `--bg-color` 补底色或手工把该 Image 的 `y/width/height` 写进 `rules/bg_rules.json`（`{切图名:{y,w,h}}`，该 Image 以自然尺寸摆放）。
-- 设计稿里 `raw` 未导出的图层（蓝图/组件内部层）无法生成，只能靠 preview 对比发现。
-- 补图只做按名查找+拷贝，不生成/不切图；素材目录也没有的（如 `img_gg_bjtu`/`bg_com_mb` 这类新版整屏背景、`图层 919`/`图层 573`/`图层 80` 这类整屏拼合位图）只能靠美术重新出图或设计稿切片，会在清单里提醒；生成时这些层被跳过，界面由组件/预制体拼装，整屏背景目前只能沿用工程里旧版切图。
-- 散件平铺且整板宽 > 820 的稿（疑为多屏并排但没有任何画板组、也没有整屏位图）目前按一块处理会右溢出；遇到就先用 `--stop-after fetch` 看 `boardSize`，把需要的画板在蓝湖里单独导出/裁剪后再跑。
-- 离线渲染里 List 的预览行是同一模板重复（首行文案/序号），真实内容由 `ItemListRenderHandler` 运行时填；不要把它当错位。列表项已是 prefab（如 `LimitGiftItem`）时，静态渲染里看到的是 prefab 模板空壳（道具格/文案运行时才填），与设计稿整行位图的 `mean_abs_diff` 会偏高（限时活动 16.3 → 25.4），不代表结构错；结构以 `.lh` 与标准答案逐节点比对为准。
+- `.lh` 只是静态皮肤：点击事件、页面跳转、列表数据、红点显隐逻辑都不生成；prefab 里运行时才有的内容（如 `IconItem` 的道具图标、`HomeHeadResourceView` 的头像/货币）静态 `.lh` 里是空壳（`HomeHeadResourceView` 渲染成占位块属正常）。
+- 设计稿导出成整张位图的层（`组 29` 整行、整屏 `图层 N`、头像+框烤在一张图等）若不拆开就只能按图或按动态层处理：raw 里没有单独子层的，脚本变不出来，要么按事实换成 prefab（外观由运行时填），要么在清单里提示向美术要切图。
+- 全屏背景默认按节点 bbox 拉伸；切图比设计稿窄或需 `y=-160` 时用 `--bg-color` 或 `rules/bg_rules.json`。
+- 散件平铺且整板宽 >820 的稿（疑多屏并排无画板组）按一块会右溢出：先 `--stop-after fetch` 看 `boardSize`，让设计在蓝湖里单独导出。
+- 离线渲染里 List 预览行是模板重复（真实内容运行时填）；列表项是 prefab 时看到的是模板空壳，MAE 会偏高，结构以 `.lh` 与标准答案比对为准。
 
 ## 分享给同事
 
-1. 整个 `~/.workbuddy/skills/laya-ui-from-lanhu/` 目录打包，或直接 `git clone` 本仓库到 `~/.workbuddy/skills/laya-ui-from-lanhu`（也可做成 WorkBuddy 插件包）。目录自包含：脚本 + `rules/grid_db.json` + `vendor/lanhu-mcp` 源码。
-2. 同事侧首次：解压到自己的 `~/.workbuddy/skills/` → `python scripts/bootstrap.py --install --project "<项目>" --out-dir "<目录名>" --asset-search "<美术资源UI目录>"` → 调 `lanhu_login` 登录蓝湖 → 打开 LayaAir IDE 3.3+ 并启用 AI/MCP。用户配置在各自机器的 `~/.laya-ui-from-lanhu/config.json`，不进仓库。
-3. 若公司不能访问 npm 公共源，先把 `vendor/lanhu-mcp/node_modules` 打进去，或把 npm registry 配成内网镜像。
-4. 换项目：`rules/grid_db.json` 是从某款游戏工程已实现的 `.lh` 统计出来的（301 种切图），换项目/换画风需重新统计；不复用旧表也能跑，只是少了自动九宫格。
+1. 打包或 `git clone` 本仓库到 `~/.workbuddy/skills/laya-ui-from-lanhu`；目录自包含脚本 + `rules/` + `vendor/lanhu-mcp`。
+2. 首次：`python scripts/bootstrap.py --install --project "<项目>" --out-dir "<目录名>" --asset-search "<美术资源UI目录>"` → 调 `lanhu_login` → 打开 LayaAir IDE 3.3+ 启用 AI/MCP。
+3. 内网不能访问 npm 时把 `vendor/lanhu-mcp/node_modules` 打进去或配镜像。
+4. 换项目：`rules/grid_db.json` 是某工程统计的九宫格经验（可选，没有就走 `.meta`）；`rules/name_alias.json`、`rules/prefab_rules.json` 是某工程的乱名层/公共 prefab 分派线索，换项目按新工程标准视图补充；**项目事实不必手写**，`project_facts.py` 现扫新工程自动得到。
 
 ## 故障排查
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| `找不到蓝湖登录态` | 没调过 `lanhu_login`；调一次（Edge 弹出登录） |
-| `蓝湖鉴权失败 HTTP 401/403` | cookie 过期，重新 `lanhu_login` |
-| `URL 解析失败：缺少 pid / tid` | 链接不是设计稿页；用带 `tid`/`pid` 的 web 链接，或 `--list` 找 id |
-| 没识别到画板 | 设计稿不是 720×1280 手机竖屏（如 720×1600）或画板被隐藏/命名成「背景」；看 `fetch_raw` 打印的 board 尺寸 |
-| `LayaAir IDE MCP 不可用` | IDE 没开 / 没开项目 / 没启用 AI/MCP 服务（18090 端口） |
-| `createNode failed` | IDE 当前场景异常；在 IDE 里切到任意场景后重跑；`build_lh.py` 会先清残留临时 Root |
-| 缺图一大片 | 看 `specs.missing.md`；切图确实不在工程里就列给美术，不要伪造 skin |
-| npm install 报 `edgesOut` | 已用 `--legacy-peer-deps` 规避；手动装时也要加这个参数 |
+| `找不到蓝湖登录态` / `鉴权失败 401/403` | 没调过或过期：调一次 `lanhu_login` |
+| `URL 解析失败：缺少 pid / tid` | 用带 `tid/pid` 的 web 链接或 `--list` 找 id |
+| 没识别到画板 | 非 720×1280 竖屏或画板被隐藏/叫「背景」；看 `fetch_raw` 打印的 board 尺寸 |
+| `LayaAir IDE MCP 不可用` | IDE 没开/没开项目/没启用 AI/MCP（18090） |
+| `createNode failed` | IDE 当前场景异常；切到任意场景后重跑（build_lh 会清残留临时 Root） |
+| 缺图一大片 | 看 `specs.missing.md`；确实不在工程就列给美术，不要伪造 skin |
+| `读取项目事实失败` | 工程路径不对或 `assets/pages` 不存在；红点/脚本退回内置定义，检查 `--project` |
+| 渲染里按钮/进度条/头像还是不对 | 看 `specs.decisions.md` 找到对应节点，确认 overrides 的 `_$override` id 是不是该 prefab 的子节点 id；对照 `project_facts.md` 里工程真实实例的 overrides 写法 |
 
 ## 目录
 
 ```
 laya-ui-from-lanhu/
   SKILL.md
-  scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py to_specs.py laya_mcp.py build_lh.py render_check.py pipeline.py
-  rules/    grid_db.json（九宫格经验库；可选 bg_rules.json / bootstrap.json）
+  scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py laya_mcp.py build_lh.py render_check.py pipeline.py
+  rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
+  tests/    test_offline.py（31 例离线单测）
 ```

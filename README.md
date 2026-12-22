@@ -96,31 +96,34 @@ python scripts/pipeline.py "https://lanhuapp.com/web/#/item/project/stage?pid=<�
 ### 分步（排查或部分重跑）
 
 ```bash
+python scripts/project_facts.py --project <工程根> --out work       # 扫工程 .lh 生成项目事实（可 --refresh / --only 关键字）
 python scripts/fetch_raw.py "<URL>" --out work            # 或 --list [--keyword 邮件] 列出项目设计稿 id
 python scripts/to_specs.py --raw work --project <工程根> --names "画板A=AView" \
-  --asset-search "D:/art/ui_export" --found-dir atlas/<同名目录> --copy-found
+  --asset-search "D:/art/ui_export" --found-dir atlas/<同名目录> --copy-found [--reddot 层名,切图基名]
 python scripts/build_lh.py --specs work/specs.json --out-dir pages/<同名目录> --project <工程根> [--only 1]
 python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名目录> --project <工程根>
 ```
 
 `fetch_raw.py` 可选 `--image-id <id>`（链接里没有设计稿 id 时）、`--no-preview`、`--list`。  
-`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）。  
+`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）、`--reddot`（模型复核后指定挂 `Reddot.ts` 的按钮）、`--refresh-facts`。  
 `build_lh.py` 依赖 IDE MCP；先跑 `bootstrap.py` 确认在线。`render_check.py` 只读 `.lh` 与 `preview.png`，不需要 IDE。
 
 ### 在 WorkBuddy / 智能体里用
 
-`SKILL.md` 写好了编排与汇报模板：贴一个蓝湖链接，智能体会先体检，再取数、确认命名、生成、校验、给对比图与缺图清单。技能可整目录拷给同事，或做成插件包分发。
+`SKILL.md` 写好了编排与分工：**脚本只出事实与底稿，装配判断归模型**。智能体贴蓝湖链接后会先体检、取数、确认命名，再用 `project_facts.py` 看工程惯例、用 `to_specs.py` 出底稿与 `specs.decisions.md`，对照设计稿复核（可 `--reddot` 或直接改 `specs.json`），再落盘校验、给并排对比图与缺图清单。技能可整目录拷给同事，或做成插件包分发。
 
 ## 输出说明
 
 | 产物 | 说明 |
 |---|---|
 | `specs.json` | 内部规格：每个画板 `{index, group, cn, file, origin, tree}`；`tree` 为 Laya `.lh` 同构节点树（Image/Label/Box/List/Button/Prefab） |
+| `specs.decisions.md` | 自动装配决策记录（供模型复核）：每个 prefab 实例的触发规则/吸收的层/overrides 字段；每个 Button 的 stateNum、selected 判定依据、是否挂 Button.ts/Reddot.ts，以及「工程里同皮肤有 Reddot 先例」这类提示 |
+| `project_facts.md/.json` | 由 `project_facts.py` 扫描工程现有 `.lh` 得到：脚本组件 uuid/使用分布、Button 挂红点的皮肤清单、各公共 prefab 的 uuid/内部子节点 id/使用次数/真实实例 overrides 样例 |
 | `specs.missing.md/.json` | atlas（和素材搜索目录）找不到的图层。三类：**缺素材/位图**（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、**疑似漏切图**（规范前缀 `img_/btn_/bg_/icon_/…` 但工程没有）、**整屏拼合位图 / 拼合截图位图**（720×1280 默认名位图或登记的区块截图，文字/头像已烤进图，不是切图，需向美术确认底图）；另有「预制体占位 / 动态预制体 / 动态非规范 / 空图层 / 空容器」等不算缺图的占位。图层名里手滑的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt_xbt3`）；「素材库」列 ✅ 表示素材目录里有（已导入或可加 `--copy-found`），❌ 无的汇总在顶部「⚠️ 需要补图」（① 要补切图 / ② 拼合截图位图需确认）并在控制台 `!! 提醒` 打印名字 |
 | `check_sheet.png` / `check_NN_side.png` | 离线渲染与设计稿并排对比（左设计稿裁图，右 `.lh` 渲染） |
 | `meta.json` / `preview.png` | 设计稿信息与整板预览图 |
 
-**不做的事**：不生成游戏逻辑 TS；不从设计稿自动切图（只在 atlas → 美术资源目录里按名查找并拷贝，两边都没有的列清单提醒）；`btn_` 切图生成 `Button` 但不挂 `Button.ts`/`Reddot.ts` 脚本；公共 prefab 只自动装配 `rules/prefab_rules.json` 里登记的三类（`HomeHeadResourceView` / `CommonTopResItem` / 列表项 `LimitGiftItem`），其它（`CommonDialogView`/`IconItem`/`PanelProgressBar` 等）不自动装配；prefab 实例里运行时才填的内容（头像/道具格/文案）静态为空壳；离线渲染里 `List` 各行是同一模板重复（运行时由 `ItemListRenderHandler` 填数据），不是错位。
+**不做的事**：不生成游戏逻辑 TS；不从设计稿自动切图（只在 atlas → 美术资源目录里按名查找并拷贝，两边都没有的列清单提醒）；`Reddot.ts` 不按按钮名猜（工程先例只写进 `specs.decisions.md`，由模型用 `--reddot` 决定）；组件选型、选中态、占位文本填不填等取舍由模型看 `project_facts.md` + `decisions.md` + 渲染对比复核，脚本给默认值与依据但不固化。prefab 实例里运行时才填的内容（头像/道具格/文案）在设计值能对上时已按设计稿写进 `overrides` 方便预览；离线渲染里 `List` 各行是同一模板重复（运行时由 `ItemListRenderHandler` 填数据），不是错位。
 
 ## 转换规则摘要
 

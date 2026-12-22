@@ -1,5 +1,11 @@
 {
- "_doc": "公共 prefab 自动装配规则（来自与工程已实现 .lh 的比对）。bind: 设计稿里出现这些层（名字+尺寸双匹配）时，把 absorb 列出的层换成 prefab 实例节点；place 给固定 x/y 或相对 from 层的偏移。list_items: 平铺等距行的模板命中时，List.itemRender 直接用该 prefab 实例。prefab 路径相对 <项目>/assets/，uuid 从同名 .meta 读取，缺失则整条规则不生效（退回原来的占位/缺图处理）。",
+ "_doc": "公共 prefab 的分派线索（dataless anchors，只写「设计稿里哪些层组合 = 工程里的哪个公共 prefab」这一项目惯例；prefab 内部子节点 id / 真实 overrides 样例 / 脚本组件 uuid 一律由 project_facts.py 现扫工程得到，不在这里硬编码）。bind：detect 每项都要在同级命中（name+尺寸 或 skin=切图基名）；absorb 列出的层由 prefab 实例吸收；size_from_detect 用命中层尺寸做实例宽高；fill_text 把同区域设计稿文本填进 prefab 占位文案；override_bg 同步背景尺寸。kind=head_cluster：头像框+框内头像 → CommonHeadItem。progress：<底图> 与 <底图>$bar 成对 → PanelProgressBar。list_items：平铺等距行模板 → List.itemRender 直接用该 prefab。prefab 路径相对 <项目>/assets/，uuid 从同名 .meta 读，缺 .meta 则规则不生效。",
+ "progress": {
+  "prefab": "pages/common/PanelProgressBar.lh",
+  "suffix": "$bar",
+  "name": "bar",
+  "label_re": "^\\d+\\s*/\\s*\\d+\\s*%?$"
+ },
  "bind": [
   {
    "id": "top_bar_home",
@@ -7,7 +13,7 @@
    "detect": [{"name": "顶部", "w": 693, "h": 124}],
    "absorb": ["顶部"],
    "place": {"x": 0, "y": 0},
-   "why": "顶部资源条（头像/战力/元宝铜钱/返回）：工程 MailView/RankView/DailySignView 都挂 HomeHeadResourceView（720x135，放 0,0）；设计稿里是一张 693x124 的位图截图"
+   "why": "顶部资源条：工程 MailView/RankView/DailySignView 等 127 处挂 HomeHeadResourceView（放 0,0）；设计稿里是 693x124 的整条截图"
   },
   {
    "id": "top_bar_flat",
@@ -15,7 +21,30 @@
    "detect": [{"name": "元宝资源", "h": 43}, {"name": "铜钱资源", "h": 45}],
    "absorb": ["元宝资源", "铜钱资源", "微信关闭"],
    "place": {"from": "元宝资源", "dx": 1, "dy": 3},
-   "why": "限时活动等设计稿把顶部资源条拆成 元宝资源/铜钱资源/微信关闭 三个顶层散件；工程 LimitGiftView 放的是公共 prefab CommonTopResItem（522x40，x=176,y=26，正好覆盖 元宝资源 175..332 与 铜钱资源 359..516），微信关闭 是运行时胶囊不生成"
+   "why": "限时活动类稿把顶部资源条拆成 元宝资源/铜钱资源/微信关闭 三个顶层散件；工程 LimitGiftView 放的是 CommonTopResItem（x=176,y=26 正好覆盖两者），微信关闭 是运行时胶囊不生成"
+  },
+  {
+   "id": "common_dialog",
+   "prefab": "pages/common/CommonDialogView.lh",
+   "detect": [{"skin": "img_com_ejtk", "w": 668, "tol": 4}],
+   "absorb": ["img_com_ejtk", "img_com_djkbqygb"],
+   "place": {"from": "img_com_ejtk", "dx": 0, "dy": 0},
+   "size_from_detect": true,
+   "fill_text": true,
+   "override_bg": true,
+   "why": "弹窗底图 img_com_ejtk（宽 668，sizeGrid 223,0,175,0,0）：工程 207 处用 CommonDialogView（imgBg+labTitle+imgClose+btnClose）；实例只给 height 覆盖，标题/关闭图由设计稿文本与子层填入"
+  },
+  {
+   "id": "common_head",
+   "prefab": "pages/common/CommonHeadItem.lh",
+   "kind": "head_cluster",
+   "name": "headItem",
+   "frame_target": "img_zjm_txk2",
+   "head_target": "headImg",
+   "frame_name_re": "^(img_zjm_txk\\d*|img_mp_(lan|huang|bai|zi|cheng|hong)|img_mpfj_mpptm)$",
+   "head_name_re": "^(img_wj_head\\d*|head_|img_head|角色头像|头像)",
+   "hide": ["quaImg", "frameImg", "lvBgImg", "vipBgImg"],
+   "why": "头像框(img_mp_*/img_zjm_txk*)+框内头像(img_wj_head*/head_*)：工程 95 处用 CommonHeadItem；静态预览用 overrides 把设计稿框/头像贴图填进 img_zjm_txk2/headImg 并隐藏 prefab 自带的等级/VIP/默认框"
   }
  ],
  "list_items": [
@@ -25,7 +54,7 @@
    "h": 153,
    "prefab": "pages/limitgift/LimitGiftItem.lh",
    "name_en": "LimitGiftItem",
-   "why": "限时活动/限购的礼包行（550x153）：工程 LimitGiftView.giftList 的 itemRender 就是 LimitGiftItem 预制体（img_xslb_lbdi 底条+角标+标题+次数+rewardList(IconItem)+Button btn）"
+   "why": "礼包行（550x153）：工程 LimitGiftView.giftList 的 itemRender 就是 LimitGiftItem"
   }
  ]
 }

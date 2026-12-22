@@ -2,6 +2,37 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.3.0] - 2026-12-22
+
+**架构调整：脚本出事实、模型做判断。** 1.2.x 把「哪些层换成公共 prefab / 哪个按钮挂红点 / 选中态」等取舍都压成了 `to_specs.py` 里的正则和启发式，每遇到新稿就加一条规则、出错再改规则，模型退化成跑流水线。本版把这些判断交回模型，脚本只保留确定性工作并如实记账。
+
+### Added
+
+- **`scripts/project_facts.py`（新）**：扫描 `<项目>/assets/pages/**/*.lh`（排除 skilltest）自动产出项目事实，不手写规则：
+  - 脚本组件 `_$comp`：uuid / scriptPath / 挂在哪些节点类型 / 典型节点名；Button 挂 `Button.ts` 数量、**挂 `Reddot.ts` 的真实皮肤清单**（`res://` 皮肤按 `.meta` uuid 反解成切图名）、`selected:true` 皮肤、`labelColors` 分布；红点挂在 Box/Image 等非 Button 节点上的先例。
+  - 公共 prefab：uuid、路径、实例数、常用节点名、作为 List itemRender 次数、**自身 `.lh` 内部子节点 id/名字/类型/几何**、**工程真实实例的 overrides 样例**（写 overrides 直接照抄）。
+  - 输出 `<work>/project_facts.md`（约 20KB 摘要，`--detail N` / `--only 关键字` 调细节）+ `project_facts.json`；缓存于 `~/.laya-ui-from-lanhu/cache/`，`--refresh` 重扫。
+- **`to_specs.py`**：
+  - `--reddot 层名或切图基名,...`：模型复核后点名挂 `Reddot.ts`；**删掉 `REDDOT_BTN_RE` 正则**，默认一律不挂，只在 `specs.decisions.md` 标注「工程里同皮肤按钮有 Reddot 先例 ×n」。`Button.ts`/`Reddot.ts` 组件 uuid 改为从项目事实取（事实缺失才退回内置常量）。
+  - **`specs.decisions.md`**：逐按钮记录 stateNum/selected 判定方法与依据、是否挂脚本、红点先例提示；逐 prefab 实例记录触发规则、吸收的层、overrides 字段。
+  - `--refresh-facts`。
+- **`SKILL.md` 重写**：以「工作方式：脚本出事实，模型做判断」为核心，列出分工表、模型必须复核的 4 件事、直接编辑 `specs.json` 的格式速查（Button `_comp`/`selected`、Prefab `overrides`）。
+
+### Changed
+
+- **`rules/prefab_rules.json` 精简**：删掉写死的 `scripts`（含红点正则）；删掉名不副实的 `icon_item_cell`（`组 29` 实际是 504×128 整行而非 102×103 格子）；`common_dialog` 的 detect 限定宽 668（避免命中非弹窗底的 `img_com_ejtk`）；其余保留为「设计稿层组合 = 哪个工程 prefab」的分派线索。
+- **`to_specs.py` 进度条**：成对 `<底图>`+`<底图>$bar` → `PanelProgressBar` 实例，overrides 按工程真实写法（`BagFragmentItem`/`CorpsAidAIView`）：`bgImg` 外框尺寸；`pbPl` 内缩边 (dx,dy) + 设计稿已完成宽度；`pbImg` 内槽满宽（运行时只改 `pbPl.width`）；`pbLb` 按设计稿文本 bbox 居中并带描边/字号。
+- **`to_specs.py` 九宫格**：`grid_db.json` 没有的切图读 `.meta` 的 `importer.sizeGrid` 兜底（`progress_bbdj_di`/`$bar` 7,7,7,7）。
+- **`to_specs.py` Button**：两态按钮选中态用 `preview.png` 像素比对；整张竖排两态页签（如 `btn_djxp` 120×204 当一层）取单态尺寸 `120×102` 贴底并 `selected:true`。
+- **`to_specs.py` 其余公共 prefab**：`CommonHeadItem`（头像框+框内头像 → overrides 改 `img_zjm_txk2`/`headImg` 贴图与位置、隐藏等级/VIP/默认框）、`CommonDialogView`（`img_com_ejtk` 宽 668 的弹窗底 → 覆盖高度/背景尺寸/标题等占位文本）、`PanelProgressBar`、列表项 `LimitGiftItem`（行内文本 overrides）。
+- **`build_lh.py`**：落盘覆盖写入 prefab 实例的 `_$child` overrides、通用 `_$comp` 脚本组件、Button `selected`；修复 `_comp` 写入时的 `KeyError`。
+- **`render_check.py`**：prefab 展开时 overrides 递归传到 `Panel`/`Box` 子节点并让 `Panel` 按 pbPl 宽度裁剪生效；Button 按 `selected` 取对应 state 并画 `label`；Image 支持 `useSourceSize`+scale 与 `.meta` 九宫格；Label 支持锚点/缩放。
+
+### Verified
+
+- 离线单测 31 例全过（新增：Button 脚本取自项目事实 + `--reddot` 才挂 + 决策记录先例提示；进度条成对 → `PanelProgressBar` overrides 断言；离线渲染 prefab overrides 递归 + Panel 裁剪像素断言）。
+- 13 个 `.lh`（背包补充、限时礼包、限时活动×3、邮件×2、排行×4、签到）重跑全部 `VALID`；背包补充 `mean_abs_diff` 9.71：底部 `装备` 蓝底选中 / `专武` 白底、`碎片` 亮态贴底 / `道具` 暗态与设计稿一致；碎片格进度条为 `PanelProgressBar` 实例（九宫格 7,7,7,7、设计稿 84/100 填充、`15/20` 居中描边）与工程 `BagFragmentItem.bar` 同构。
+
 ## [1.2.1] - 2026-12-22
 
 对齐标准答案的剩余结构差距：把工程里已实现页面挂的**公共 prefab** 自动装配到生成的 `.lh` 里（之前只按 Image 还原外观或标 `预制体占位`）。

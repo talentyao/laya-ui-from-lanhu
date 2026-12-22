@@ -510,6 +510,117 @@ class TestToSpecs(unittest.TestCase):
         self.assertFalse(any(k["type"] == "Prefab" for k in kids))
         self.assertIn("prefab=0", out.split("TOTAL")[-1])
 
+    # ---------------- v1.3.0：模型在环（项目事实 + 决策记录 + prefab overrides） ----------------
+    def _mk_button_atlas(self, names):
+        from PIL import Image
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        for nm, sz in names:
+            Image.new("RGBA", sz, (120, 160, 220, 255)).save(os.path.join(d, nm))
+
+    def test_button_script_facts_and_reddot_opt_in(self):
+        # Button.ts 组件定义取自项目事实（工程 .lh 里真实挂的）；Reddot.ts 不按名字猜，只有模型 --reddot 点名才挂
+        self._mk_button_atlas([("btn_go.png", (100, 50)), ("btn_other.png", (100, 50))])
+        bts = {"_$type": "6efc0bff-dcfd-4946-a4a3-4514bedd16e8", "scriptPath": "../src/script/Button.ts"}
+        rd = {"_$type": "dab216fb-3ecf-492b-ad7c-6a08b016aec2", "scriptPath": "../src/script/prefab/Reddot.ts", "text": ""}
+        old = {"_$ver": 1, "_$id": "r0", "_$type": "Box", "name": "Root", "_$child": [
+            {"_$id": "b1", "_$type": "Button", "name": "btnGo", "x": 0, "y": 0, "width": 100, "height": 50,
+             "skin": "atlas/common/btn_go.png", "stateNum": 1, "_$comp": [bts, rd]}]}
+        os.makedirs(os.path.join(self.proj, "assets", "pages", "old"), exist_ok=True)
+        json.dump(old, open(os.path.join(self.proj, "assets", "pages", "old", "OldView.lh"), "w", encoding="utf-8"), ensure_ascii=False)
+        raw = {"boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+               "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 2}],
+               "nodes": {"主界面": [
+                   {"name": "btn_go", "type": "unknown", "x": 10, "y": 10, "width": 100, "height": 50, "visible": True},
+                   {"name": "btn_other", "type": "unknown", "x": 200, "y": 10, "width": 100, "height": 50, "visible": True}]}}
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run("--refresh-facts")
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        by = {k["props"]["name"]: k for k in json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]}
+        self.assertEqual(by["btn_go"]["type"], "Button")
+        self.assertEqual([c["_$type"] for c in by["btn_go"]["props"]["_comp"]], [bts["_$type"]])   # 默认只挂 Button.ts
+        self.assertEqual([c["_$type"] for c in by["btn_other"]["props"]["_comp"]], [bts["_$type"]])
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("btn_go", dec)
+        self.assertIn("先例", dec)  # 工程同皮肤按钮有 Reddot 先例 → 写进决策记录提醒模型，但不擅自挂
+        # 模型复核后点名挂红点
+        r = self._run("--reddot", "btn_go")
+        self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace"))
+        by = {k["props"]["name"]: k for k in json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]}
+        self.assertEqual([c["_$type"] for c in by["btn_go"]["props"]["_comp"]], [bts["_$type"], rd["_$type"]])
+        self.assertEqual([c["_$type"] for c in by["btn_other"]["props"]["_comp"]], [bts["_$type"]])
+        self.assertIn("--reddot", open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read())
+
+    def _mk_progress_prefab(self):
+        from PIL import Image
+        u = "a23ca623-5e10-4b5f-8094-0dd26e15fd92"
+        rel = "pages/common/PanelProgressBar.lh"
+        p = os.path.join(self.proj, "assets", rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        pf = {"_$ver": 1, "_$id": "mz", "_$type": "Box", "name": "Box", "width": 352, "height": 28, "_$child": [
+            {"_$id": "6t23zwld", "_$type": "Image", "name": "bgImg", "width": 352, "height": 28, "useSourceSize": True},
+            {"_$id": "erelban9", "_$type": "Panel", "name": "pbPl", "width": 352, "height": 28, "_$child": [
+                {"_$id": "ttqq6c00", "_$type": "Image", "name": "pbImg", "width": 352, "height": 28, "useSourceSize": True}]},
+            {"_$id": "i3f92ljl", "_$type": "Label", "name": "pbLb", "x": 153, "y": 4, "width": 46, "height": 21, "text": "", "fontSize": 20, "color": "#FFFFFF"}]}
+        json.dump(pf, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+        json.dump({"uuid": u}, open(p + ".meta", "w", encoding="utf-8"))
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        Image.new("RGBA", (20, 18), (30, 30, 34, 255)).save(os.path.join(d, "progress_demo.png"))
+        Image.new("RGBA", (20, 18), (220, 170, 40, 255)).save(os.path.join(d, "progress_demo$bar.png"))
+        return u
+
+    def test_progress_pair_to_panel_progress_bar(self):
+        # 同级 <底图> + <底图>$bar + 覆盖其上的 15/20 文本 → PanelProgressBar 实例，设计值经 overrides 填进 prefab 子节点
+        u = self._mk_progress_prefab()
+        raw = {"boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+               "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 3}],
+               "nodes": {"主界面": [
+                   {"name": "progress_demo", "type": "unknown", "x": 45, "y": 377, "width": 100, "height": 18, "visible": True},
+                   {"name": "progress_demo$bar", "type": "unknown", "x": 46, "y": 378, "width": 84, "height": 16, "visible": True},
+                   {"name": "进度文本", "type": "text", "x": 72, "y": 378, "width": 45, "height": 15, "visible": True,
+                    "textStyle": {"text": "15/20", "size": 16, "color": "#ffffff"}}]}}
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        pf = kids[0]
+        self.assertEqual((pf["type"], pf["prefab"], pf["props"]["name"]), ("Prefab", u, "bar"))
+        self.assertEqual((pf["props"]["x"], pf["props"]["y"], pf["props"]["width"], pf["props"]["height"]), (45, 377, 100, 18))
+        ovs = {o["_$override"]: o for o in pf["overrides"]}
+        self.assertEqual(ovs["6t23zwld"]["skin"], "atlas/common/progress_demo.png")
+        self.assertEqual((ovs["6t23zwld"]["width"], ovs["6t23zwld"]["height"], ovs["6t23zwld"]["useSourceSize"]), (100, 18, False))
+        # pbPl：内缩边 + 设计稿已完成宽度 84；pbImg：内槽满宽 98（运行时只改 pbPl.width）；文本居中
+        self.assertEqual((ovs["erelban9"]["x"], ovs["erelban9"]["y"], ovs["erelban9"]["width"], ovs["erelban9"]["height"]), (1, 1, 84, 16))
+        self.assertEqual((ovs["ttqq6c00"]["skin"], ovs["ttqq6c00"]["width"], ovs["ttqq6c00"]["height"]), ("atlas/common/progress_demo$bar.png", 98, 16))
+        self.assertEqual(ovs["i3f92ljl"]["text"], "15/20")
+        self.assertEqual(ovs["i3f92ljl"]["stroke"], 1)
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("PanelProgressBar.lh", dec)
+        self.assertIn("pbPl", dec)
+
+    def test_render_prefab_overrides_and_panel_clip(self):
+        # 离线渲染：prefab 实例展开时 overrides 要传到 Panel 的子节点（pbImg）并按 pbPl 宽度裁剪
+        import render_check as RC
+        u = self._mk_progress_prefab()
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280, "_$child": [
+            {"_$id": "p1", "_$type": "Prefab", "_$prefab": u, "name": "bar", "x": 11, "y": 115, "width": 100, "height": 18,
+             "_$child": [
+                 {"_$override": "6t23zwld", "skin": "atlas/common/progress_demo.png", "width": 100, "height": 18, "useSourceSize": False},
+                 {"_$override": "erelban9", "x": 1, "y": 1, "width": 84, "height": 16},
+                 {"_$override": "ttqq6c00", "skin": "atlas/common/progress_demo$bar.png", "width": 98, "height": 16, "useSourceSize": False},
+                 {"_$override": "i3f92ljl", "text": "15/20", "x": 40, "y": 1, "width": 45, "height": 15, "fontSize": 16, "stroke": 1}]}]}
+        im, stat, missing = RC.render_lh(lh, os.path.join(self.proj, "assets"))
+        self.assertEqual(stat["prefab"], 1)
+        self.assertFalse(missing)
+        # 填充区（0<dx<84）：金色 bar 压过深色底；裁剪区外（dx>84）：露出的仍是深色底图
+        r1, g1, b1 = im.getpixel((11 + 40, 115 + 8))
+        self.assertGreater(g1, 120, (r1, g1, b1))      # 金 220,170,40
+        r2, g2, b2 = im.getpixel((11 + 95, 115 + 8))
+        self.assertLess(g2, 80, (r2, g2, b2))          # 底 30,30,34
+
     def test_view_names_trailing_space(self):
         # 画板名带尾空格（蓝湖常见）：--names 映射仍能命中
         arts = [{"name": "每月限购 "}, {"name": "每周限购"}]

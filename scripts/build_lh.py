@@ -120,6 +120,10 @@ class Fixer:
             for k in ("width", "height"):
                 if k in props:
                     self.setk(actual, k, _num(props[k]))
+            # prefab 实例的设计值覆盖（进度条 skin/宽度、占位文本、头像贴图…）：.lh 里是 _$child: [{"_$override": <子节点id>, ...}]
+            ovs = spec.get("overrides")
+            if ovs:
+                self.setk(actual, "_$child", ovs)
             return
         typ = spec["type"]
         props = spec["props"]
@@ -129,6 +133,9 @@ class Fixer:
         if path != "":
             self.setk(actual, "x", _num(props.get("x", 0)))
             self.setk(actual, "y", _num(props.get("y", 0)))
+        # 脚本组件（Button.ts / Reddot.ts / ItemListRenderHandler.ts …）
+        if props.get("_comp") is not None:
+            self.setk(actual, "_$comp", props.get("_comp"))
         if typ == "Image":
             self.setk(actual, "width", _num(props["width"]))
             self.setk(actual, "height", _num(props["height"]))
@@ -144,6 +151,8 @@ class Fixer:
             for k in ("labelColors", "labelSize", "label", "labelAlign", "labelVAlign"):
                 if k in props:
                     self.setk(actual, k, props[k])
+            if props.get("selected"):
+                self.setk(actual, "selected", True)
         elif typ == "List":
             for k in ("width", "height", "repeatX", "repeatY", "spaceX", "spaceY", "scrollType"):
                 if k in props:

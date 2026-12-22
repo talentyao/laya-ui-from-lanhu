@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -84,6 +85,45 @@ class AssetIndex:
             self.by_uuid = idx
         return self.by_uuid.get(uuid)
 
+    def grid(self, path):
+        """切图 .meta 自带的九宫格（importer.sizeGrid），渲染时可作为 sizeGrid 兜底。"""
+        if not hasattr(self, "_grid"):
+            self._grid = {}
+        if path not in self._grid:
+            g = None
+            try:
+                with open(path + ".meta", encoding="utf-8") as f:
+                    sg = (json.load(f).get("importer") or {}).get("sizeGrid")
+                if sg and any(int(x) for x in sg[:4]):
+                    g = ",".join(str(int(x)) for x in sg)
+            except Exception:
+                g = None
+            self._grid[path] = g
+        return self._grid[path]
+
+
+def _color(c, default=(255, 255, 255, 255)):
+    if not c:
+        return default
+    c = str(c).strip()
+    try:
+        if c.startswith("#"):
+            h = c[1:]
+            if len(h) in (3, 4):
+                h = "".join(ch * 2 for ch in h)
+            if len(h) == 6:
+                return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255)
+            if len(h) == 8:
+                return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), int(h[6:8], 16))
+        m = re.match(r"rgba?\(([^)]+)\)", c)
+        if m:
+            ps = [x.strip() for x in m.group(1).split(",")]
+            a = int(float(ps[3]) * 255) if len(ps) > 3 else 255
+            return (int(float(ps[0])), int(float(ps[1])), int(float(ps[2])), a)
+    except Exception:
+        pass
+    return default
+
 
 def render_lh(d_lh, assets):
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
@@ -115,8 +155,24 @@ def render_lh(d_lh, assets):
         pf_cache[uuid] = d
         return d
 
-    def draw(node, ox, oy, pdepth=0, count=True):
+    def draw_label(text, cx, cy, font_size, color, stroke=0, stroke_color="#000000"):
+        dr = ImageDraw.Draw(canvas)
+        try:
+            fnt = ImageFont.truetype(FONT, max(6, int(round(font_size))))
+        except Exception:
+            return
+        dr.text((cx, cy), text, font=fnt, fill=_color(color), anchor="mm",
+                stroke_width=int(stroke or 0), stroke_fill=_color(stroke_color, (0, 0, 0, 255)))
+
+    def draw(node, ox, oy, pdepth=0, count=True, ovr=None):
         nonlocal canvas
+        # prefab 实例的 overrides：{"_$override": <prefab 内子节点 id>, ...props}
+        if ovr and node.get("_$id") in ovr:
+            merged = dict(node)
+            for k, v in ovr[node["_$id"]].items():
+                if k != "_$override":
+                    merged[k] = v
+            node = merged
         if node.get("visible") is False:
             return
         typ = node.get("_$type")
@@ -138,8 +194,10 @@ def render_lh(d_lh, assets):
             pf = load_prefab(node["_$prefab"]) if pdepth < 6 else None
             if pf is not None:
                 # 展开 prefab：把实例当透明容器，按实例位置画 prefab 根下的子节点（子节点坐标相对 prefab 根）
+                # prefab 实例自带的 overrides 在展开子节点时套用
+                inner = {c["_$override"]: c for c in (node.get("_$child") or []) if c.get("_$override")}
                 for c in pf.get("_$child") or []:
-                    draw(c, x, y, pdepth + 1, False)
+                    draw(c, x, y, pdepth + 1, False, inner or None)
                 return
             key = node["_$prefab"][:8]
             pw, ph = w or 0, h or 0
@@ -164,9 +222,13 @@ def render_lh(d_lh, assets):
                 w, h = im.size
                 if sx1 != 1 or sy1 != 1:
                     w, h = w * sx1, h * sy1
+                left, top = x - w * ax, y - h * ay
+                paste(im.resize((max(1, int(w)), max(1, int(h))), Image.LANCZOS), left, top)
+                return
             left, top = x - w * ax, y - h * ay
-            if node.get("sizeGrid"):
-                im = slice9(im, int(w), int(h), node["sizeGrid"])
+            grid = node.get("sizeGrid") or index.grid(p)
+            if grid and (im.size != (int(w), int(h))):
+                im = slice9(im, int(w), int(h), grid)
             elif im.size != (int(w), int(h)):
                 im = im.resize((int(w), int(h)), Image.LANCZOS)
             paste(im, left, top)
@@ -196,10 +258,26 @@ def render_lh(d_lh, assets):
             sx2, sy2 = min(W, vx0 + int(w)), min(H, vy0 + int(h))
             if sx2 > sx0 and sy2 > sy0:
                 canvas.alpha_composite(sub.crop((sx0, sy0, sx2, sy2)), (sx0, sy0))
+        elif typ == "Panel":
+            # 进度条填充面板：把子节点裁剪到面板宽高以内（pbPl.width 即已完成进度宽度）
+            real = canvas
+            sub = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            canvas = sub
+            left, top = x - (w or 0) * ax, y - (h or 0) * ay
+            for c in node.get("_$child") or []:
+                draw(c, left, top, pdepth, False, ovr)
+            canvas = real
+            px0, py0 = int(round(left)), int(round(top))
+            cx0, cy0 = max(0, px0), max(0, py0)
+            cx1, cy1 = min(W, px0 + int(w or 0)), min(H, py0 + int(h or 0))
+            if cx1 > cx0 and cy1 > cy0:
+                canvas.alpha_composite(sub.crop((cx0, cy0, cx1, cy1)), (cx0, cy0))
         elif typ == "Button":
             stat["button"] += 1
             skin = node.get("skin")
             left, top = x - (w or 0) * ax, y - (h or 0) * ay
+            sn = int(node.get("stateNum", 1) or 1)
+            si = 1 if (sn > 1 and node.get("selected")) else 0
             if skin:
                 if skin.startswith("res://"):
                     p = index.lookup(skin[6:])
@@ -207,14 +285,21 @@ def render_lh(d_lh, assets):
                     p = os.path.join(assets, skin.replace("/", os.sep))
                 if not p or not os.path.exists(p):
                     missing.append(skin)
-                    return
-                im = Image.open(p).convert("RGBA")
-                sn = int(node.get("stateNum", 1) or 1)
-                if sn > 1:
-                    im = im.crop((0, 0, im.width, im.height // sn))
-                if im.size != (int(w), int(h)):
-                    im = im.resize((int(w), int(h)), Image.LANCZOS)
-                paste(im, left, top)
+                else:
+                    im = Image.open(p).convert("RGBA")
+                    if sn > 1:
+                        sh = im.height // sn
+                        im = im.crop((0, si * sh, im.width, (si + 1) * sh))
+                    if im.size != (int(w), int(h)):
+                        im = im.resize((max(1, int(w)), max(1, int(h))), Image.LANCZOS)
+                    paste(im, left, top)
+            label = node.get("label")
+            if label and str(label).strip():
+                cols = str(node.get("labelColors") or "#ffffff").split(",")
+                col = cols[si] if si < len(cols) else cols[0]
+                draw_label(str(label), left + (w or 0) / 2.0, top + (h or 0) / 2.0,
+                           node.get("labelSize", 24), col, node.get("labelStroke", 0) or 0,
+                           node.get("labelStrokeColor", "#000000"))
         elif typ == "Label":
             stat["label"] += 1
             text = node.get("text", "")
@@ -223,14 +308,14 @@ def render_lh(d_lh, assets):
             # prefab 内部（运行时才填数据的模板）的默认占位文案不画，避免 "Label/label" 干扰对比
             if pdepth > 0 and text in ("Label", "label", "Title", "title"):
                 return
-            dr = ImageDraw.Draw(canvas)
-            fnt = ImageFont.truetype(FONT, int(round(node.get("fontSize", 20) * sy1)))
-            dr.text((x, y), text, font=fnt, fill=node.get("color", "#ffffff"), anchor="mm",
-                    stroke_width=node.get("stroke", 0) or 0, stroke_fill=node.get("strokeColor", "#000000"))
+            cx = x - (w or 0) * ax + (w or 0) / 2.0
+            cy = y - (h or 0) * ay + (h or 0) / 2.0
+            draw_label(text, cx, cy, node.get("fontSize", 20) * sy1, node.get("color", "#ffffff"),
+                       node.get("stroke", 0) or 0, node.get("strokeColor", "#000000"))
         elif typ == "Box":
             stat["box"] += 1
             for c in node.get("_$child") or []:
-                draw(c, x, y, pdepth, count)
+                draw(c, x, y, pdepth, count, ovr)
 
     for c in d_lh.get("_$child") or []:
         draw(c, 0, 0)

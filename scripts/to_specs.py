@@ -55,6 +55,9 @@ DEFAULT_PROJECT = _default_project()
 
 ITEM_LIST_COMP = [{"_$type": "8880cee8-37d5-453a-97d6-63294b3faec4",
                    "scriptPath": "../src/script/ItemListRenderHandler.ts"}]
+# 工程脚本组件（与已实现 .lh 里的 scriptPath / uuid 一致）
+BUTTON_SCRIPT = {"_$type": "6efc0bff-dcfd-4946-a4a3-4514bedd16e8", "scriptPath": "../src/script/Button.ts"}
+REDDOT_SCRIPT = {"_$type": "dab216fb-3ecf-492b-ad7c-6a08b016aec2", "scriptPath": "../src/script/prefab/Reddot.ts", "text": ""}
 ATLAS_ORDER = ["common", "btnTab", "avatar", "item_frame", "corps", "conquest", "mojin"]
 BG_RULES = {}          # 由项目 rules/bg_rules.json 提供（可选）
 MISSING_PREFIX = re.compile(r"^(img_|btn_|bg_|icon_|title_|progress_|mg_|pic_|tab_|bar_|mask_|frame_|box_|txt_|lab_)")
@@ -100,10 +103,12 @@ def load_prefab_rules(rules_dir):
                 d = json.load(f)
             d.setdefault("bind", [])
             d.setdefault("list_items", [])
+            d.setdefault("scripts", {})
+            d.setdefault("progress", {})
             return d
         except Exception:
             pass
-    return {"bind": [], "list_items": []}
+    return {"bind": [], "list_items": [], "scripts": {}, "progress": {}}
 
 
 PREFAB_CFG = load_prefab_rules(os.path.join(SKILL_DIR, "rules"))
@@ -235,6 +240,22 @@ class Atlas:
             except Exception:
                 self._nat[rel] = None
         return self._nat[rel]
+
+    def meta_grid(self, rel):
+        """.meta importer.sizeGrid（切图自带的九宫格；grid_db 没有时的兜底）。无/全 0 返回 None。"""
+        if not hasattr(self, "_mg"):
+            self._mg = {}
+        if rel not in self._mg:
+            g = None
+            try:
+                with open(os.path.join(self.assets, rel.replace("/", os.sep) + ".meta"), encoding="utf-8") as f:
+                    sg = (json.load(f).get("importer") or {}).get("sizeGrid")
+                if sg and any(int(x) for x in sg[:4]):
+                    g = ",".join(str(int(x)) for x in sg)
+            except Exception:
+                g = None
+            self._mg[rel] = g
+        return self._mg[rel]
 
     @staticmethod
     def _strip_desc(nm):
@@ -440,6 +461,23 @@ class Ctx:
         self.copy_found = copy_found
         self.found_dir = found_dir or "atlas/_found"
         self._pf_uuid = {}
+        self._pf_def = {}
+        self.preview_path = None
+        self._preview = None
+        self.facts = None          # project_facts.load()：工程真实用法统计（脚本/prefab/红点皮肤）
+        self.reddot_names = set()  # 模型通过 --reddot 指定要挂 Reddot.ts 的按钮（层名或切图基名）
+
+    def preview(self):
+        """设计稿整板预览图（用于判断双态按钮当前是选中/未选中态）。"""
+        if self._preview is None:
+            self._preview = False
+            if self.preview_path:
+                try:
+                    from PIL import Image
+                    self._preview = Image.open(self.preview_path).convert("RGB")
+                except Exception:
+                    self._preview = False
+        return self._preview or None
 
     def prefab_uuid(self, rel):
         """工程 prefab（.lh）的 uuid，从 <assets>/<rel>.meta 读；不存在返回 None。"""
@@ -452,6 +490,66 @@ class Ctx:
             except Exception:
                 self._pf_uuid[rel] = None
         return self._pf_uuid[rel]
+
+    def prefab_def(self, rel):
+        """读工程 prefab(.lh)，返回 {root, nodes:[{id,name,type,...,x,y,w,h,cx,cy,text,label,skin}], by_name}；读不到返回 None。"""
+        if rel in self._pf_def:
+            return self._pf_def[rel]
+        pd = None
+        try:
+            path = os.path.join(self.project, "assets", rel.replace("/", os.sep))
+            with open(path, encoding="utf-8") as f:
+                root = json.load(f)
+            nodes, by_name = [], {}
+
+            def walk(n, ox, oy, depth):
+                if depth > 8:
+                    return
+                x, y = n.get("x", 0) or 0, n.get("y", 0) or 0
+                w, h = n.get("width", 0) or 0, n.get("height", 0) or 0
+                ax, ay = n.get("anchorX", 0) or 0, n.get("anchorY", 0) or 0
+                lx, ly = ox + x - w * ax, oy + y - h * ay
+                it = {"id": n.get("_$id"), "name": n.get("name"), "type": n.get("_$type"),
+                      "text": n.get("text"), "label": n.get("label"), "skin": n.get("skin"),
+                      "x": lx, "y": ly, "w": w, "h": h, "cx": lx + w / 2.0, "cy": ly + h / 2.0,
+                      "raw": n}
+                nodes.append(it)
+                if n.get("name") and n.get("name") not in by_name:
+                    by_name[n.get("name")] = it
+                for c in n.get("_$child") or []:
+                    if c.get("_$override"):
+                        continue
+                    walk(c, lx, ly, depth + 1)
+
+            for c in root.get("_$child") or []:
+                walk(c, 0, 0, 0)
+            pd = {"root": root, "nodes": nodes, "by_name": by_name}
+        except Exception:
+            pd = None
+        self._pf_def[rel] = pd
+        return pd
+
+    def resolve_overrides(self, rel, raw_list):
+        """把规则/自动填充里按子节点名写的 overrides 解析成 .lh 的 {"_$override": <id>, ...props} 列表。"""
+        if not raw_list:
+            return []
+        pd = self.prefab_def(rel)
+        if not pd:
+            return []
+        merged, order = {}, []
+        for ov in raw_list:
+            tgt = ov.get("target")
+            node = pd["by_name"].get(tgt)
+            if not node or not node.get("id"):
+                continue
+            oid = node["id"]
+            if oid not in merged:
+                merged[oid] = {"_$override": oid}
+                order.append(oid)
+            for k, v in ov.items():
+                if k != "target":
+                    merged[oid][k] = v
+        return [merged[i] for i in order]
 
     def import_found(self, src):
         """把素材目录里找到的图拷到 <project>/assets/<found_dir>/，返回相对 assets 的 skin 路径。"""
@@ -533,6 +631,13 @@ def make_flat_list(f, ox, oy, used, stats, ctx, parent=None):
         pname = li.get("name_en") or os.path.splitext(os.path.basename(li["prefab"]))[0]
         item = {"type": "Prefab", "prefab": li_uuid, "prefab_path": li["prefab"],
                 "props": {"name": pname, "x": 0, "y": 0, "width": num(w), "height": num(h)}}
+        # 第 1 行模板里的文本（礼包名/次数/领取…）填进 prefab 占位 Label/Button，静态预览就能看到设计稿内容
+        tpl_kids = (tpl.get("children") or []) if tpl.get("type") == "container" else []
+        texts = [n for n in (list(tpl_kids) + list(comps)) if n.get("type") == "text"]
+        ovs_raw, _used_txt = fill_text_overrides(ctx, li["prefab"], texts, x, y)
+        ovs = ctx.resolve_overrides(li["prefab"], ovs_raw)
+        if ovs:
+            item["overrides"] = ovs
         stats["prefab"].append("%s(itemRender) <- %s" % (pname, li["prefab"]))
     else:
         item_parent = {"name": "List", "w": num(w), "h": num(h)}
@@ -548,7 +653,7 @@ def make_flat_list(f, ox, oy, used, stats, ctx, parent=None):
             if c:
                 kids.append(c)
         item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
-                                         "width": num(w), "height": num(h)}, "children": kids}
+                                         "width": num(w), "height": num(h), "_comp": _reddot_comp(ctx)}, "children": kids}
     totalH = pitch * (len(rows) - 1) + h
     props = {"name": dedup(used, "rowList"), "x": num(x - ox), "y": num(y - oy),
              "width": num(w), "height": num(totalH),
@@ -562,14 +667,221 @@ def _prefab_name(rule):
     return rule.get("name") or os.path.splitext(os.path.basename(rule.get("prefab", "")))[0]
 
 
-def find_prefab_binds(nodes, ctx):
-    """在兄弟节点里找公共 prefab 的触发特征（rules/prefab_rules.json 的 bind）：
-    detect 里每一项都要在同级找到一个「名字 + 尺寸」对得上的层；命中后 absorb 列出的层换成 prefab 实例节点。"""
+def _text_center(n):
+    return (n.get("x", 0) + (n.get("width", 0) or 0) / 2.0, n.get("y", 0) + (n.get("height", 0) or 0) / 2.0)
+
+
+def fill_text_overrides(ctx, rel, texts, ox, oy):
+    """用设计稿的文本层填 prefab 里留给运行时赋值的占位 Label / Button 文案（方便开发时静态预览）。
+    texts: raw 文本节点（绝对坐标）；ox,oy: prefab 实例左上角。返回 (raw_overrides, 已匹配文本节点 id 集合)。"""
+    pd = ctx.prefab_def(rel)
+    if not pd or not texts:
+        return [], set()
+    targets = []
+    for nd in pd["nodes"]:
+        if nd["type"] == "Label" and nd.get("text") in ("", None, "Label", "label", "Title", "title"):
+            targets.append((nd, "label"))
+        elif nd["type"] == "Button" and nd.get("label") in ("", None, "Title", "label"):
+            targets.append((nd, "button"))
+    pairs = []
+    for ti, t in enumerate(texts):
+        cx, cy = _text_center(t)
+        rx, ry = cx - ox, cy - oy
+        for nd, kind in targets:
+            if kind == "button":
+                inside = (nd["x"] - 12 <= rx <= nd["x"] + nd["w"] + 12 and nd["y"] - 12 <= ry <= nd["y"] + nd["h"] + 12)
+                d = ((rx - nd["cx"]) ** 2 + (ry - nd["cy"]) ** 2) ** 0.5
+                if inside or d <= 28:
+                    pairs.append((d, ti, nd, kind))
+            else:
+                d = abs(rx - nd["cx"]) + abs(ry - nd["cy"])
+                if d <= 75:
+                    pairs.append((d, ti, nd, kind))
+    pairs.sort(key=lambda x: x[0])
+    used_t, used_n, ovs, matched = set(), set(), [], set()
+    for d, ti, nd, kind in pairs:
+        if ti in used_t or nd["name"] in used_n:
+            continue
+        used_t.add(ti)
+        used_n.add(nd["name"])
+        matched.add(id(texts[ti]))
+        txt = (texts[ti].get("textStyle") or {}).get("text") or ""
+        txt = txt.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not txt:
+            continue
+        if kind == "button":
+            ovs.append({"target": nd["name"], "label": txt})
+        else:
+            ovs.append({"target": nd["name"], "text": txt})
+    return ovs, matched
+
+
+def _det_hit(n, det, ctx, tol):
+    if det.get("name") is not None and not _name_eq(n.get("name", ""), det["name"]):
+        return False
+    if det.get("skin") is not None:
+        nm = clean_name(n.get("name", ""))
+        if nm != det["skin"]:
+            sk, _via = ctx.atlas.lookup(nm)
+            if not sk or os.path.splitext(os.path.basename(sk))[0] != det["skin"]:
+                return False
+    w, h = n.get("width") or 0, n.get("height") or 0
+    if det.get("w") is not None and abs(w - det["w"]) > tol:
+        return False
+    if det.get("h") is not None and abs(h - det["h"]) > tol:
+        return False
+    return True
+
+
+def find_progress_binds(nodes, ctx):
+    """进度条组件：同级里成对出现 `<底图>` 与 `<底图>$bar`（+ 覆盖其上的 `15/20` 文本）→ PanelProgressBar 预制体。
+    按工程 BagFragmentItem.lh 的写法，用 overrides 改 bgImg/pbPl/pbImg/pbLb；静态预览把 pbPl 宽设成设计稿的已完成宽度。"""
+    cfg = PREFAB_CFG.get("progress") or {}
+    rel = cfg.get("prefab") or ""
+    uuid = ctx.prefab_uuid(rel)
+    if not uuid:
+        return []
+    suffix = cfg.get("suffix", "$bar")
+    label_re = re.compile(cfg.get("label_re") or r"^\d+\s*/\s*\d+\s*%?$")
     out = []
+    for bar in nodes:
+        bn = clean_name(bar.get("name", ""))
+        if not bn.endswith(suffix) or len(bn) <= len(suffix):
+            continue
+        base = bn[:-len(suffix)]
+        bg = None
+        for n in nodes:
+            if n is bar or n.get("type") == "text":
+                continue
+            if clean_name(n.get("name", "")) == base:
+                bg = n
+                break
+        if bg is None:
+            continue
+        bg_skin, _ = ctx.atlas.lookup(base)
+        bar_skin, _ = ctx.atlas.lookup(bn)
+        if not bg_skin or not bar_skin:
+            continue
+        gx, gy, gx2, gy2 = extent(bg)
+        bx, by, bx2, by2 = extent(bar)
+        gw, gh = gx2 - gx, gy2 - gy
+        if gw <= 0 or gh <= 0:
+            continue
+        label = None
+        for n in nodes:
+            if n is bar or n is bg or n.get("type") != "text":
+                continue
+            txt = ((n.get("textStyle") or {}).get("text") or "").strip()
+            if not label_re.match(txt):
+                continue
+            cx, cy = _text_center(n)
+            if gx - 2 <= cx <= gx2 + 2 and gy - 2 <= cy <= gy2 + 2:
+                label = n
+                break
+        absorbed = [bg, bar] + ([label] if label is not None else [])
+        # 按工程真实用法（BagFragmentItem / CorpsAidAIView 等）：底图=外框尺寸；pbPl 贴内缩边（x,y）并设成设计稿已完成宽度；
+        # pbImg 宽度给「内槽满宽」（运行时 set value 只改 pbPl.width，pbImg 不跟着变）；文本用设计稿 bbox 居中。
+        ix, iy = num(bx - gx), num(by - gy)
+        ih = num(by2 - by)
+        iw_full = num(max(bx2 - bx, gw - 2 * ix))
+        ovs = [
+            {"target": "bgImg", "skin": bg_skin, "width": num(gw), "height": num(gh), "useSourceSize": False},
+            {"target": "pbPl", "x": ix, "y": iy, "width": num(bx2 - bx), "height": ih},
+            {"target": "pbImg", "skin": bar_skin, "width": iw_full, "height": ih, "useSourceSize": False},
+        ]
+        if label is not None:
+            txt = ((label.get("textStyle") or {}).get("text") or "").strip()
+            lx, ly, lx2, ly2 = extent(label)
+            lw, lh = num(lx2 - lx), num(ly2 - ly)
+            # 单行居中文案：x/y 按中心对齐到设计稿文本中心（Label fitContent 运行时会微调宽度，中心不变）
+            ovs.append({"target": "pbLb", "text": txt,
+                        "x": num((lx + lx2) / 2.0 - gx - lw / 2.0), "y": num((ly + ly2) / 2.0 - gy - lh / 2.0),
+                        "width": lw, "height": lh, "fontSize": int(round((label.get("textStyle") or {}).get("size") or 20)),
+                        "stroke": 1, "strokeColor": "#56575f"})
+        out.append({"rule": {"id": "progress_bar"}, "uuid": uuid, "rel": rel, "name": cfg.get("name") or "bar",
+                    "x": gx, "y": gy, "width": num(gw), "height": num(gh),
+                    "absorbed": absorbed, "overrides": ovs, "done": False})
+    return out
+
+
+def find_head_binds(nodes, ctx, rule):
+    """头像组件：头像框(如 img_mp_lan/img_zjm_txk) + 叠在框内的头像(如 img_wj_head*/head_*/角色头像) → CommonHeadItem 预制体。
+    用 overrides 把框/头像贴图、位置、尺寸写进 prefab 的 img_zjm_txk2 / headImg，隐藏 prefab 里的等级/VIP/默认头像框。"""
+    rel = rule.get("prefab") or ""
+    uuid = ctx.prefab_uuid(rel)
+    pd = ctx.prefab_def(rel)
+    if not uuid or not pd:
+        return []
+    fb = pd["by_name"].get(rule.get("frame_target") or "img_zjm_txk2")
+    hb = pd["by_name"].get(rule.get("head_target") or "headImg")
+    if not fb or not hb:
+        return []
+    fre = re.compile(rule.get("frame_name_re") or r"^(img_zjm_txk\d*|img_mp_(lan|huang|bai|zi|cheng|hong)|img_mpfj_mpptm)$")
+    hre = re.compile(rule.get("head_name_re") or r"^(img_wj_head\d*|head_|img_head|角色头像|头像)")
+    out, claimed = [], set()
+    for fr in nodes:
+        nm = clean_name(fr.get("name", ""))
+        if not fre.match(nm):
+            continue
+        fx, fy, fx2, fy2 = extent(fr)
+        fw, fh = fx2 - fx, fy2 - fy
+        if not (80 <= fw <= 140 and 80 <= fh <= 140):
+            continue
+        head = None
+        for n in nodes:
+            if n is fr or id(n) in claimed:
+                continue
+            hn = clean_name(n.get("name", ""))
+            if not hre.match(hn):
+                continue
+            hw, hv = n.get("width") or 0, n.get("height") or 0
+            if not (40 <= hw <= 130 and 40 <= hv <= 130):
+                continue
+            hx, hy = _text_center(n)
+            if fx - 4 <= hx <= fx2 + 4 and fy - 4 <= hy <= fy2 + 4:
+                head = n
+                break
+        if head is None or id(fr) in claimed or id(head) in claimed:
+            continue
+        claimed.add(id(fr))
+        claimed.add(id(head))
+        frame_skin, _ = ctx.atlas.lookup(nm)
+        if not frame_skin:
+            continue
+        head_skin, _ = ctx.atlas.lookup(clean_name(head.get("name", "")))
+        hx0, hy0, hx1, hy1 = extent(head)
+        ox, oy = fx - fb["x"], fy - fb["y"]
+        ovs = [
+            {"target": fb["name"], "skin": frame_skin, "x": num(fb["x"]), "y": num(fb["y"]),
+             "width": num(fw), "height": num(fh), "useSourceSize": False},
+            {"target": hb["name"], "skin": head_skin or "", "x": num(hx0 - ox), "y": num(hy0 - oy),
+             "width": num(hx1 - hx0), "height": num(hy1 - hy0), "useSourceSize": False},
+        ]
+        for hide in rule.get("hide") or ["quaImg", "frameImg", "lvBgImg", "vipBgImg"]:
+            ovs.append({"target": hide, "visible": False})
+        out.append({"rule": rule, "uuid": uuid, "rel": rel, "name": _prefab_name(rule),
+                    "x": ox, "y": oy, "absorbed": [fr, head], "overrides": ovs, "done": False})
+    return out
+
+
+def find_prefab_binds(nodes, ctx):
+    """在兄弟节点里找公共 prefab 的触发特征（rules/prefab_rules.json 的 bind / progress / kind=head_cluster）：
+    detect 里每一项都要在同级找到一个对得上的层（名字+尺寸 / 切图名）；命中后 absorb 列出的层换成 prefab 实例节点，
+    并用 overrides 填入设计值（进度、文本、头像贴图等）。"""
+    out = []
+    claimed = set()
     for rule in PREFAB_CFG.get("bind", []):
         rel = rule.get("prefab") or ""
         uuid = ctx.prefab_uuid(rel)
         if not uuid:
+            continue
+        if rule.get("kind") == "head_cluster":
+            for b in find_head_binds(nodes, ctx, rule):
+                if any(id(m) in claimed for m in b["absorbed"]):
+                    continue
+                for m in b["absorbed"]:
+                    claimed.add(id(m))
+                out.append(b)
             continue
         dets = rule.get("detect") or []
         if not dets:
@@ -579,12 +891,9 @@ def find_prefab_binds(nodes, ctx):
             tol = det.get("tol", 3)
             hit = None
             for n in nodes:
-                if id(n) in ids or not _name_eq(n.get("name", ""), det.get("name")):
+                if id(n) in ids or id(n) in claimed:
                     continue
-                w, h = n.get("width") or 0, n.get("height") or 0
-                if det.get("w") is not None and abs(w - det["w"]) > tol:
-                    continue
-                if det.get("h") is not None and abs(h - det["h"]) > tol:
+                if not _det_hit(n, det, ctx, tol):
                     continue
                 hit = n
                 break
@@ -619,16 +928,58 @@ def find_prefab_binds(nodes, ctx):
                 src = matched[0]
             ex = extent(src)
             x, y = ex[0] + place.get("dx", 0), ex[1] + place.get("dy", 0)
-        out.append({"rule": rule, "uuid": uuid, "rel": rel, "name": _prefab_name(rule),
-                    "x": x, "y": y, "absorbed": absorbed, "done": False})
+        if any(id(m) in claimed for m in absorbed + matched):
+            continue
+        b = {"rule": rule, "uuid": uuid, "rel": rel, "name": _prefab_name(rule),
+             "x": x, "y": y, "absorbed": absorbed, "overrides": [], "done": False}
+        if rule.get("size_from_detect"):
+            ex = extent(matched[0])
+            b["width"], b["height"] = num(ex[2] - ex[0]), num(ex[3] - ex[1])
+        if rule.get("fill_text"):
+            region = extent(matched[0])
+            texts = []
+            for n in nodes:
+                if id(n) in ids or n.get("type") != "text":
+                    continue
+                cx, cy = _text_center(n)
+                if region[0] <= cx <= region[2] and region[1] <= cy <= region[3]:
+                    texts.append(n)
+            ovs, used = fill_text_overrides(ctx, rel, texts, x, y)
+            b["overrides"] += ovs
+            absorbed += [n for n in texts if id(n) in used]
+        if rule.get("override_bg") and b.get("width"):
+            b["overrides"].append({"target": rule.get("bg_target") or "imgBg",
+                                   "width": b["width"], "height": b["height"], "useSourceSize": False})
+        for m in absorbed + matched:
+            claimed.add(id(m))
+        out.append(b)
+    out += find_progress_binds([n for n in nodes if id(n) not in claimed], ctx)
+    for b in out:
+        if b["rule"].get("id") == "progress_bar":
+            for m in b["absorbed"]:
+                claimed.add(id(m))
     return out
 
 
 def make_prefab_node(b, ox, oy, used, stats, ctx):
     nm = dedup(used, b["name"])
     stats["prefab"].append("%s <- %s" % (nm, b["rel"]))
-    return {"type": "Prefab", "prefab": b["uuid"], "prefab_path": b["rel"],
-            "props": {"name": nm, "x": num(b["x"] - ox), "y": num(b["y"] - oy)}}
+    props = {"name": nm, "x": num(b["x"] - ox), "y": num(b["y"] - oy)}
+    if b.get("width") is not None:
+        props["width"] = num(b["width"])
+    if b.get("height") is not None:
+        props["height"] = num(b["height"])
+    node = {"type": "Prefab", "prefab": b["uuid"], "prefab_path": b["rel"], "props": props}
+    ovs = ctx.resolve_overrides(b["rel"], b.get("overrides") or [])
+    if ovs:
+        node["overrides"] = ovs
+    rule = b.get("rule") or {}
+    stats.setdefault("decisions", []).append({
+        "kind": "prefab", "node": nm, "prefab": b["rel"], "rule": rule.get("id") or "progress_bar",
+        "absorbed": [m.get("name") for m in (b.get("absorbed") or []) if m is not None],
+        "overrides": ["%s:%s" % (o.get("target"), ",".join(sorted(k for k in o if k != "target"))) for o in (b.get("overrides") or [])],
+        "note": rule.get("why", "")[:60]})
+    return node
 
 
 def list_item_rule(base, w, h, tol=3, raw_name=None):
@@ -734,13 +1085,87 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
     item_kids = convert_children(tpl.get("children", []), x, y, stats, ctx,
                                  {"name": "List", "w": num(itemW), "h": num(itemH)})
     item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
-                                     "width": num(itemW), "height": num(itemH)}, "children": item_kids}
+                                     "width": num(itemW), "height": num(itemH), "_comp": _reddot_comp(ctx)}, "children": item_kids}
     props = {"name": nm, "x": num(x - ox), "y": num(y - oy),
              "width": num(W), "height": num(totalH),
              "repeatX": rx, "repeatY": ry, "spaceX": num(sx), "spaceY": num(sy), "scrollType": 2,
              "_comp": ITEM_LIST_COMP}
     stats["lists"].append("%s %s r%dx%d %dx%d" % (nm, g["base"] or "(num)", rx, ry, num(W), num(totalH)))
     return {"type": "List", "props": props, "children": [item]}
+
+
+def _fact_script(ctx, kind):
+    """从项目事实里取脚本组件定义（uuid + scriptPath）；事实里没有时退回内置常量。"""
+    pat = {"button": r"Button\.ts$", "reddot": r"Reddot\.ts$"}.get(kind or "", r"$^")
+    facts = getattr(ctx, "facts", None) if ctx is not None else None
+    if facts:
+        for u, inf in (facts.get("scripts") or {}).items():
+            sp = str(inf.get("scriptPath") or "")
+            if re.search(pat, sp):
+                d = {"_$type": u, "scriptPath": sp}
+                if kind == "reddot":
+                    d["text"] = ""
+                return d
+    return dict(BUTTON_SCRIPT if kind == "button" else REDDOT_SCRIPT)
+
+
+def _button_comps(base, ctx=None):
+    """生成的 Button 一律挂 Button.ts（工程 1032 个 Button 里 824 个带它）；
+    Reddot.ts **不靠名字猜**：只有模型通过 --reddot 点名的（层名/切图基名）才挂。"""
+    comps = [_fact_script(ctx, "button")]
+    rd = getattr(ctx, "reddot_names", None) or set()
+    if base and base in rd:
+        comps.append(_fact_script(ctx, "reddot"))
+    return comps
+
+
+def _reddot_comp(ctx=None):
+    return [_fact_script(ctx, "reddot")]
+
+
+def detect_button_selected(ctx, n, skin, nat, states, w, h):
+    """双态/多态按钮：拿设计稿预览图里该按钮区域和各 state 切图比，判断当前显示的是第 2 态（选中/按下）。
+    例：装备/专武切换（btn_com_qh01/qh03 140x120），设计稿里「装备」是蓝色选中态。"""
+    if states < 2 or not nat:
+        return False
+    prev = ctx.preview()
+    if prev is None:
+        return False
+    try:
+        from PIL import Image
+        import numpy as np
+    except Exception:
+        return False
+    nw, nh = int(nat[0]), int(nat[1])
+    sh = nh // states
+    x, y = int(round(n.get("x", 0))), int(round(n.get("y", 0)))
+    w, h = int(round(w)), int(round(h))
+    if w <= 0 or h <= 0 or sh <= 0:
+        return False
+    x, y = max(0, x), max(0, y)
+    w, h = min(w, prev.width - x), min(h, prev.height - y)
+    if w <= 0 or h <= 0:
+        return False
+    try:
+        im = Image.open(os.path.join(ctx.atlas.assets, skin.replace("/", os.sep))).convert("RGBA")
+    except Exception:
+        return False
+    d = np.asarray(prev.crop((x, y, x + w, y + h)), dtype=np.float32)
+    errs = []
+    for k in range(states):
+        st = im.crop((0, k * sh, nw, (k + 1) * sh)).resize((w, h), Image.LANCZOS)
+        a = np.asarray(st, dtype=np.float32)
+        al = a[..., 3:4] / 255.0
+        if float(al.mean()) < 0.05:
+            errs.append(999.0)
+            continue
+        err = float((np.abs(a[..., :3] - d) * al).sum() / (al.sum() * 3.0))
+        errs.append(err)
+    best = int(min(range(len(errs)), key=lambda i: errs[i]))
+    if best == 0:
+        return False
+    others = [e for i, e in enumerate(errs) if i != best]
+    return bool(errs[best] < min(others) * 0.9 and (min(others) - errs[best]) > 3.0)
 
 
 def make_node(n, ox, oy, used, stats, ctx, parent=None):
@@ -834,26 +1259,67 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
         if base in ctx.bg_rules:
             r = ctx.bg_rules[base]
             props.update({"x": r.get("x", props["x"]), "y": r["y"], "width": r["w"], "height": r["h"], "useSourceSize": True})
-        elif ctx.use_grid and base in ctx.grid_db:
+        elif ctx.use_grid:
             nat = ctx.atlas.natural_size(skin)
             if nat and (abs(nat[0] - w) > 1 or abs(nat[1] - h) > 1) and w > 0 and h > 0:
-                props["sizeGrid"] = ctx.grid_db[base]
-                stats["grid"] += 1
+                g = ctx.grid_db.get(base) or ctx.atlas.meta_grid(skin)   # 经验库优先，其次切图 .meta 自带的九宫格
+                if g:
+                    props["sizeGrid"] = g
+                    stats["grid"] += 1
         stats["image"] += 1
         # btn_ 开头的切图按工程写法生成 Button；stateNum 由切图自然高/节点高推断（如 btn_com_mzmy 190x124 -> 2 态）
         if base.startswith("btn_") and w >= 40 and h >= 30:
             nat = ctx.atlas.natural_size(skin)
             sn = 1
-            if nat and h > 0:
+            selected = False
+            whole = False
+            if nat and h > 0 and w > 0:
                 ratio = nat[1] / float(h)
                 if abs(ratio - 2) < 0.25:
                     sn = 2
                 elif abs(ratio - 3) < 0.25:
                     sn = 3
+                # 设计稿把「两态竖排」的页签切图整张(120x204)当作一层导出：实际按钮是单态 120x102，
+                # 工程写法 Button{width:120,height:102,stateNum:2}（见 RankAloneView/TrainShieldGameView）；
+                # 预览里可见的是下半部分（选中亮态），所以贴底摆放并标 selected。
+                if sn == 1 and abs(nat[1] - h) <= 2 and nat[1] >= 1.55 * nat[0] and h >= 1.55 * nat[0]:
+                    sh = int(nat[1] // 2)
+                    nw = num(nat[0])
+                    props["x"] = num(n.get("x", 0) - ox + (w - nat[0]) / 2.0)
+                    props["y"] = num(n.get("y", 0) - oy + h - sh)
+                    props["width"] = nw
+                    props["height"] = num(sh)
+                    sn = 2
+                    selected = True
+                    whole = True
+                    stats.setdefault("tabs", []).append("%s -> %sx%s stateNum=2 selected" % (base, nw, sh))
+            if sn >= 2 and not whole:
+                selected = detect_button_selected(ctx, n, skin, nat, sn, n.get("width", 0), n.get("height", 0))
             props.update({"stateNum": sn, "label": "", "labelSize": 24,
                           "labelColors": "#56596b,#56596b,#56596b",
                           "labelAlign": "center", "labelVAlign": "middle"})
+            if sn >= 2 and selected:
+                props["selected"] = True
+            props["_comp"] = _button_comps(base, ctx)
             stats["button"] = stats.get("button", 0) + 1
+            # ---- 决策记录（给模型复核用）：脚本/态/选中态都是可被模型推翻的判断 ----
+            rd_names = ctx.reddot_names or set()
+            fac = (ctx.facts or {}).get("buttons", {}).get("reddot_skins", {}) if ctx.facts else {}
+            dec = {"kind": "button", "node": props["name"], "skin": base, "stateNum": sn,
+                   "selected": bool(props.get("selected")), "wholeTab": bool(whole),
+                   "buttonTs": True, "reddot": base in rd_names}
+            if whole:
+                dec["how"] = "切图是竖排两态整图(高≈2×宽)，按工程 RankAloneView 写法取单态尺寸并标 selected"
+            elif selected:
+                dec["how"] = "多态按钮：用 preview.png 裁剪区域与各 state 切图比像素，判定为选中态"
+            else:
+                dec["how"] = "按切图自然高/节点高推断 stateNum"
+            dec["note"] = ""
+            if base in rd_names:
+                dec["note"] = "红点：模型通过 --reddot 指定挂 Reddot.ts"
+            elif fac.get(base):
+                dec["note"] = "工程里同皮肤按钮有 Reddot.ts 先例 ×%d；本次未挂（要挂请加 --reddot %s）" % (fac.get(base), base)
+            stats.setdefault("decisions", []).append(dec)
             return {"type": "Button", "props": props}
         return {"type": "Image", "props": props}
 
@@ -946,6 +1412,9 @@ def main():
                     help="把素材目录里命中的图片拷到工程 assets/<found-dir> 并直接生成 Image")
     ap.add_argument("--found-dir", default=None,
                     help="导入目录（相对 assets），如 atlas/<UI导出目录名>；默认 atlas/_found")
+    ap.add_argument("--reddot", default=None,
+                    help="模型决定：要挂 Reddot.ts 的按钮，逗号分隔的层名或切图基名，如 btn_djxp,btn_com_mzmy（不给则不挂；工程先例只作提示）")
+    ap.add_argument("--refresh-facts", action="store_true", help="重新扫描工程 .lh 更新项目事实缓存")
     args = ap.parse_args()
     global ALIAS_CFG, PREFAB_CFG
     ALIAS_CFG = load_alias(args.rules)
@@ -968,6 +1437,16 @@ def main():
         search = None
     ctx = Ctx(Atlas(assets), grid_db, bgr, use_grid=not args.no_grid, project=args.project,
               search=search, copy_found=bool(args.copy_found), found_dir=args.found_dir)
+    # 项目事实（工程现有 .lh 的真实做法：脚本组件、红点皮肤、prefab 用法）；扫一次后缓存
+    try:
+        import project_facts
+        ctx.facts = project_facts.load(args.project, refresh=bool(args.refresh_facts))
+    except Exception as e:
+        print("  ! 读取项目事实失败（红点/脚本组件退回内置定义）: %s" % str(e)[:80])
+    ctx.reddot_names = {x.strip() for x in (args.reddot or "").split(",") if x.strip()}
+    pv = os.path.join(raw_dir, "preview.png")
+    if os.path.exists(pv):
+        ctx.preview_path = pv
     if search is not None:
         print("素材搜索: %s -> %d 张图%s" % ("; ".join(search.dirs), len(search.idx),
               ("；命中导入 -> assets/%s" % ctx.found_dir) if ctx.copy_found else "；只定位不导入"))
@@ -984,14 +1463,14 @@ def main():
         if a["name"] not in names_map and not ascii_ok_name(v):
             print("  ! 画板 %r -> 文件名 %r 非纯英文，建议用 --names 指定" % (a["name"], v))
 
-    out, missing = [], []
+    out, missing, decs = [], [], []
     total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
             print("!! no nodes for artboard %r" % a["name"])
             continue
-        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "grid": 0, "wrap": 0}
+        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "decisions": [], "grid": 0, "wrap": 0}
         kids = convert_children(nodes, 0, 0, stats, ctx)
         stats["list"] = len(stats["lists"])
         aw, ah = a.get("width") or 720, a.get("height") or 1280
@@ -1005,6 +1484,7 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
+        decs.append((unit["file"], stats.get("decisions") or []))
         for k in ("image", "label", "box", "list", "button", "prefab", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
             total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors", "prefab") else stats[k]
         total["skip"] += len(stats["skip"])
@@ -1018,6 +1498,32 @@ def main():
             len(stats["skip"]), "; ".join(stats["lists"])[:60]))
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    # ---- 决策记录：脚本自动做了什么、依据是什么、哪些留给模型确认 ----
+    dec_path = os.path.splitext(out_path)[0] + ".decisions.md"
+    dl = ["# 自动装配决策记录（供模型复核，可推翻）", "",
+          "> 脚本只负责按项目事实/几何特征给出**默认装配**并如实记账；判断类的东西（红点、选中态、整图页签、占位文本）都在下表里列明依据。",
+          "> 复核方式：看 `check_sheet.png` / `check_1..N_side.png`；要改就直接改 `specs.json`（它就是 build_lh 的输入）后重跑 `build_lh.py` + `render_check.py`。", ""]
+    for fn, ds in decs:
+        dl += ["## %s" % fn, ""]
+        pf = [d for d in ds if d["kind"] == "prefab"]
+        bt = [d for d in ds if d["kind"] == "button"]
+        if pf:
+            dl += ["**prefab 实例（%d）**" % len(pf), "", "| 节点 | prefab | 触发 | 吸收的层 | overrides |", "|---|---|---|---|---|"]
+            for d in pf:
+                dl.append("| %s | `%s` | %s | %s | %s |" % (d["node"], d["prefab"].split("/")[-1], d["rule"],
+                                                         "、".join(str(x) for x in d["absorbed"])[:40], "；".join(d["overrides"])[:80]))
+            dl.append("")
+        if bt:
+            dl += ["**Button（%d）**" % len(bt), "", "| 节点 | 皮肤 | stateNum | selected | Button.ts | Reddot.ts | 依据 / 备注 |", "|---|---|---|---|---|---|---|"]
+            for d in bt:
+                dl.append("| %s | %s | %s | %s | %s | %s | %s |" % (d["node"], d["skin"], d["stateNum"], "是" if d["selected"] else "",
+                                                              "是" if d["buttonTs"] else "", "是" if d["reddot"] else "",
+                                                              (d.get("how", "") + ("　**" + d["note"] + "**" if d.get("note") else ""))))
+            dl.append("")
+        if not pf and not bt:
+            dl += ["（无自动装配决策）", ""]
+    open(dec_path, "w", encoding="utf-8").write("\n".join(dl) + "\n")
+    print("decisions:", dec_path)
     mp = os.path.splitext(out_path)[0] + ".missing.json"
     json.dump(missing, open(mp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     # 缺失清单可读版
