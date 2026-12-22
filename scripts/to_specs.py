@@ -81,10 +81,11 @@ def load_alias(rules_dir):
             d.setdefault("prefab_containers", [])
             d.setdefault("dynamic", [])
             d.setdefault("composite_bitmaps", [])
+            d.setdefault("prefab_parts", [])
             return d
         except Exception:
             pass
-    return {"by_name_size": [], "prefab_containers": [], "dynamic": [], "composite_bitmaps": []}
+    return {"by_name_size": [], "prefab_containers": [], "dynamic": [], "composite_bitmaps": [], "prefab_parts": []}
 
 
 ALIAS_CFG = load_alias(os.path.join(SKILL_DIR, "rules"))
@@ -137,6 +138,10 @@ def classify_missing(item, cfg=None):
             if isinstance(a, list) and len(a) >= 3 and _name_eq(a[0], pc.get("name")) \
                     and abs((a[1] or 0) - pc.get("w", -99)) <= 3 and abs((a[2] or 0) - pc.get("h", -99)) <= 3:
                 return "预制体占位"
+    # 1b) 顶部资源条的散件子层：有的设计稿把它们平铺在顶层、没有「顶部」父容器（如 限时活动 里的 元宝资源/铜钱资源/微信关闭）
+    for pp in cfg.get("prefab_parts", []):
+        if _name_eq(nm, pp.get("name")) and abs(h - pp.get("h", -99)) <= pp.get("tol", 3):
+            return "预制体占位"
     # 2) 动态 id 命名的节点（道具图标 iNNNN、头像 head_iNN）
     flat = nm.replace(" ", "")
     for dy in cfg.get("dynamic", []):
@@ -663,17 +668,16 @@ def resolve_view_names(arts, name, names_map, prefix):
     ascii_ok = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
     for i, a in enumerate(arts):
         an = a["name"]
-        v = None
-        if an in names_map:
-            v = names_map[an]
-        elif name and len(arts) == 1:
-            v = name
-        elif prefix:
-            v = "%s_%d" % (prefix, i + 1)
-        elif ascii_ok.match(clean_name(an)):
-            v = clean_name(an)
-        else:
-            v = "View%02d" % (i + 1)
+        v = names_map.get(an) or names_map.get(an.strip()) or names_map.get(clean_name(an))
+        if v is None:
+            if name and len(arts) == 1:
+                v = name
+            elif prefix:
+                v = "%s_%d" % (prefix, i + 1)
+            elif ascii_ok.match(clean_name(an)):
+                v = clean_name(an)
+            else:
+                v = "View%02d" % (i + 1)
         out.append(v)
     return out
 

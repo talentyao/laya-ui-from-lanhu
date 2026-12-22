@@ -51,7 +51,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 先确认三项用户配置（见上一节；`bootstrap.py --project/--out-dir/--asset-search` 会保存，之后流水线可省略），再确认 View 命名：
 
 1. **UI 导出目录名** `--out-dir`：`assets/pages` 下的目录名（也可给相对路径如 `activity/package/xxx/ui`，或直接给 `assets/pages/...` 下的绝对路径）；缺省取配置 `out_dir`。
-2. **View 命名**：PascalCase 且以 `View` 结尾（与工程一致，如 `MailDetailView`）。单画板用 `--name XxxView`；多画板用 `--names "画板名A=XxxView,画板名B=YyyView"`（画板名以 `fetch_raw` 打印的为准，中文带空格要加引号）。
+2. **View 命名**：PascalCase 且以 `View` 结尾（与工程一致，如 `MailDetailView`）。单画板用 `--name XxxView`；多画板用 `--names "画板名A=XxxView,画板名B=YyyView"`（画板名以 `fetch_raw` 打印的为准，中文带空格要加引号；画板名有首尾空格时映射会自动 trim 匹配）。
 3. **补图策略**：默认开（素材目录命中的图拷到 `assets/atlas/<同名目录>` 并直接生成 Image）；只定位不拷贝用 `--no-copy-found` 或 `user_config.py set --no-copy-found`。
 
 ### 方式 A：一条命令
@@ -85,9 +85,9 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 - **切图名规范化**：清掉尾空格、` 拷贝 N`、`*NN%`、全角/半角括号缩放描述 `（缩放90）/(缩放90%)`；模糊兜底：去 `缩放NN/透明度到NN%/选中/改色` 描述后缀、去尾数字 ⇒ `img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；`img_llbk_dz1` 这类 atlas 只有 `dz4` 的不会误配。
 - **缺失图片搜索与补图**：atlas 找不到时，按名（精确→模糊）在 `asset_search`（递归扫 `.png/.jpg/.jpeg/.webp`，同名优先取 `切片库 > 通用 > 按钮 > 图标 > …`）里找；命中且 `copy_found` 开启 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名目录>/<文件名>`，直接生成 Image；命中但未开补图 → 清单「素材库」列标 ✅ 路径；**两边都没有且属「缺素材/位图 / 疑似漏切图 / 整屏拼合位图 / 拼合截图位图」→ 清单顶部「⚠️ 需要补图」+ 控制台 `!! 提醒` 列出名字**（其中整屏/拼合截图位图单独归为「需向美术确认底图」）。图层名里手滑打的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt__xbt3` → 命中 `atlas/friendjb/img_jbxt_xbt3.png`，统计 `fuzzy=N`，via=`exact-norm`）。
 - **乱名层别名**（`rules/name_alias.json`，来自与工程已实现 `.lh` 的比对，按「图层名 + 尺寸」双匹配才生效）：`底`(720×107)→`atlas/common/img_com_yqqhd.png`（39×107 九宫格拉伸）、`返回按钮`(78×52)→`atlas/common/btn_com_fh.png`、`组 266`(288×89)→`atlas/rank/img_phb_mq01b.png`、`全服奖励`(100×107)→`atlas/rank/btn_phb_qfujl.png`（已实现 RankView 节点 btnQf 同款）；生成为普通 Image（统计里 `alias=N`）。
-- **整屏/拼合截图位图不降级成切图**：720×1280 的 `图层 N`/`组 N` 这类默认名位图，视觉上是设计稿把整屏已拼好的界面导出成一张图（文字/头像/按钮都烤进图里），归 `整屏拼合位图`；`rules/name_alias.json` 的 `composite_bitmaps` 里按名字+尺寸登记过的区块截图（`未标题-2` 496×428 / 379×328、`组 261` 594×56）归 `拼合截图位图`。名字带 `img_/bg_/btn_…` 规范前缀的整屏位图（`img_gg_bjtu`、`bg_com_mb`）不降级，仍按缺图提醒。
+- **整屏/拼合截图位图不降级成切图**：720×1280 的 `图层 N`/`组 N` 这类默认名位图，视觉上是设计稿把整屏已拼好的界面导出成一张图（文字/头像/按钮都烤进图里），归 `整屏拼合位图`；`rules/name_alias.json` 的 `composite_bitmaps` 里按名字+尺寸登记过的区块截图（`未标题-2` 496×428 / 379×328、`组 261` 594×56、`组 1` 550×153 限购整行）归 `拼合截图位图`。名字带 `img_/bg_/btn_…` 规范前缀的整屏位图（`img_gg_bjtu`、`bg_com_mb`）不降级，仍按缺图提醒。
 - **纯色块图层** `纯色：e1eef5` → 生成 `Box{ bgColor:"#e1eef5" }`（与工程现有 `RankView.lh` 写法一致，统计 `color=N`），不当缺图。
-- **不当作缺图的占位**：位于公共预制体容器内（`顶部` 693×124 = `pages/home/HomeHeadResourceView.lh`，含头像/头像框/钻石/金币/矩形/微信关闭）或整格预制体截图（`组 29` 102×103 = `pages/common/IconItem.lh` 奖励格）→ `预制体占位`；`i340051`、`i322401`、`head_i1000_1` 等动态 id → `动态/预制体`；0×0 → `空图层`；这些不计入提醒，只在清单「不算缺图」段落与明细里备查。
+- **不当作缺图的占位**：位于公共预制体容器内（`顶部` 693×124 = `pages/home/HomeHeadResourceView.lh`，含头像/头像框/钻石/金币/矩形/微信关闭）或整格预制体截图（`组 29` 102×103 = `pages/common/IconItem.lh` 奖励格）→ `预制体占位`；顶部资源条被平铺在顶层的子层（`元宝资源` 157×43、`铜钱资源` 157×45、`微信关闭` 160×60，见 `prefab_parts`）也算预制体占位；`i340051`、`i322401`、`head_i1000_1` 等动态 id → `动态/预制体`；0×0 → `空图层`；这些不计入提醒，只在清单「不算缺图」段落与明细里备查。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 切图自然尺寸）且 `rules/grid_db.json` 有该切图经验值时自动写 `sizeGrid`（301 种，来自工程 1049 个 `.lh` 的统计）。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、把 Box/List 宽高按场景重算、半像素取整、根节点加 `left/right/top/bottom` —— `build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 

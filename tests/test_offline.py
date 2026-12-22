@@ -192,6 +192,9 @@ class TestFuzzy(unittest.TestCase):
         self.assertEqual(cm({"name": "head_i1000_1", "w": 92, "h": 92, "type": "unknown"}), "动态/预制体")
         self.assertEqual(cm({"name": "顶部", "w": 693, "h": 124, "type": "unknown", "pixel": True}), "预制体占位")
         self.assertEqual(cm({"name": "微信关闭", "w": 160, "h": 60, "type": "unknown", "parent": "顶部", "parent_w": 693, "parent_h": 124}), "预制体占位")
+        self.assertEqual(cm({"name": "元宝资源", "w": 157, "h": 43, "type": "unknown", "pixel": True}), "预制体占位")  # 顶层散件
+        self.assertEqual(cm({"name": "铜钱资源", "w": 157, "h": 45, "type": "unknown", "pixel": True}), "预制体占位")
+        self.assertEqual(cm({"name": "微信关闭", "w": 160, "h": 60, "type": "unknown", "pixel": True}), "预制体占位")
         self.assertEqual(cm({"name": "图层_47", "w": 0, "h": 0, "type": "unknown", "pixel": True}), "空图层")
         self.assertEqual(cm({"name": "组", "type": "emptyContainer"}), "空容器")
 
@@ -373,6 +376,13 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(by["img_jbxt__xbt3"]["props"]["skin"], "atlas/rank/img_jbxt_xbt3.png")
         self.assertIn("alias=1", out)
         self.assertIn("fuzzy=1", out)
+
+    def test_view_names_trailing_space(self):
+        # 画板名带尾空格（蓝湖常见）：--names 映射仍能命中
+        arts = [{"name": "每月限购 "}, {"name": "每周限购"}]
+        m = to_specs.parse_names("每月限购=LimitActivityMonthlyView,每周限购=LimitActivityWeeklyView")
+        self.assertEqual(to_specs.resolve_view_names(arts, None, m, None),
+                         ["LimitActivityMonthlyView", "LimitActivityWeeklyView"])
 
     def test_multi_artboard_name_rejected(self):
         raw = dict(self.raw)

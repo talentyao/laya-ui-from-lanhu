@@ -152,7 +152,7 @@ scripts/
   render_check.py            .lh 离线渲染 vs design preview
 rules/
   grid_db.json               301 种切图九宫格经验值
-  name_alias.json            乱名/占位层 ↔ 工程已有切图/预制体/动态资源（底/返回按钮/组 266/全服奖励/顶部/组 29=IconItem/道具头像 id/拼合截图位图登记等）
+  name_alias.json            乱名/占位层 ↔ 工程已有切图/预制体/动态资源（底/返回按钮/组 266/全服奖励/顶部/组 29=IconItem/元宝资源等顶部散件/道具头像 id/拼合截图位图登记等）
   bootstrap.json             可选：内网 lanhu-mcp fork 地址
 vendor/lanhu-mcp/            蓝湖 MCP fork 源码（自动安装用）
 tests/
