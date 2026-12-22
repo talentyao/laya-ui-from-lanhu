@@ -63,8 +63,11 @@ CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 DEFAULT_NAME_RE = re.compile(r"^(图层|未标题|纯色|形状|椭圆|矩形|路径|编组|组|Rectangle|Ellipse|Layer)")
 SOLID_RE = re.compile(r"^纯色[：:]\s*#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 # 需要向用户/美术提醒的缺失类别（其余是预制体/动态数据/矢量形状等占位，不当作缺切图）
-ACTIONABLE = ("缺素材/位图", "疑似漏切图")
-MISSING_ORDER = {"缺素材/位图": 0, "疑似漏切图": 1, "预制体占位": 2, "动态/预制体": 3, "动态/非规范": 4, "空图层": 5, "空容器": 6}
+# 整屏拼合位图 / 拼合截图位图：设计稿把整屏或整块界面直接导出成一张位图（文字/头像都烤进图里），不是能复用的切图，
+# 但底图新版有没有单独出需要向美术确认，所以也列入提醒，单独归为「需确认」。
+ACTIONABLE = ("缺素材/位图", "疑似漏切图", "整屏拼合位图", "拼合截图位图")
+CONFIRM_ONLY = ("整屏拼合位图", "拼合截图位图")
+MISSING_ORDER = {"缺素材/位图": 0, "疑似漏切图": 1, "整屏拼合位图": 2, "拼合截图位图": 3, "预制体占位": 4, "动态/预制体": 5, "动态/非规范": 6, "空图层": 7, "空容器": 8}
 
 
 def load_alias(rules_dir):
@@ -77,10 +80,11 @@ def load_alias(rules_dir):
             d.setdefault("by_name_size", [])
             d.setdefault("prefab_containers", [])
             d.setdefault("dynamic", [])
+            d.setdefault("composite_bitmaps", [])
             return d
         except Exception:
             pass
-    return {"by_name_size": [], "prefab_containers": [], "dynamic": []}
+    return {"by_name_size": [], "prefab_containers": [], "dynamic": [], "composite_bitmaps": []}
 
 
 ALIAS_CFG = load_alias(os.path.join(SKILL_DIR, "rules"))
@@ -115,6 +119,13 @@ def classify_missing(item, cfg=None):
         return "空容器"
     if w <= 0 or h <= 0:
         return "空图层"
+    # 0) 设计稿导出的拼合截图：整屏（>=700x1200）的位图，或 rules/name_alias.json composite_bitmaps 里登记过的区块截图
+    for cb in cfg.get("composite_bitmaps", []):
+        if _name_eq(nm, cb.get("name")) and abs(w - cb.get("w", -99)) <= 3 and abs(h - cb.get("h", -99)) <= 3:
+            return cb.get("kind") or "拼合截图位图"
+    # 整屏（>=700x1200）的默认名位图 = 设计稿导出的整屏拼合截图；名字带工程规范前缀（img_/bg_/...）的仍按缺切图处理，不降级
+    if (item.get("pixel") or t in ("unknown", "image")) and w >= 700 and h >= 1200 and not MISSING_PREFIX.match(nm):
+        return "整屏拼合位图"
     # 1) 公共预制体容器本身，或它的子节点（如 顶部 = HomeHeadResourceView）
     for pc in cfg.get("prefab_containers", []):
         if _name_eq(nm, pc.get("name")) and abs(w - pc.get("w", -99)) <= 3 and abs(h - pc.get("h", -99)) <= 3:
@@ -160,6 +171,17 @@ def load_rules(rules_dir):
 
 
 # ---------------------------------------------------------------- atlas
+def _norm_cands(nm):
+    """图层名规整候选：去掉设计稿手滑打出的空格/重复下划线后再比（img_jbxt__xbt3 -> img_jbxt_xbt3）。"""
+    s = str(nm or "").strip()
+    out = []
+    for v in (re.sub(r"_+", "_", s.replace(" ", "_")), re.sub(r"_+", "_", s.replace(" ", "")), s.replace(" ", "")):
+        v = v.strip("_")
+        if v and v != s and v not in out:
+            out.append(v)
+    return out
+
+
 class Atlas:
     def __init__(self, assets):
         self.assets = assets
@@ -216,11 +238,15 @@ class Atlas:
         return res
 
     def lookup(self, nm):
-        """返回 (skin_rel, via)；via = exact / fuzzy / None"""
+        """返回 (skin_rel, via)；via = exact / exact-norm / fuzzy / None"""
         if not nm:
             return None, None
         if self.idx.get(nm):
             return self.idx[nm][0], "exact"
+        # 设计稿手滑：图层名里多打了空格（img_jbxt _xbt3 -> img_jbxt__xbt3）或重复下划线/数字后缀，规整后再精确比一次
+        for v in _norm_cands(nm):
+            if self.idx.get(v):
+                return self.idx[v][0], "exact-norm"
         for c in self.fuzzy_candidates(nm):
             if self.idx.get(c):
                 return self.idx[c][0], "fuzzy"
@@ -266,6 +292,10 @@ class SearchIndex:
         hit = self.idx.get(nm.lower())
         if hit:
             return hit[0]
+        for v in _norm_cands(nm):
+            hit = self.idx.get(v.lower())
+            if hit:
+                return hit[0]
         for c in Atlas.fuzzy_candidates(nm):
             hit = self.idx.get(c.lower())
             if hit:
@@ -555,7 +585,7 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
             item.update(_parent_info(parent))
             stats["skip"].append(item)
             return None
-        if via == "fuzzy":
+        if via in ("fuzzy", "exact-norm"):
             stats["fuzzy"].append("%s->%s" % (nm0, os.path.splitext(os.path.basename(skin))[0]))
         elif via == "alias":
             stats.setdefault("alias", []).append("%s->%s" % (nm0, skin))
@@ -755,20 +785,28 @@ def main():
     lines = ["# atlas 里找不到的图层", "",
              "- **缺素材/位图**: 设计稿里整张的位图（PS 位图层 `pixel:true`，或 >=100x100 的中文/默认名大图），需要美术出图或从设计稿切片",
              "- **疑似漏切图**: 名字符合工程规范前缀（img_/btn_/bg_/...）但 atlas 没有，优先找现有相近切图或补切",
-             "- **预制体占位**: 位于工程公共预制体内（如 `顶部` = `pages/home/HomeHeadResourceView.lh`）或是预制体截图占位，现有实现用预制体生成，不算缺切图",
+             "- **整屏拼合位图 / 拼合截图位图**: 设计稿把整屏（720x1280）或整块界面直接导出成一张位图，文字/头像等运行时内容都烤进图里，不是能复用的切图；实现应按组件拼装，但新版底图/资源有没有单独切出需向美术确认",
+             "- **预制体占位**: 位于工程公共预制体内（如 `顶部` = `pages/home/HomeHeadResourceView.lh`）或是预制体截图占位（如 `组 29` = `pages/common/IconItem.lh`），现有实现用预制体生成，不算缺切图",
              "- **动态/预制体**: 道具/头像 id（`i340051`、`head_i1000_1`）等运行时取图，或动态内容，不生成",
              "- **动态/非规范 / 空图层 / 空容器**: 矢量形状、0x0 空层、空容器等，忽略",
              "- **素材库**列: ✅ = 已从%s 找到（`--copy-found` 时已自动拷入工程 `assets/%s` 并生成 Image）；❌ = 工程 atlas 和素材目录都没有" % (src_note, ctx.found_dir),
-             "- 缺图清单只提醒上面 **缺素材/位图** 与 **疑似漏切图** 两类（且两边都没有的）；其余占位/动态层列在下方「不算缺图」里备查", ""]
+             "- 缺图清单只提醒上面 **缺素材/位图**、**疑似漏切图** 与 **整屏/拼合截图位图**（且两边都没有的）；其余占位/动态层列在下方「不算缺图」里备查", ""]
     # 两边都找不到 & 属于需处理类别的：给用户醒目提醒
     both_missing = [s for s in missing if not s.get("found") and classify_missing(s) in ACTIONABLE]
     ph_item = [s for s in missing if classify_missing(s) not in ACTIONABLE]
     if both_missing:
-        u = sorted({norm_display_name(s["name"]) for s in both_missing})
-        lines += ["## ⚠️ 需要补图：工程 atlas 和素材搜索目录都没有（%d 层 / %d 个名字）" % (len(both_missing), len(u)), ""]
+        cut_names = sorted({norm_display_name(s["name"]) for s in both_missing if classify_missing(s) not in CONFIRM_ONLY})
+        cmb = [s for s in both_missing if classify_missing(s) in CONFIRM_ONLY]
+        cmb_names = sorted({norm_display_name(s["name"]) for s in cmb})
+        lines += ["## ⚠️ 工程 atlas 和素材搜索目录都没有：需向美术要图/确认（%d 层 / %d 个名字）" % (len(both_missing), len(set(cut_names) | set(cmb_names))), ""]
         if search is None:
             lines += ["> 本次未提供素材搜索路径，只检查了工程 atlas；配好 `asset_search` 后重跑可确认美术资源里是否已有。", ""]
-        lines += ["- `%s`" % n for n in u] + [""]
+        if cut_names:
+            lines += ["**① 缺图，要美术补切图**（%d 个）:" % len(cut_names), ""]
+            lines += ["- `%s`" % n for n in cut_names] + [""]
+        if cmb_names:
+            lines += ["**② 设计稿给的是整屏/拼合截图位图，不是切图，需向美术确认底图**（%d 层 / %d 个名字）:" % (len(cmb), len(cmb_names)), ""]
+            lines += ["- `%s`" % n for n in cmb_names] + ["", "> 这些位图里已烤进文字/头像/按钮，代码不能直接用；生成时已跳过，界面由组件/预制体拼装。若新版整屏底图美术有单独切图，请补到 atlas 或素材目录后重跑。", ""]
     if search is not None and any(s.get("found") for s in missing):
         lines += ["## ℹ️ 素材目录里有、但没有导入工程（%d 层）" % sum(1 for s in missing if s.get("found")), ""]
         lines += ["- `%s` -> `%s`" % (s["name"], s["found"]) for s in missing if s.get("found")][:60] + [""]
@@ -804,6 +842,9 @@ def main():
             len(names), " 和素材目录 %s" % os.path.basename(search.dirs[0]) if search is not None else ""))
         for i in range(0, len(names), 6):
             print("   " + "  ".join(names[i:i + 6]))
+        conf = [n for n in names if any(n == norm_display_name(s["name"]) and classify_missing(s) in CONFIRM_ONLY for s in both_missing)]
+        if conf:
+            print("   （其中 %d 个是设计稿导出的整屏/拼合截图位图，不是切图，向美术确认底图即可：%s）" % (len(conf), "、".join(conf)))
 
     print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
         len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["grid"], total["fuzzy"],

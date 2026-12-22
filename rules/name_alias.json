@@ -21,6 +21,13 @@
    "h": 89,
    "skin": "atlas/rank/img_phb_mq01b.png",
    "why": "排行榜第一名名牌底：与 atlas/rank/img_phb_mq01b.png 尺寸一致（288x89），PS 位图层用了分组默认名"
+  },
+  {
+   "name": "全服奖励",
+   "w": 100,
+   "h": 107,
+   "skin": "atlas/rank/btn_phb_qfujl.png",
+   "why": "排行榜「全服奖励」入口按钮（宝箱图标+文字）：设计稿图层用中文名，实际切图是 atlas/rank/btn_phb_qfujl.png（104x114，已实现 RankView 里节点 btnQf 用的就是它）"
   }
  ],
  "prefab_containers": [
@@ -30,6 +37,36 @@
    "h": 124,
    "prefab": "pages/home/HomeHeadResourceView.lh",
    "why": "顶部资源条（头像/战力/元宝铜钱/返回）在工程里是公共预制体 HomeHeadResourceView，现有 MailView/RankView/DailySignView 都直接挂它；设计稿里的顶部是位图截图占位，里面拆出来的头像/头像框/钻石/金币/矩形/微信关闭都不是独立切图"
+  },
+  {
+   "name": "组 29",
+   "w": 102,
+   "h": 103,
+   "prefab": "pages/common/IconItem.lh",
+   "why": "邮件奖励格（金色品质框+道具图标+角标数量+红点）：尺寸 102x103 对应工程通用道具格预制体 IconItem（102x102），设计稿是整格截图占位，内容由 IconItem 按道具 id 生成"
+  }
+ ],
+ "composite_bitmaps": [
+  {
+   "name": "未标题-2",
+   "w": 496,
+   "h": 428,
+   "kind": "拼合截图位图",
+   "why": "排行榜「榜首展示区」整块截图（排名徽章/头像/名字/等级/全服奖励入口都拼在一张位图里，含文字），实现里由头像框、名字文本、按钮等组件拼装，不能当切图用"
+  },
+  {
+   "name": "未标题-2",
+   "w": 379,
+   "h": 328,
+   "kind": "拼合截图位图",
+   "why": "排行榜列表/奖励区整块截图（已拼好的界面含文字），实现里由组件与 List 拼装"
+  },
+  {
+   "name": "组 261",
+   "w": 594,
+   "h": 56,
+   "kind": "拼合截图位图",
+   "why": "排行列表行内标题条「本服首位等级达到100玩家」的整条位图：文案已烤进图里，属于运行时按名次变化的文本，实现里由底条图/Box + 文本渲染，不作为固定切图"
   }
  ],
  "dynamic": [

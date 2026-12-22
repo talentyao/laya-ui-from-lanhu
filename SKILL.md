@@ -83,10 +83,11 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 - **List**：兄弟容器去掉尾数字后同名 ≥2 且排列规则（纵向等高/等距/左对齐，或网格等高数列距均匀）→ `List`（`scrollType:2`、`repeatX/Y`、`spaceX/Y`、挂 `ItemListRenderHandler.ts`），首行为 `itemRender` 模板；不规则布局保持静态 Box，不硬凑。
 - **文本**：字号取 raw `textStyle.size`，颜色取 raw `textStyle.color`（缺省 24 / `#ffffff`）；单行 `fitContent=yes`、中心锚点；含换行或文本框明显高于一行 → `wordWrap:True + fitContent:height + align:left`（段落按宽度折行）。
 - **切图名规范化**：清掉尾空格、` 拷贝 N`、`*NN%`、全角/半角括号缩放描述 `（缩放90）/(缩放90%)`；模糊兜底：去 `缩放NN/透明度到NN%/选中/改色` 描述后缀、去尾数字 ⇒ `img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；`img_llbk_dz1` 这类 atlas 只有 `dz4` 的不会误配。
-- **缺失图片搜索与补图**：atlas 找不到时，按名（精确→模糊）在 `asset_search`（递归扫 `.png/.jpg/.jpeg/.webp`，同名优先取 `切片库 > 通用 > 按钮 > 图标 > …`）里找；命中且 `copy_found` 开启 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名目录>/<文件名>`，直接生成 Image；命中但未开补图 → 清单「素材库」列标 ✅ 路径；**两边都没有且属「缺素材/位图 / 疑似漏切图」→ 清单顶部「⚠️ 需要补图」+ 控制台 `!! 提醒` 列出名字**。
-- **乱名层别名**（`rules/name_alias.json`，来自与工程已实现 `.lh` 的比对，按「图层名 + 尺寸」双匹配才生效）：`底`(720×107)→`atlas/common/img_com_yqqhd.png`（39×107 九宫格拉伸）、`返回按钮`(78×52)→`atlas/common/btn_com_fh.png`、`组 266`(288×89)→`atlas/rank/img_phb_mq01b.png`；生成为普通 Image（统计里 `alias=N`）。
+- **缺失图片搜索与补图**：atlas 找不到时，按名（精确→模糊）在 `asset_search`（递归扫 `.png/.jpg/.jpeg/.webp`，同名优先取 `切片库 > 通用 > 按钮 > 图标 > …`）里找；命中且 `copy_found` 开启 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名目录>/<文件名>`，直接生成 Image；命中但未开补图 → 清单「素材库」列标 ✅ 路径；**两边都没有且属「缺素材/位图 / 疑似漏切图 / 整屏拼合位图 / 拼合截图位图」→ 清单顶部「⚠️ 需要补图」+ 控制台 `!! 提醒` 列出名字**（其中整屏/拼合截图位图单独归为「需向美术确认底图」）。图层名里手滑打的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt__xbt3` → 命中 `atlas/friendjb/img_jbxt_xbt3.png`，统计 `fuzzy=N`，via=`exact-norm`）。
+- **乱名层别名**（`rules/name_alias.json`，来自与工程已实现 `.lh` 的比对，按「图层名 + 尺寸」双匹配才生效）：`底`(720×107)→`atlas/common/img_com_yqqhd.png`（39×107 九宫格拉伸）、`返回按钮`(78×52)→`atlas/common/btn_com_fh.png`、`组 266`(288×89)→`atlas/rank/img_phb_mq01b.png`、`全服奖励`(100×107)→`atlas/rank/btn_phb_qfujl.png`（已实现 RankView 节点 btnQf 同款）；生成为普通 Image（统计里 `alias=N`）。
+- **整屏/拼合截图位图不降级成切图**：720×1280 的 `图层 N`/`组 N` 这类默认名位图，视觉上是设计稿把整屏已拼好的界面导出成一张图（文字/头像/按钮都烤进图里），归 `整屏拼合位图`；`rules/name_alias.json` 的 `composite_bitmaps` 里按名字+尺寸登记过的区块截图（`未标题-2` 496×428 / 379×328、`组 261` 594×56）归 `拼合截图位图`。名字带 `img_/bg_/btn_…` 规范前缀的整屏位图（`img_gg_bjtu`、`bg_com_mb`）不降级，仍按缺图提醒。
 - **纯色块图层** `纯色：e1eef5` → 生成 `Box{ bgColor:"#e1eef5" }`（与工程现有 `RankView.lh` 写法一致，统计 `color=N`），不当缺图。
-- **不当作缺图的占位**：位于公共预制体容器内（`顶部` 693×124 = `pages/home/HomeHeadResourceView.lh`，含头像/头像框/钻石/金币/矩形/微信关闭）→ `预制体占位`；`i340051`、`i322401`、`head_i1000_1` 等动态 id → `动态/预制体`；0×0 → `空图层`；这些不计入提醒，只在清单「不算缺图」段落与明细里备查。
+- **不当作缺图的占位**：位于公共预制体容器内（`顶部` 693×124 = `pages/home/HomeHeadResourceView.lh`，含头像/头像框/钻石/金币/矩形/微信关闭）或整格预制体截图（`组 29` 102×103 = `pages/common/IconItem.lh` 奖励格）→ `预制体占位`；`i340051`、`i322401`、`head_i1000_1` 等动态 id → `动态/预制体`；0×0 → `空图层`；这些不计入提醒，只在清单「不算缺图」段落与明细里备查。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 切图自然尺寸）且 `rules/grid_db.json` 有该切图经验值时自动写 `sizeGrid`（301 种，来自工程 1049 个 `.lh` 的统计）。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、把 Box/List 宽高按场景重算、半像素取整、根节点加 `left/right/top/bottom` —— `build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 
@@ -94,8 +95,8 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 
 - `build_lh.py` 输出 `VALID`/`INVALID` 统计（走 `Laya_ValidateLayaAsset`）。
 - 打开（或直接把路径给用户）`<work>/check_sheet.png`：左设计稿、右离线渲染，肉眼核对错位/缺图/折行。
-- 缺切图：`specs.missing.md` 分类——「缺素材/位图」（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、「疑似漏切图」（`img_/btn_/bg_/icon_…` 前缀但 atlas 没有）、「预制体占位」（公共预制体截图，如 `顶部`）、「动态/预制体」（道具/头像 id）、「动态/非规范 / 空图层 / 空容器」；「素材库」列 ✅ 表示素材目录里有（已导入或可用 `--copy-found` 导入），❌ 无的才进入顶部「⚠️ 需要补图」。
-- **必须转告用户的提醒**：`to_specs` 控制台会打印 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录 UI 都找不到，需要向美术补图/确认：…`（只含「缺素材/位图 / 疑似漏切图」）；汇报时把这份名单原样（或按重要度）给用户，不要省略。
+- 缺切图：`specs.missing.md` 分类——「缺素材/位图」（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、「疑似漏切图」（`img_/btn_/bg_/icon_…` 前缀但 atlas 没有）、「整屏拼合位图 / 拼合截图位图」（720×1280 默认名位图或已登记的区块截图：已把文字/头像烤进图，不是切图）、「预制体占位」（公共预制体/IconItem 等整格截图）、「动态/预制体」（道具/头像 id）、「动态/非规范 / 空图层 / 空容器」；「素材库」列 ✅ 表示素材目录里有（已导入或可用 `--copy-found` 导入）。顶部「⚠️ 需要补图」分两组：**① 缺图，要美术补切图**（缺素材/位图、疑似漏切图）、**② 设计稿给的是整屏/拼合截图位图，需向美术确认底图**。
+- **必须转告用户的提醒**：`to_specs` 控制台会打印 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录 UI 都找不到，需要向美术补图/确认：…`（并注明其中哪几个是整屏/拼合截图位图）；汇报时把这份名单原样（或按重要度）给用户，不要省略。
 - 汇报用表格：文件、节点数（img/lbl/box/list/grid/fuzzy/skip）、VALID、缺图 top 项、已知差异（如 raw 里没有的浮层——蓝湖 Sketch JSON 未导出时 preview 有但生成没有，不是 bug）。
 
 ## 已知限制（遇到如实说，不要硬编）
@@ -103,7 +104,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 - 按钮/公共 prefab（`CommonDialogView`/`IconItem`/`PanelProgressBar`/`HomeHeadResourceView` 等）暂不自动装配，按钮先按 Image 还原外观；点击事件、Tab 选中态、红点等交互逻辑不在范围内。
 - 全屏背景默认按节点 bbox 拉伸；若切图比设计稿窄（留白）或需 `y=-160` 偏移，用 `--bg-color` 补底色或手工把该 Image 的 `y/width/height` 写进 `rules/bg_rules.json`（`{切图名:{y,w,h}}`，该 Image 以自然尺寸摆放）。
 - 设计稿里 `raw` 未导出的图层（蓝图/组件内部层）无法生成，只能靠 preview 对比发现。
-- 补图只做按名查找+拷贝，不生成/不切图；素材目录也没有的（如整屏 PS 位图 `图层 80`/`bg_com_mb`、`顶部`、`未标题-2`、纯色块）只能靠美术重新出图或设计稿切片，会在清单里提醒。
+- 补图只做按名查找+拷贝，不生成/不切图；素材目录也没有的（如 `img_gg_bjtu`/`bg_com_mb` 这类新版整屏背景、`图层 919`/`图层 573`/`图层 80` 这类整屏拼合位图）只能靠美术重新出图或设计稿切片，会在清单里提醒；生成时这些层被跳过，界面由组件/预制体拼装，整屏背景目前只能沿用工程里旧版切图。
 - 散件平铺且整板宽 > 820 的稿（疑为多屏并排但没有任何画板组、也没有整屏位图）目前按一块处理会右溢出；遇到就先用 `--stop-after fetch` 看 `boardSize`，把需要的画板在蓝湖里单独导出/裁剪后再跑。
 - 离线渲染里 List 的预览行是同一模板重复（首行文案/序号），真实内容由 `ItemListRenderHandler` 运行时填；不要把它当错位。
 

@@ -180,9 +180,10 @@ class TestFuzzy(unittest.TestCase):
 
     def test_classify_missing(self):
         cm = to_specs.classify_missing
-        self.assertEqual(cm({"name": "图层_80", "w": 720, "h": 1280, "type": "unknown", "pixel": True}), "缺素材/位图")
-        self.assertEqual(cm({"name": "bg_com_mb", "w": 720, "h": 1280, "type": "unknown", "pixel": True}), "缺素材/位图")
-        self.assertEqual(cm({"name": "未标题-2", "w": 496, "h": 428, "type": "unknown"}), "缺素材/位图")
+        self.assertEqual(cm({"name": "图层_80", "w": 720, "h": 1280, "type": "unknown", "pixel": True}), "整屏拼合位图")
+        self.assertEqual(cm({"name": "bg_com_mb", "w": 720, "h": 1280, "type": "unknown", "pixel": True}), "缺素材/位图")  # 带 bg_ 前缀不降级
+        self.assertEqual(cm({"name": "未标题-2", "w": 496, "h": 428, "type": "unknown"}), "拼合截图位图")
+        self.assertEqual(cm({"name": "组_29", "w": 102, "h": 103, "type": "unknown", "pixel": True}), "预制体占位")
         self.assertEqual(cm({"name": "全服奖励", "w": 100, "h": 107, "type": "unknown"}), "缺素材/位图")
         self.assertEqual(cm({"name": "img_not_exist", "w": 50, "h": 50, "type": "unknown"}), "疑似漏切图")
         self.assertEqual(cm({"name": "img_jbxt__xbt3", "w": 586, "h": 39, "type": "shape"}), "疑似漏切图")
@@ -298,7 +299,9 @@ class TestToSpecs(unittest.TestCase):
         self.assertNotIn("found", m["图层_80"])
         self.assertIn("img_never", m)
         md = open(os.path.join(self.work, "specs.missing.md"), encoding="utf-8").read()
-        self.assertIn("需要补图", md)
+        self.assertIn("需向美术要图/确认", md)
+        self.assertIn("要美术补切图", md)
+        self.assertIn("拼合截图位图", md)
         self.assertIn("图层 80", md)
         self.assertIn("❌ 无", md)
         self.assertIn("img_never", out)                                        # 控制台提醒
@@ -343,6 +346,33 @@ class TestToSpecs(unittest.TestCase):
         self.assertTrue(any(m["name"] == "底" and m.get("w") == 200 for m in miss))
         self.assertIn("alias=3", out)
         self.assertIn("color=1", out)
+
+    def test_name_with_stray_space_and_alias_qfujl(self):
+        # 设计稿手滑打空格：img_jbxt _xbt3 -> clean_name 成 img_jbxt__xbt3，规整后应命中 atlas 的 img_jbxt_xbt3
+        from PIL import Image
+        rk = os.path.join(self.proj, "assets", "atlas", "rank")
+        os.makedirs(rk, exist_ok=True)
+        Image.new("RGBA", (30, 30), (1, 2, 3, 255)).save(os.path.join(rk, "img_jbxt_xbt3.png"))
+        Image.new("RGBA", (104, 114), (1, 2, 3, 255)).save(os.path.join(rk, "btn_phb_qfujl.png"))
+        at = to_specs.Atlas(os.path.join(self.proj, "assets"))
+        self.assertEqual(at.lookup("img_jbxt__xbt3"), ("atlas/rank/img_jbxt_xbt3.png", "exact-norm"))
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 2}],
+            "nodes": {"主界面": [
+                _rnode(_img("全服奖励", 597, 381, 100, 107)),                 # 中文名 -> 别名 btn_phb_qfujl
+                _rnode(_img("img_jbxt _xbt3", 1577, 586, 586, 39)),           # 名字带空格 -> 规整命中
+            ]},
+        }
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        by = {k["props"]["name"]: k for k in json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]}
+        self.assertEqual(by["全服奖励"]["props"]["skin"], "atlas/rank/btn_phb_qfujl.png")
+        self.assertEqual(by["img_jbxt__xbt3"]["props"]["skin"], "atlas/rank/img_jbxt_xbt3.png")
+        self.assertIn("alias=1", out)
+        self.assertIn("fuzzy=1", out)
 
     def test_multi_artboard_name_rejected(self):
         raw = dict(self.raw)

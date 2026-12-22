@@ -2,6 +2,28 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.1.2] - 2026-12-22
+
+继续核对三份稿的缺图提醒：逐张查看设计稿裁图并与已实现 `.lh` 对照，把剩余"缺图"再分成真缺切图与设计稿拼合截图。
+
+### Added
+
+- 名称规整匹配：`Atlas.lookup` / `SearchIndex.lookup` 在精确、模糊之间增加一步「去空格/合并重复下划线」（`img_jbxt _xbt3` → `img_jbxt__xbt3` → `img_jbxt_xbt3`），命中 `atlas/friendjb/img_jbxt_xbt3.png`（九宫格 15,8,4,8），计入 `fuzzy`。
+- `rules/name_alias.json`：
+  - `by_name_size` 增 `全服奖励` 100×107 → `atlas/rank/btn_phb_qfujl.png`（已实现 `RankView` 的 `btnQf` 同款）；
+  - `prefab_containers` 增 `组 29` 102×103 → `pages/common/IconItem.lh`（奖励格整格截图，框+图标+角标数量+红点均由 IconItem 生成）；
+  - 新增 `composite_bitmaps`：`未标题-2` 496×428 / 379×328、`组 261` 594×56 登记为「拼合截图位图」。
+- 缺失分类新增 `整屏拼合位图`（≥700×1200 且非规范前缀的默认名位图，如 `图层 80`、`图层 919`、`图层 573`）与 `拼合截图位图`；两者列入提醒但单独归为「需向美术确认底图」，清单顶部改为 `① 缺图，要美术补切图` / `② 设计稿给的是整屏/拼合截图位图`两组；带 `img_/bg_` 前缀的整屏位图（`img_gg_bjtu`、`bg_com_mb`）不降级，仍按缺图提醒。
+- 离线单测 23 例。
+
+### Verified
+
+- 重跑三份稿（7 个 `.lh` 全 `VALID`）：
+  - 邮件提醒 4 → 3 个名字：`bg_com_mb`、`img_gg_bjtu`（①要补图）、`图层 919`（②整屏拼合）；`组 29` 改判预制体占位；对比度不变（MailDetailView 32.18 / MailAwardView 65.1）。
+  - 排行榜提醒 5 → 3 个名字，且全部是②拼合截图位图：`图层 573`、`未标题-2`、`组 261`；`全服奖励` 与 `img_jbxt__xbt3` 已直接生成 Image；mean_abs_diff：RankRewardView 19.5→14.65、RankMainView 24.2→24.1。
+  - 签到提醒 1 个名字：`图层 80`（②整屏拼合，新版 720×1280 整屏底图美术未单独出，旧版 `img_qdfl_bjtu.jpg` 720×990 仍在工程）；对比度不变（102.69）。
+- 结论：三份稿没有任何一个是"漏切的切图"；工程 atlas 与美术资源目录都找不到的只剩设计稿导出的整屏/拼合截图位图，以及两处新版整屏背景（邮件 `img_gg_bjtu`/`bg_com_mb`）。
+
 ## [1.1.1] - 2026-12-22
 
 与工程已实现 `.lh` 逐项比对后，把「假缺失」从缺图提醒里剔除，并补上乱名层到已有切图的映射。
