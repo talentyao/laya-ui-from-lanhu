@@ -1,6 +1,6 @@
 ---
 name: laya-ui-from-lanhu
-description: 把蓝湖（lanhuapp.com）设计稿链接自动转成 LayaAir 3.x 的 .lh 皮肤文件并落盘到工程：拉取设计稿原始数据 → 解析 720×1280 画板 → 查项目 atlas 切图 → 生成节点树（Image/Label/Box/List、九宫格、文本折行）→ 通过 LayaAir IDE MCP 落盘并校验 → 离线渲染与设计稿并排对比，同时给出 atlas 找不到的切图清单。当用户贴出蓝湖链接要求"帮我转成 lh / 生成 UI / 还原这个界面"时使用；需要 Node（lanhu-mcp 登录用）和已打开并启用 AI/MCP 的 LayaAir IDE 3.3+。
+description: 把蓝湖（lanhuapp.com）设计稿链接自动转成 LayaAir 3.x 的 .lh 皮肤文件并落盘到工程：拉取设计稿原始数据 → 解析 720×1280 画板（含顶层浮层归属、散件屏补全）→ 查项目 atlas 切图，缺失的到美术资源目录搜索并补齐到 atlas 同名目录 → 生成节点树（Image/Label/Box/List、九宫格、文本折行）→ 通过 LayaAir IDE MCP 落盘并校验 → 离线渲染与设计稿并排对比，并给出"工程和素材目录都找不到"的缺图提醒。首次启用会要求用户提供项目路径、UI 导出目录名、缺失图片搜索路径。当用户贴出蓝湖链接要求"帮我转成 lh / 生成 UI / 还原这个界面"时使用；需要 Node（lanhu-mcp 登录用）和已打开并启用 AI/MCP 的 LayaAir IDE 3.3+。
 agent_created: true
 ---
 
@@ -9,14 +9,29 @@ agent_created: true
 ## 用途与边界
 
 输入：一条蓝湖设计稿链接（`https://lanhuapp.com/web/#/item/project/...?tid=...&pid=...&image_id=...` 或带 `child=` 的 detailDetach 链接）。
-输出：`assets/pages/<out-dir>/<ViewName>.lh`（每个 720×1280 画板一份），外加缺切图清单与渲染对比图。
+输出：`<项目>/assets/pages/<UI导出目录名>/<ViewName>.lh`（每个 720×1280 画板一份），外加缺切图清单与渲染对比图。
 
-只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不自动导出**：atlas 里找不到的图层统一列进 `specs.missing.md` 让美术/程序补。
+只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并**在控制台/清单里醒目提醒用户找美术补图**。
+
+## 启用时先收集三项用户配置（写进 `~/.laya-ui-from-lanhu/config.json`，之后自动复用）
+
+技能每次启用/首次使用，**先向用户确认这三项再做别的**（缺什么问什么；用户已提供过就直接读配置）：
+
+| 项 | 字段 | 说明 |
+|---|---|---|
+| 项目路径 | `--project` / `project` | LayaAir 工程根目录（含 `assets/atlas`） |
+| UI 导出目录名 | `--out-dir` / `out_dir` | `.lh` 统一放 `<项目>/assets/pages/<目录名>`；从素材目录补进来的图片统一放 `<项目>/assets/atlas/<同名目录>` |
+| 缺失图片搜索路径 | `--asset-search` / `asset_search` | 美术资源导出目录（如 `D:\art\ui_export`），可多个；atlas 找不到的切图按名去这里找 |
+
+```bash
+python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --project "<项目路径>" --out-dir "<UI导出目录名>" --asset-search "<缺失图片搜索路径>"
+python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/user_config.py show   # 查看/核对当前配置与解析出的目录
+```
 
 ## 环境与首次装配（技能启用后先跑一次）
 
 ```bash
-python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py            # 只体检
+python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py            # 只体检（含用户配置是否齐全）
 python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 缺 lanhu-mcp 就自动装 + 登记 mcp.json
 ```
 
@@ -33,20 +48,20 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 
 ## 流水线（一条命令或分步）
 
-先问清/确认三件事，缺什么补什么：
+先确认三项用户配置（见上一节；`bootstrap.py --project/--out-dir/--asset-search` 会保存，之后流水线可省略），再确认 View 命名：
 
-1. **输出目录** `--out-dir`：相对 `assets` 的目录，如 `pages/activity/package/<模块>/xxx`。
+1. **UI 导出目录名** `--out-dir`：`assets/pages` 下的目录名（也可给相对路径如 `activity/package/xxx/ui`，或直接给 `assets/pages/...` 下的绝对路径）；缺省取配置 `out_dir`。
 2. **View 命名**：PascalCase 且以 `View` 结尾（与工程一致，如 `MailDetailView`）。单画板用 `--name XxxView`；多画板用 `--names "画板名A=XxxView,画板名B=YyyView"`（画板名以 `fetch_raw` 打印的为准，中文带空格要加引号）。
-3. **项目路径** `--project`：LayaAir 工程根目录；不传时取环境变量 `LAYA_PROJECT`，再否则从当前目录向上找含 `assets/atlas` 的目录。
+3. **补图策略**：默认开（素材目录命中的图拷到 `assets/atlas/<同名目录>` 并直接生成 Image）；只定位不拷贝用 `--no-copy-found` 或 `user_config.py set --no-copy-found`。
 
 ### 方式 A：一条命令
 
 ```bash
 python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" \
-  --out-dir pages/activity/package/demo/xxx --names "组 262=RankMainView,组 259=RankRewardView"
+  --names "组 259=RankMainView,组 255=RankEmptyView,组 262=RankRewardView,散件屏@2267(img_bj_ptm)=RankServerView"
 ```
 
-可选参数：`--project`、`--work <中间目录>`（默认 `./lanhu_out/<out-dir>`）、`--bg-color "#f7ffff"`（画板底色留白/背景切图缺失时）、`--no-grid`、`--suffix _ai`、`--stop-after fetch|specs`（先看画板/缺图清单再决定命名）。
+可选参数：`--project`、`--out-dir`、`--asset-search`、`--copy-found/--no-copy-found`、`--work <中间目录>`（默认 `./lanhu_out/<导出目录名>`）、`--bg-color "#f7ffff"`（画板底色留白/背景切图缺失时）、`--no-grid`、`--suffix _ai`、`--stop-after fetch|specs`（先看画板/缺图清单再决定命名）。
 
 ### 方式 B：分步（排查或部分重跑时用，脚本都在 `scripts/` 下）
 
@@ -61,13 +76,14 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 
 ## 转换规则（`to_specs.py`，与已验证的军团 13 屏流水线同源）
 
-- **画板识别**（`lanhu_api.py`，移植自 lanhu-mcp 的 `raw.ts` 并增强）：设计稿有两种组织方式——① 多画板：`board.visible` 下是若干 ~720×1280 的 `layerSection/groupLayer/group`，每个是一屏；② 散件平铺：整块 board 就是一屏，图层直接挂在 `board.visible` 下（如 签到福利01、限时礼包）。没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板（名字取 design 名，origin 0,0）。坐标方言 `bounds > flat > _orgBounds`。
+- **画板识别**（`lanhu_api.py`，移植自 lanhu-mcp 的 `raw.ts` 并增强）：设计稿常见三种组织（可混用）——① 多画板：`board.visible` 下是若干 ~720×1280 的 `layerSection/groupLayer/group`，每个是一屏（宽度接受 650~920，被溢出撑大的 803 宽画板组仍算一屏，建屏时规范为 720×1280）；② 散件平铺：整块 board 就是一屏，图层直接挂在 `board.visible` 下（如 签到福利01、限时礼包）。没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板（名字取 design 名，origin 0,0）；③ 多屏排版里某屏没有画板组而是散件：顶层出现整屏大小（≥650×1200）且中心不在任何画板组内的位图 → 补一屏「散件屏@<x>(<位图名>)」。其余挂在 board 顶层的浮层（弹窗/按钮/整屏位图，如邮件的 `组 250`/`btn_com_huangs`/`img_com_kls`）按「中心点到画板矩形的曼哈顿距离 ≤160px」归属到最近一屏，并保持 z 序叠在画板组上方。坐标方言 `bounds > flat > _orgBounds`。PS 位图层（`pixels:true`）打 `pixel` 标记。
 - **坐标**：raw 节点是画板内绝对坐标；Image/Box/List 取左上角，Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 取其子节点递归包围盒；子节点相对父。
-- **类型**：`text` → Label；`container` → Box；`image/unknown/shape` → 名字清洗后查 `assets/atlas/**` 命中 → Image，否则进缺失清单。
+- **类型**：`text` → Label；`container` → Box；`image/unknown/shape` → 名字清洗后查 `assets/atlas/**` 命中 → Image；否则查素材搜索目录（见下）；都没有进缺失清单。
 - **顺序**：Sketch 从上到下 → `.lh` children 逆序（下层在前）。
 - **List**：兄弟容器去掉尾数字后同名 ≥2 且排列规则（纵向等高/等距/左对齐，或网格等高数列距均匀）→ `List`（`scrollType:2`、`repeatX/Y`、`spaceX/Y`、挂 `ItemListRenderHandler.ts`），首行为 `itemRender` 模板；不规则布局保持静态 Box，不硬凑。
 - **文本**：字号取 raw `textStyle.size`，颜色取 raw `textStyle.color`（缺省 24 / `#ffffff`）；单行 `fitContent=yes`、中心锚点；含换行或文本框明显高于一行 → `wordWrap:True + fitContent:height + align:left`（段落按宽度折行）。
-- **切图名规范化**：清掉尾空格、` 拷贝 N`、`*NN%`；模糊兜底：去 `缩放NN/透明度到NN%/选中/改色` 描述后缀、去尾数字 ⇒ `img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`；`img_llbk_dz1` 这类 atlas 只有 `dz4` 的不会误配。
+- **切图名规范化**：清掉尾空格、` 拷贝 N`、`*NN%`、全角/半角括号缩放描述 `（缩放90）/(缩放90%)`；模糊兜底：去 `缩放NN/透明度到NN%/选中/改色` 描述后缀、去尾数字 ⇒ `img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；`img_llbk_dz1` 这类 atlas 只有 `dz4` 的不会误配。
+- **缺失图片搜索与补图**：atlas 找不到时，按名（精确→模糊）在 `asset_search`（递归扫 `.png/.jpg/.jpeg/.webp`，同名优先取 `切片库 > 通用 > 按钮 > 图标 > …`）里找；命中且 `copy_found` 开启 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名目录>/<文件名>`，直接生成 Image；命中但未开补图 → 清单「素材库」列标 ✅ 路径；**atlas 和素材目录都没有 → 清单顶部「⚠️ 需要补图」段落 + 控制台 `!! 提醒` 列出名字**。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 切图自然尺寸）且 `rules/grid_db.json` 有该切图经验值时自动写 `sizeGrid`（301 种，来自工程 1049 个 `.lh` 的统计）。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、把 Box/List 宽高按场景重算、半像素取整、根节点加 `left/right/top/bottom` —— `build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 
@@ -75,7 +91,8 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 
 - `build_lh.py` 输出 `VALID`/`INVALID` 统计（走 `Laya_ValidateLayaAsset`）。
 - 打开（或直接把路径给用户）`<work>/check_sheet.png`：左设计稿、右离线渲染，肉眼核对错位/缺图/折行。
-- 缺切图：`specs.missing.md` 的「疑似漏切图」行（`img_/btn_/bg_/icon_…` 前缀但 atlas 没有）；「动态/非规范」是道具 id 层/纯色块/中文默认名，不用管。
+- 缺切图：`specs.missing.md` 分三类——「缺素材/位图」（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、「疑似漏切图」（`img_/btn_/bg_/icon_…` 前缀但 atlas 没有）、「动态/非规范」（道具 id 层/纯色块/形状等，不用管）；「素材库」列 ✅ 表示素材目录里有（已导入或可用 `--copy-found` 导入），❌ 无的列在顶部「⚠️ 需要补图」。
+- **必须转告用户的提醒**：`to_specs` 控制台会打印 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录 UI 都找不到，需要向美术补图/确认：…`；汇报时把这份名单原样（或按重要度）给用户，不要省略。
 - 汇报用表格：文件、节点数（img/lbl/box/list/grid/fuzzy/skip）、VALID、缺图 top 项、已知差异（如 raw 里没有的浮层——蓝湖 Sketch JSON 未导出时 preview 有但生成没有，不是 bug）。
 
 ## 已知限制（遇到如实说，不要硬编）
@@ -83,14 +100,14 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 - 按钮/公共 prefab（`CommonDialogView`/`IconItem`/`PanelProgressBar`/`HomeHeadResourceView` 等）暂不自动装配，按钮先按 Image 还原外观；点击事件、Tab 选中态、红点等交互逻辑不在范围内。
 - 全屏背景默认按节点 bbox 拉伸；若切图比设计稿窄（留白）或需 `y=-160` 偏移，用 `--bg-color` 补底色或手工把该 Image 的 `y/width/height` 写进 `rules/bg_rules.json`（`{切图名:{y,w,h}}`，该 Image 以自然尺寸摆放）。
 - 设计稿里 `raw` 未导出的图层（蓝图/组件内部层）无法生成，只能靠 preview 对比发现。
-- 不导出切图。atlas 缺的切图需要美术补图后再重跑 `to_specs` + `build_lh`。
-- 散件平铺且整板宽 > 770 的稿（如 限时礼包 整板 1431×1280，疑为两屏并排）目前按一块处理会右溢出；遇到就先用 `--stop-after fetch` 看 `boardSize`，把需要的画板在蓝湖里单独导出/裁剪后再跑。
+- 补图只做按名查找+拷贝，不生成/不切图；素材目录也没有的（如整屏 PS 位图 `图层 80`/`bg_com_mb`、`顶部`、`未标题-2`、纯色块）只能靠美术重新出图或设计稿切片，会在清单里提醒。
+- 散件平铺且整板宽 > 820 的稿（疑为多屏并排但没有任何画板组、也没有整屏位图）目前按一块处理会右溢出；遇到就先用 `--stop-after fetch` 看 `boardSize`，把需要的画板在蓝湖里单独导出/裁剪后再跑。
 - 离线渲染里 List 的预览行是同一模板重复（首行文案/序号），真实内容由 `ItemListRenderHandler` 运行时填；不要把它当错位。
 
 ## 分享给同事
 
 1. 整个 `~/.workbuddy/skills/laya-ui-from-lanhu/` 目录打包，或直接 `git clone` 本仓库到 `~/.workbuddy/skills/laya-ui-from-lanhu`（也可做成 WorkBuddy 插件包）。目录自包含：脚本 + `rules/grid_db.json` + `vendor/lanhu-mcp` 源码。
-2. 同事侧首次：解压到自己的 `~/.workbuddy/skills/` → `python scripts/bootstrap.py --install` → 调 `lanhu_login` 登录蓝湖 → 打开 LayaAir IDE 3.3+ 并启用 AI/MCP。
+2. 同事侧首次：解压到自己的 `~/.workbuddy/skills/` → `python scripts/bootstrap.py --install --project "<项目>" --out-dir "<目录名>" --asset-search "<美术资源UI目录>"` → 调 `lanhu_login` 登录蓝湖 → 打开 LayaAir IDE 3.3+ 并启用 AI/MCP。用户配置在各自机器的 `~/.laya-ui-from-lanhu/config.json`，不进仓库。
 3. 若公司不能访问 npm 公共源，先把 `vendor/lanhu-mcp/node_modules` 打进去，或把 npm registry 配成内网镜像。
 4. 换项目：`rules/grid_db.json` 是从某款游戏工程已实现的 `.lh` 统计出来的（301 种切图），换项目/换画风需重新统计；不复用旧表也能跑，只是少了自动九宫格。
 
@@ -112,7 +129,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 ```
 laya-ui-from-lanhu/
   SKILL.md
-  scripts/  bootstrap.py lanhu_api.py fetch_raw.py to_specs.py laya_mcp.py build_lh.py render_check.py pipeline.py
+  scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py to_specs.py laya_mcp.py build_lh.py render_check.py pipeline.py
   rules/    grid_db.json（九宫格经验库；可选 bg_rules.json / bootstrap.json）
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
 ```

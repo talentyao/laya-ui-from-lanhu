@@ -9,9 +9,15 @@
   4) 重复容器组 (兄弟 container 去数字后同名 >=2 且规则排列) -> List + itemRender(首行首列作模板)
   5) 命名: 清掉 " 拷贝 N" / "*NN%" / 多余空格; Label 名 = "txt_"+去空白文本; 同层重名 _2,_3
   6) 文本: fontSize = round(raw size), color 小写; align=center / valign=middle / fitContent=yes
-  7) 切图名模糊归一化: img_mp_huang1 -> img_mp_huang, img_mp_lan缩放80 -> img_mp_lan, btn_zjm_zc选中 -> btn_zjm_zc
+  7) 切图名模糊归一化: img_mp_huang1 -> img_mp_huang, img_mp_lan缩放80 -> img_mp_lan,
+     btn_zjm_zc选中 -> btn_zjm_zc, btn_com_huangs（缩放90） -> btn_com_huangs
      (只去「缩放/透明度/选中/改色」描述后缀或尾数字, 且必须 atlas 真有该文件)
   8) 九宫格: 切图被拉伸/压缩(尺寸 != 切图自然尺寸)且 rules/grid_db.json 有该切图经验值时自动写 sizeGrid
+  9) 缺失清单分三类: 缺素材/位图 (PS 位图层 pixels:true, 或 >=100x100 且中文/默认名的大图)、
+     疑似漏切图 (规范前缀 img_/btn_/bg_... 却不在 atlas)、动态/非规范 (其余)
+ 10) 缺失图片搜索: --asset-search 指定美术资源目录(可多次/分号分隔，如 .../ui_export)。
+     atlas 找不到时按名(精确->模糊)去素材目录里找；--copy-found 时把命中的图片拷到
+     <project>/assets/<found-dir>（默认 atlas/<UI导出目录名>，与 pages/<UI导出目录名> 同名）并直接生成 Image
 
 用法:
   python to_specs.py --raw <dir或raw-tree.json> --names "组 249=MailDetailView" [--name X] [--out specs.json]
@@ -22,6 +28,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 from collections import defaultdict
 
@@ -51,6 +58,32 @@ ITEM_LIST_COMP = [{"_$type": "8880cee8-37d5-453a-97d6-63294b3faec4",
 ATLAS_ORDER = ["common", "btnTab", "avatar", "item_frame", "corps", "conquest", "mojin"]
 BG_RULES = {}          # 由项目 rules/bg_rules.json 提供（可选）
 MISSING_PREFIX = re.compile(r"^(img_|btn_|bg_|icon_|title_|progress_|mg_|pic_|tab_|bar_|mask_|frame_|box_|txt_|lab_)")
+# 设计稿里 PS 位图层的默认名（中文名/未标题/纯色块/形状等），不在 atlas 里通常是「素材还没出」
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+DEFAULT_NAME_RE = re.compile(r"^(图层|未标题|纯色|形状|椭圆|矩形|路径|编组|组|矩形\s*\d|Rectangle|Ellipse|Layer)")
+
+
+def classify_missing(item):
+    """缺失清单三分类: 缺素材/位图 | 疑似漏切图 | 动态/非规范。"""
+    nm = str(item.get("name") or "")
+    t = item.get("type") or ""
+    if t == "emptyContainer":
+        return "空容器"
+    if item.get("pixel"):
+        return "缺素材/位图"
+    if t in ("unknown", "shape", "image"):
+        w, h = item.get("w", 0) or 0, item.get("h", 0) or 0
+        if w >= 100 and h >= 100 and not MISSING_PREFIX.match(nm) and (CJK_RE.search(nm) or DEFAULT_NAME_RE.match(nm)):
+            return "缺素材/位图"
+        if MISSING_PREFIX.match(nm):
+            return "疑似漏切图"
+    return "动态/非规范"
+
+
+def norm_display_name(nm):
+    """图层 919 -> 图层 919（清单里把 clean_name 的占位下划线在中文默认名后还原成空格，便于对照设计稿）。"""
+    nm = str(nm or "")
+    return re.sub(r"^(图层|未标题|纯色：|组)_+", lambda m: m.group(1) + " ", nm)
 
 
 def load_rules(rules_dir):
@@ -98,11 +131,18 @@ class Atlas:
         return self._nat[rel]
 
     @staticmethod
-    def fuzzy_candidates(nm):
+    def _strip_desc(nm):
+        """去掉「缩放90」「（缩放90）」「透明度到80%」「选中」等设计器状态描述（半角/全角括号、*NN% 都认）。"""
+        s = re.sub(r"\s*[（(]\s*(?:缩放|透明度|改色|选中|置灰|高亮|透明)[^（）()]*[）)]\s*$", "", nm)
+        s = re.split(r"[_]?(?:缩放|透明度|改色|选中|置灰|高亮|透明)", s)[0]
+        return s.strip()
+
+    @classmethod
+    def fuzzy_candidates(cls, nm):
         out = []
-        b = re.split(r"[_]?(?:缩放|透明度|改色|选中|置灰|高亮|透明)\d*%?", nm)[0]
-        if b and b != nm:
-            out.append(b)
+        for base in (cls._strip_desc(nm), nm):
+            if base and base != nm and base not in out:
+                out.append(base)
         for x in list(out) + [nm]:
             m = re.match(r"^(.*?)(\d+)$", x)
             if m and not x.endswith("）"):
@@ -126,6 +166,52 @@ class Atlas:
         return None, None
 
 
+# ---------------------------------------------------------------- 美术资源搜索 / 导入
+class SearchIndex:
+    """美术资源目录（如 .../ui_export）里的散图索引：切图名 -> 绝对路径。"""
+    EXTS = (".png", ".jpg", ".jpeg", ".webp")
+    PREF = ("切片库", "通用", "按钮", "图标", "页签", "进度条", "艺术字", "效果图")
+
+    def __init__(self, dirs):
+        self.dirs = [os.path.abspath(d) for d in dirs if d and os.path.isdir(d)]
+        self.idx = defaultdict(list)
+        for d in self.dirs:
+            for root, _dirs, files in os.walk(d):
+                for f in files:
+                    stem, ext = os.path.splitext(f)
+                    if ext.lower() in self.EXTS:
+                        self.idx[stem.lower()].append(os.path.join(root, f))
+        for k in self.idx:
+            self.idx[k].sort(key=self._pref)
+
+    def _pref(self, p):
+        parts = p.replace("\\", "/").split("/")
+        r = min([parts.index(x) for x in self.PREF if x in parts] or [99])
+        return (r, len(parts), p)
+
+    def rel(self, p):
+        for d in self.dirs:
+            try:
+                r = os.path.relpath(p, d)
+                if not r.startswith(".."):
+                    return r.replace("\\", "/")
+            except ValueError:
+                pass
+        return p
+
+    def lookup(self, nm):
+        if not nm:
+            return None
+        hit = self.idx.get(nm.lower())
+        if hit:
+            return hit[0]
+        for c in Atlas.fuzzy_candidates(nm):
+            hit = self.idx.get(c.lower())
+            if hit:
+                return hit[0]
+        return None
+
+
 # ---------------------------------------------------------------- helpers
 def num(v):
     v = round(float(v), 4)
@@ -138,7 +224,8 @@ def clean_name(n):
         prev = n
         n = n.strip()
         n = re.sub(r"\s+拷贝(\s+\d+)?$", "", n).strip()
-        n = re.sub(r"\s*\*\d+%$", "", n).strip()
+        n = re.sub(r"\s*\*\d+[%％]$", "", n).strip()
+        n = re.sub(r"\s*[（(]\s*(?:缩放|透明度|改色|选中|置灰|高亮|透明)[^（）()]*[）)]$", "", n).strip()
     n = re.sub(r"\s+\$", "$", n)
     n = re.sub(r"\s+", "_", n)
     return n
@@ -229,11 +316,29 @@ def find_groups(nodes):
 
 
 class Ctx:
-    def __init__(self, atlas, grid_db, bg_rules, use_grid=True):
+    def __init__(self, atlas, grid_db, bg_rules, use_grid=True, project=None, search=None, copy_found=False, found_dir=None):
         self.atlas = atlas
         self.grid_db = grid_db
         self.bg_rules = bg_rules
         self.use_grid = use_grid
+        self.project = project
+        self.search = search
+        self.copy_found = copy_found
+        self.found_dir = found_dir or "atlas/_found"
+
+    def import_found(self, src):
+        """把素材目录里找到的图拷到 <project>/assets/<found_dir>/，返回相对 assets 的 skin 路径。"""
+        if not self.project:
+            return None
+        d = os.path.join(self.project, "assets", self.found_dir.replace("/", os.sep))
+        os.makedirs(d, exist_ok=True)
+        dst = os.path.join(d, os.path.basename(src))
+        try:
+            if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(src):
+                shutil.copy2(src, dst)
+        except Exception:
+            return None
+        return self.found_dir.rstrip("/") + "/" + os.path.basename(src)
 
 
 def convert_children(raw_nodes, ox, oy, stats, ctx):
@@ -336,12 +441,28 @@ def make_node(n, ox, oy, used, stats, ctx):
     if t in ("unknown", "shape", "image"):
         nm0 = clean_name(n.get("name", ""))
         skin, via = ctx.atlas.lookup(nm0)
+        hit, hit_rel = None, None
+        if not skin and ctx.search is not None:
+            hit = ctx.search.lookup(nm0)
+            if hit:
+                hit_rel = ctx.search.rel(hit)
+                if ctx.copy_found:
+                    rel = ctx.import_found(hit)
+                    if rel:
+                        skin, via = rel, "search"
         if not skin:
-            stats["skip"].append({"name": nm0 or n.get("name"), "w": num(n.get("width", 0)),
-                                  "h": num(n.get("height", 0)), "type": t})
+            item = {"name": nm0 or n.get("name"), "w": num(n.get("width", 0)),
+                    "h": num(n.get("height", 0)), "type": t}
+            if n.get("pixel"):
+                item["pixel"] = True
+            if hit_rel:
+                item["found"] = hit_rel
+            stats["skip"].append(item)
             return None
         if via == "fuzzy":
             stats["fuzzy"].append("%s->%s" % (nm0, os.path.splitext(os.path.basename(skin))[0]))
+        elif via == "search":
+            stats["found"].append("%s->%s (来自 %s)" % (nm0, skin, hit_rel))
         w, h = num(n.get("width", 0)), num(n.get("height", 0))
         props = {"name": dedup(used, nm0 or "img"),
                  "x": num(n.get("x", 0) - ox), "y": num(n.get("y", 0) - oy),
@@ -436,6 +557,12 @@ def main():
     ap.add_argument("--no-grid", action="store_true")
     ap.add_argument("--bg-color", default=None, help="根节点底色，如 #f7ffff")
     ap.add_argument("--suffix", default="", help="追加到文件名的后缀，如 _ai")
+    ap.add_argument("--asset-search", action="append", default=None,
+                    help="缺失图片搜索目录（美术资源导出目录，可多次或分号分隔），如 D:/art/ui_export")
+    ap.add_argument("--copy-found", action="store_true",
+                    help="把素材目录里命中的图片拷到工程 assets/<found-dir> 并直接生成 Image")
+    ap.add_argument("--found-dir", default=None,
+                    help="导入目录（相对 assets），如 atlas/<UI导出目录名>；默认 atlas/_found")
     args = ap.parse_args()
 
     raw_path = os.path.join(args.raw, "raw-tree.json") if os.path.isdir(args.raw) else args.raw
@@ -446,7 +573,18 @@ def main():
     if not os.path.isdir(assets):
         raise SystemExit("找不到项目 assets 目录: %s（检查 --project）" % assets)
     grid_db, bgr = load_rules(args.rules)
-    ctx = Ctx(Atlas(assets), grid_db, bgr, use_grid=not args.no_grid)
+    sdirs = []
+    for s in (args.asset_search or []):
+        sdirs += [x.strip().strip('"') for x in str(s).split(";") if x.strip()]
+    search = SearchIndex(sdirs) if sdirs else None
+    if search is not None and not search.idx:
+        print("!! --asset-search 目录里没找到图片: %s" % sdirs)
+        search = None
+    ctx = Ctx(Atlas(assets), grid_db, bgr, use_grid=not args.no_grid, project=args.project,
+              search=search, copy_found=bool(args.copy_found), found_dir=args.found_dir)
+    if search is not None:
+        print("素材搜索: %s -> %d 张图%s" % ("; ".join(search.dirs), len(search.idx),
+              ("；命中导入 -> assets/%s" % ctx.found_dir) if ctx.copy_found else "；只定位不导入"))
 
     arts = raw["artboards"]
     names_map = parse_names(args.names)
@@ -461,13 +599,13 @@ def main():
             print("  ! 画板 %r -> 文件名 %r 非纯英文，建议用 --names 指定" % (a["name"], v))
 
     out, missing = [], []
-    total = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0}
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
             print("!! no nodes for artboard %r" % a["name"])
             continue
-        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": [], "lists": [], "fuzzy": [], "grid": 0, "wrap": 0}
+        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "grid": 0, "wrap": 0}
         kids = convert_children(nodes, 0, 0, stats, ctx)
         stats["list"] = len(stats["lists"])
         aw, ah = a.get("width") or 720, a.get("height") or 1280
@@ -481,39 +619,78 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        for k in ("image", "label", "box", "list", "grid", "fuzzy", "wrap"):
-            total[k] += len(stats[k]) if k == "fuzzy" else stats[k]
+        for k in ("image", "label", "box", "list", "grid", "fuzzy", "wrap", "found"):
+            total[k] += len(stats[k]) if k in ("fuzzy", "found") else stats[k]
         total["skip"] += len(stats["skip"])
         for s in stats["skip"]:
             s2 = dict(s)
             s2.update({"artboard": a["name"], "file": unit["file"]})
             missing.append(s2)
-        print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d skip=%2d  %s" % (
+        print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d skip=%2d  %s" % (
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
-            stats["grid"], len(stats["fuzzy"]), len(stats["skip"]), "; ".join(stats["lists"])[:60]))
+            stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["skip"]), "; ".join(stats["lists"])[:60]))
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     mp = os.path.splitext(out_path)[0] + ".missing.json"
     json.dump(missing, open(mp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     # 缺失清单可读版
     from collections import Counter
-    agg = Counter()
-    ex = {}
+    agg, ex = Counter(), {}
     for s in missing:
-        k = (s["name"], s.get("w", 0), s.get("h", 0), s.get("type", ""))
+        k = (s["name"], s.get("w", 0), s.get("h", 0), s.get("type", ""), bool(s.get("pixel")))
         agg[k] += 1
-        ex.setdefault(k, s.get("artboard", ""))
+        ex.setdefault(k, s)
     mdp = os.path.splitext(out_path)[0] + ".missing.md"
-    lines = ["# atlas 里找不到的图层（疑似漏切图）", "", "| 图层名 | 尺寸 | 类型 | 次数 | 画板 | 判定 |", "|---|---|---|---|---|---|"]
-    for (nm, w, h, t), c in sorted(agg.items(), key=lambda x: (-x[1], str(x[0][0]))):
-        kind = "疑似漏切图" if MISSING_PREFIX.match(str(nm)) and t in ("unknown", "shape", "image") else "动态/非规范"
-        lines.append("| %s | %sx%s | %s | %d | %s | %s |" % (nm, w, h, t, c, ex[(nm, w, h, t)], kind))
-    open(mdp, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    src_note = ("素材搜索目录 `%s`" % "`、`".join(search.dirs)) if search is not None else "未提供素材搜索目录（--asset-search）"
 
-    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d grid=%d fuzzy=%d skip=%d" % (
-        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["grid"], total["fuzzy"], total["skip"]))
+    def key_of(s):
+        return (s["name"], s.get("w", 0), s.get("h", 0), s.get("type", ""), bool(s.get("pixel")))
+
+    lines = ["# atlas 里找不到的图层", "",
+             "- **缺素材/位图**: 设计稿里整张的位图（PS 位图层 `pixel:true`，或 >=100x100 的中文/默认名大图），需要美术出图或从设计稿切片",
+             "- **疑似漏切图**: 名字符合工程规范前缀（img_/btn_/bg_/...）但 atlas 没有，优先找现有相近切图或补切",
+             "- **动态/非规范**: 九宫格底图纯色块、特效/遮罩、无意义命名等，通常不生成",
+             "- **素材库**列: ✅ = 已从%s 找到（`--copy-found` 时已自动拷入工程 `assets/%s` 并生成 Image）；❌ = 工程 atlas 和素材目录都没有" % (src_note, ctx.found_dir), ""]
+    # 两边都找不到的：给用户醒目提醒
+    both_missing = [s for s in missing if not s.get("found")]
+    if both_missing:
+        u = sorted({norm_display_name(s["name"]) for s in both_missing})
+        lines += ["## ⚠️ 需要补图：工程 atlas 和素材搜索目录都没有（%d 层 / %d 个名字）" % (len(both_missing), len(u)), ""]
+        if search is None:
+            lines += ["> 本次未提供素材搜索路径，只检查了工程 atlas；配好 `asset_search` 后重跑可确认美术资源里是否已有。", ""]
+        lines += ["- `%s`" % n for n in u] + [""]
+    if search is not None and any(s.get("found") for s in missing):
+        lines += ["## ℹ️ 素材目录里有、但没有导入工程（%d 层）" % sum(1 for s in missing if s.get("found")), ""]
+        lines += ["- `%s` -> `%s`" % (s["name"], s["found"]) for s in missing if s.get("found")][:60] + [""]
+    lines += ["## 明细", "", "| 图层名 | 尺寸 | 类型 | 次数 | 画板 | 判定 | 素材库 |", "|---|---|---|---|---|---|---|"]
+    order = {"缺素材/位图": 0, "疑似漏切图": 1, "动态/非规范": 2, "空容器": 3}
+    for (nm, w, h, t, px), c in sorted(agg.items(), key=lambda x: (order.get(classify_missing(dict(name=x[0][0], w=x[0][1], h=x[0][2], type=x[0][3], pixel=x[0][4])), 9), -x[1], str(x[0][0]))):
+        it = dict(name=nm, w=w, h=h, type=t, pixel=px)
+        kind = classify_missing(it)
+        lines.append("| %s | %sx%s | %s%s | %d | %s | %s | %s |" % (
+            norm_display_name(nm), w, h, t, "·位图" if px else "", c, ex[(nm, w, h, t, px)].get("artboard", ""), kind,
+            ("✅ " + ex[(nm, w, h, t, px)]["found"]) if ex[(nm, w, h, t, px)].get("found") else "❌ 无"))
+    with open(mdp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+    # 控制台提醒：两边都找不到的图片名（去重）
+    if both_missing:
+        names = []
+        for s in both_missing:
+            n = norm_display_name(s["name"])
+            if n not in names:
+                names.append(n)
+        print("\n!! 提醒：以下 %d 个图层名在工程 atlas%s 都找不到，需要向美术补图/确认：" % (
+            len(names), " 和素材目录 %s" % os.path.basename(search.dirs[0]) if search is not None else ""))
+        for i in range(0, len(names), 6):
+            print("   " + "  ".join(names[i:i + 6]))
+
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d grid=%d fuzzy=%d found=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["grid"], total["fuzzy"], total["found"], total["skip"]))
+    cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)
-    print("missing:", mp, "(%d 层 / %d 种)" % (len(missing), len(agg)))
+    extra = "  " + " ".join("%s=%d" % (k, cats[k]) for k in sorted(cats, key=lambda z: -cats[z])) if missing else ""
+    print("missing:", mp, "(%d 层 / %d 种)%s" % (len(missing), len(agg), extra))
 
 
 def ascii_ok_name(v):

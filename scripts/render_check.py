@@ -3,7 +3,7 @@
 
 输出: <work>/check_<n>_side.png（左=蓝湖设计稿 右=.lh 渲染）与 check_sheet.png（缩略总览）
 
-用法: python render_check.py --specs <specs.json> --out-dir pages/.../skilltest --project <LayaAir工程根目录>
+用法: python render_check.py --specs <specs.json> --out-dir pages/demo --project <LayaAir工程根目录>
 """
 import argparse
 import json

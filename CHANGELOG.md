@@ -2,6 +2,37 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.1.0] - 2026-12-22
+
+修复真实设计稿对比度差的两类问题，并加入用户配置与缺图搜索/提醒。
+
+### Added
+
+- `user_config.py`：用户级配置 `~/.laya-ui-from-lanhu/config.json`（`project` 项目路径、`out_dir` UI 导出目录名、`asset_search` 缺失图片搜索路径、`copy_found`、`atlas_dir`）。
+  - `.lh` 统一输出到 `<project>/assets/pages/<out_dir>`；从素材目录补进来的图片统一放到 `<project>/assets/atlas/<同名目录>`。
+  - `bootstrap.py` 新增 `--project/--out-dir/--asset-search/--no-copy-found`，缺配置时进待办（退出码 4）；`pipeline.py` 默认复用配置。
+- `to_specs.py`：
+  - `--asset-search`（可多次/分号分隔，递归索引 `.png/.jpg/.jpeg/.webp`，同名优先 `切片库>通用>按钮>图标>…`）+ `--copy-found` + `--found-dir`：atlas 没命中的切图去美术资源目录按名找，命中就拷入工程并直接生成 `Image`。
+  - **缺图提醒**：工程 atlas 与素材目录都找不到的名字汇总到 `specs.missing.md` 顶部「⚠️ 需要补图」并在控制台打印 `!! 提醒`；清单新增「素材库」✅/❌ 列。
+  - 缺失清单三分分类：缺素材/位图（`pixel:true` 或 ≥100×100 中文/默认名大图）/ 疑似漏切图 / 动态非规范。
+  - 切图名清洗与模糊候选支持全角/半角括号缩放描述：`btn_com_huangs（缩放90）→ btn_com_huangs`。
+- `lanhu_api.py`：
+  - 顶层浮层归属：挂在 `board.visible` 顶层的弹窗/按钮/整屏位图按中心点到画板矩形距离（≤160px）归到最近一屏，并按原 z 序叠放（修复邮件、排行榜共享浮层整片丢失）。
+  - 画板宽度阈值放宽到 650~920，被溢出撑大的 803 宽画板组仍识别为一屏并规范回 720×1280（修复排行榜只认出 2/4 屏）。
+  - 散件屏补全：多屏稿里顶层整屏位图（≥650×1200）且不在任何画板组内 → 补「散件屏@x(位图名)」（修复排行榜「参与区服」弹窗整屏丢失）。
+  - PS 位图层（`pixels:true`）输出 `pixel:true` 标记。
+- 离线单测扩到 21 例（浮层 z 序、803 宽画板、散件屏、pixel、括号模糊、缺失分类、素材搜索导入与提醒、用户配置路径规则）。
+
+### Changed
+
+- `pipeline.py`：`--out-dir` 语义改为 `assets/pages` 下的 UI 导出目录名（默认取配置）；`--project` 默认取配置；新增 `--asset-search`、`--copy-found/--no-copy-found`。
+- `bootstrap.py`：体检输出与 `--json` 增加用户配置及解析后的 `.lh` 输出目录 / 补图目录 / 搜索路径。
+
+### Verified
+
+- 三份真实设计稿重跑（7 个 `.lh` 全部 `VALID`）：邮件 2 屏（顶层浮层已归入，`img_com_kls`/`btn_com_huangs`/`组 250`/`领取` 恢复，`img_zjm_gzjj` 从素材目录导入到 `assets/atlas/demo/`）；排行榜 4 屏（`RankMainView`/`RankEmptyView`/`RankRewardView`/`RankServerView`，顶层 11 层浮层归位）；签到福利01 1 屏（126 节点，2 个 List）。
+- 两边都找不到的整屏位图/默认名大图在控制台与清单中被点名（邮件 15 个名字、排行榜 9 个、签到福利 5 个）。
+
 ## [1.0.0] - 2026-12-22
 
 首个公开版本。

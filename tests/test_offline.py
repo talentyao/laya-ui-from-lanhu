@@ -21,6 +21,7 @@ sys.path.insert(0, SCRIPTS)
 
 import lanhu_api as LA  # noqa: E402
 import to_specs  # noqa: E402
+import user_config as UC  # noqa: E402
 
 
 def _text(name, x, y, w, h, txt, size=24, color=None):
@@ -82,6 +83,42 @@ class TestRaw(unittest.TestCase):
         b = LA.layer_box(layer)
         self.assertEqual((b["left"], b["top"], b["width"], b["height"]), (10, 20, 30, 40))
 
+    def test_top_level_overlay_attributed_to_nearest_board(self):
+        # 设计稿常把弹窗/按钮直接挂 board 顶层：要按位置归属到最近画板，并保持 z 序（列表靠前 = 更上层）
+        a1 = _artboard("屏A", 0, 0, [_img("img_a_bg", 0, 0, 720, 1280)])
+        a2 = _artboard("屏B", 720, 0, [_img("img_b_bg", 0, 0, 720, 1280)])
+        overlay = _img("img_popup", 750, 300, 300, 200)           # 落在屏B范围内
+        far = _img("img_far", 5000, 5000, 10, 10)                 # 离所有屏都远，丢弃
+        raw = LA.to_raw_design({"board": {"name": "d", "width": 1440, "height": 1280,
+                                          "visible": [overlay, a1, a2, far]}})
+        names_b = [n["name"] for n in raw["nodes"]["屏B"]]
+        self.assertEqual(names_b, ["img_popup", "img_b_bg"])      # overlay 在组之前 -> 排在 children 前面（更上层）
+        self.assertEqual([n["name"] for n in raw["nodes"]["屏A"]], ["img_a_bg"])
+
+    def test_wide_artboard_canonical_size(self):
+        # 被溢出元素撑到 803 宽的画板组仍是一屏，建屏时规范到 720 宽
+        a = _artboard("组 255", 736, 0, [_img("img_a", 0, 0, 100, 100)], w=803)
+        b = _artboard("组 259", 0, 0, [_img("img_b", 0, 0, 100, 100)])
+        raw = LA.to_raw_design({"board": {"name": "d", "width": 1539, "height": 1280, "visible": [a, b]}})
+        m = {x["name"]: x for x in raw["artboards"]}
+        self.assertEqual((m["组 255"]["width"], m["组 255"]["height"]), (720, 1280))
+        self.assertEqual(m["组 255"]["left"], 736)
+
+    def test_loose_full_screen_layer_is_extra_screen(self):
+        # 多屏排版里某屏没有画板组而是散件（靠整屏位图定界）：要补成一屏，且位图标记 pixel
+        a = _artboard("屏A", 0, 0, [_img("img_a", 0, 0, 100, 100)])
+        b = _artboard("屏B", 720, 0, [_img("img_b", 0, 0, 100, 100)])
+        loose = {"type": "layer", "name": "img_bj_ptm", "left": 2200, "top": 0, "width": 720, "height": 1280, "pixels": True}
+        sub = _img("img_row", 40, 500, 500, 40)
+        sub["left"], sub["top"] = 2240, 500
+        raw = LA.to_raw_design({"board": {"name": "d", "width": 2920, "height": 1280, "visible": [a, b, loose, sub]}})
+        self.assertEqual(len(raw["artboards"]), 3)
+        extra = [x for x in raw["artboards"] if x["name"].startswith("散件屏")][0]
+        self.assertEqual((extra["left"], extra["width"]), (2200, 720))
+        kids = raw["nodes"][extra["name"]]
+        self.assertEqual([k["name"] for k in kids], ["img_bj_ptm", "img_row"])
+        self.assertTrue(kids[0].get("pixel"))
+
     def test_multi_artboard(self):
         a1 = _artboard("画板A", 0, 0, [_text("标题", 100, 100, 200, 30, "开始游戏", 28, {"r": 255, "g": 255, "b": 255})])
         a2 = _artboard("画板B", 720, 0, [_img("img_a", 10, 10, 100, 50)])
@@ -129,8 +166,29 @@ class TestFuzzy(unittest.TestCase):
         self.assertIn("img_mp_lan", c("img_mp_lan缩放80"))
         self.assertIn("img_com_djmb", c("img_com_djmb_透明度到80%"))
         self.assertIn("btn_zjm_zc", c("btn_zjm_zc选中"))
+        # 全角/半角括号里的缩放描述（Photoshop/蓝湖常见）
+        self.assertIn("btn_com_huangs", c("btn_com_huangs（缩放90）"))
+        self.assertIn("btn_com_huangs", c("btn_com_huangs(缩放90%)"))
+        self.assertIn("img_zjm_gzjj", c("img_zjm_gzjj（透明度到80%）"))
+        self.assertIn("img_zjm_gzjj", c("img_zjm_gzjj（选中）"))
         # 不同款式（dz1 vs dz4）不能互为候选
         self.assertNotIn("img_llbk_dz4", c("img_llbk_dz1"))
+
+    def test_clean_name_brackets(self):
+        self.assertEqual(to_specs.clean_name("btn_com_huangs（缩放90）"), "btn_com_huangs")
+        self.assertEqual(to_specs.clean_name("img_x 拷贝 2（缩放90%）"), "img_x")
+
+    def test_classify_missing(self):
+        cm = to_specs.classify_missing
+        self.assertEqual(cm({"name": "图层_80", "w": 720, "h": 1280, "type": "unknown", "pixel": True}), "缺素材/位图")
+        self.assertEqual(cm({"name": "bg_com_mb", "w": 720, "h": 1280, "type": "unknown", "pixel": True}), "缺素材/位图")
+        self.assertEqual(cm({"name": "未标题-2", "w": 496, "h": 428, "type": "unknown"}), "缺素材/位图")
+        self.assertEqual(cm({"name": "全服奖励", "w": 100, "h": 107, "type": "unknown"}), "缺素材/位图")
+        self.assertEqual(cm({"name": "img_not_exist", "w": 50, "h": 50, "type": "unknown"}), "疑似漏切图")
+        self.assertEqual(cm({"name": "img_jbxt__xbt3", "w": 586, "h": 39, "type": "shape"}), "疑似漏切图")
+        self.assertEqual(cm({"name": "椭圆", "w": 78, "h": 78, "type": "shape"}), "动态/非规范")
+        self.assertEqual(cm({"name": "i340051", "w": 72, "h": 78, "type": "unknown"}), "动态/非规范")
+        self.assertEqual(cm({"name": "组", "type": "emptyContainer"}), "空容器")
 
 
 class TestToSpecs(unittest.TestCase):
@@ -201,6 +259,46 @@ class TestToSpecs(unittest.TestCase):
         md = open(os.path.join(self.work, "specs.missing.md"), encoding="utf-8").read()
         self.assertIn("疑似漏切图", md)
 
+    def test_asset_search_import_and_reminder(self):
+        # 缺失图片搜索路径：素材目录里有的自动拷到 assets/atlas/<同名目录> 并生成 Image；两边都没有的要在清单里醒目提醒
+        from PIL import Image
+        art = os.path.join(self.tmp, "art")
+        os.makedirs(os.path.join(art, "切片库"))
+        Image.new("RGBA", (120, 80), (9, 9, 9, 255)).save(os.path.join(art, "切片库", "img_zjm_gzjj.png"))
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 3}],
+            "nodes": {"主界面": [
+                _rnode(_img("img_zjm_gzjj", 10, 10, 200, 100)),                 # atlas 没有、素材目录有 -> 导入
+                {"name": "图层 80", "type": "unknown", "x": 0, "y": 0, "width": 720, "height": 1280,
+                 "visible": True, "pixel": True},                               # 两边都没有的整屏位图
+                _rnode(_img("img_never", 0, 0, 50, 50)),                        # 两边都没有的规范名
+            ]},
+        }
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "to_specs.py"), "--raw", self.work, "--project", self.proj,
+                            "--name", "DemoView", "--asset-search", art, "--found-dir", "atlas/Demo", "--copy-found"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
+        by = {k["props"]["name"]: k for k in specs[0]["tree"]["children"]}
+        self.assertEqual(by["img_zjm_gzjj"]["type"], "Image")
+        self.assertEqual(by["img_zjm_gzjj"]["props"]["skin"], "atlas/Demo/img_zjm_gzjj.png")
+        self.assertTrue(os.path.exists(os.path.join(self.proj, "assets", "atlas", "Demo", "img_zjm_gzjj.png")))
+        self.assertIn("found=1", out)
+        miss = json.load(open(os.path.join(self.work, "specs.missing.json"), encoding="utf-8"))
+        m = {x["name"]: x for x in miss}
+        self.assertTrue(m["图层_80"].get("pixel"))
+        self.assertNotIn("img_zjm_gzjj", m)
+        self.assertNotIn("found", m["图层_80"])
+        self.assertIn("img_never", m)
+        md = open(os.path.join(self.work, "specs.missing.md"), encoding="utf-8").read()
+        self.assertIn("需要补图", md)
+        self.assertIn("图层 80", md)
+        self.assertIn("❌ 无", md)
+        self.assertIn("img_never", out)                                        # 控制台提醒
+
     def test_multi_artboard_name_rejected(self):
         raw = dict(self.raw)
         raw["artboards"] = [self.raw["artboards"][0], dict(self.raw["artboards"][0], name="第二屏")]
@@ -210,6 +308,46 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("--names", r.stdout.decode("utf-8", "replace"))
         self.assertFalse(os.path.exists(os.path.join(self.work, "specs.json")))
+
+
+class TestConfig(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="laya_skill_cfg_")
+        self.proj = os.path.join(self.tmp, "proj").replace("\\", "/")
+        os.makedirs(os.path.join(self.proj, "assets", "atlas", "common"))
+        os.makedirs(os.path.join(self.proj, "assets", "pages"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_out_dir_norm(self):
+        self.assertEqual(UC.norm_out_dir(self.proj, "skilltest"), "skilltest")
+        self.assertEqual(UC.norm_out_dir(self.proj, "pages/skilltest"), "skilltest")
+        self.assertEqual(UC.norm_out_dir(self.proj, "skilltest\\sub"), "skilltest/sub")
+        self.assertEqual(UC.norm_out_dir(self.proj, "pages/activity/package/ui"), "activity/package/ui")
+        absin = os.path.join(self.proj, "assets", "pages", "abc")
+        self.assertEqual(UC.norm_out_dir(self.proj, absin), "abc")
+        with self.assertRaises(ValueError):
+            UC.norm_out_dir(self.proj, os.path.join(self.tmp, "elsewhere"))
+        with self.assertRaises(ValueError):
+            UC.norm_out_dir(self.proj, "../escape")
+
+    def test_paths_same_named_dirs(self):
+        p = UC.paths(self.proj, "skilltest")
+        self.assertEqual(p["lh_dir"], self.proj + "/assets/pages/skilltest")
+        self.assertEqual(p["atlas_rel"], "atlas/skilltest")
+        self.assertEqual(p["atlas_dir"], self.proj + "/assets/atlas/skilltest")
+        p2 = UC.paths(self.proj, "activity/ui", "act_demo_ui")
+        self.assertEqual(p2["atlas_rel"], "atlas/act_demo_ui")
+        self.assertEqual(p2["assets_rel"], "pages/activity/ui")
+
+    def test_problems_when_missing(self):
+        pr = dict(UC.problems({"project": "", "out_dir": "", "asset_search": []}))
+        self.assertIn("project", pr)
+        self.assertIn("out_dir", pr)
+        self.assertIn("asset_search", pr)
+        ok = UC.problems({"project": self.proj, "out_dir": "x", "asset_search": [self.proj]})
+        self.assertEqual(ok, [])
 
 
 if __name__ == "__main__":

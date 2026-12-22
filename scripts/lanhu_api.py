@@ -214,6 +214,8 @@ def _to_node(layer, ox, oy):
             "x": box["left"] - ox, "y": box["top"] - oy,
             "width": box["width"], "height": box["height"],
             "visible": layer.get("visible") is not False}
+    if layer.get("pixels"):
+        node["pixel"] = True   # PS 位图层（整张位图，不是切图）
     if node["type"] == "text":
         ti = layer.get("textInfo") or layer.get("textStyle") or {}
         raw_text = ti.get("text", layer.get("textContent", layer.get("text", layer.get("value", ""))))
@@ -238,6 +240,10 @@ def _to_node(layer, ox, oy):
 
 
 def is_artboard_layer(layer):
+    """能否作为「一屏画板组」：可见、有子节点、类型是组、尺寸约 720x1280。
+
+    宽度放宽到 650~920（实测有画板组 803 宽，是某个溢出元素把组 bbox 撑大了，仍是一屏）。
+    """
     if not layer or layer.get("visible") is False or layer.get("opacity") == 0:
         return False
     if layer.get("type") == "backgroundLayer":
@@ -250,7 +256,7 @@ def is_artboard_layer(layer):
     if layer.get("type") not in ("layerSection", "groupLayer", "group"):
         return False
     b = layer_box(layer)
-    return 700 <= b["width"] <= 770 and 1240 <= b["height"] <= 1320
+    return 650 <= b["width"] <= 920 and 1240 <= b["height"] <= 1320
 
 
 def extract_artboards(sketch):
@@ -269,45 +275,112 @@ def _hidden_or_bg(l):
     return False
 
 
+def _is_full_size_layer(l):
+    """整屏大小的位图/图层（>=650x1200）——散件平铺的一屏常由它定义边界。"""
+    b = layer_box(l)
+    return b["width"] >= 650 and b["height"] >= 1200
+
+
+def _canon_size(b):
+    """画板组尺寸规范化：正常范围保留原值；被溢出撑大的组（如 803 宽）按 720x1280 建屏。"""
+    w = b["width"] if 700 <= b["width"] <= 770 else 720
+    h = b["height"] if 1240 <= b["height"] <= 1320 else 1280
+    return w, h
+
+
 def _collect(sketch):
     """返回 (artboards, nodes)。
 
-    两种设计稿组织方式：
-      A. 多画板：board.visible 下是若干 ~720x1280 的 layerSection/group，每个是一屏（军团02/竞技场1…）；
-      B. 散件平铺：整块 board 就是一屏，图层直接平铺在 board.visible 下（签到福利01/限时礼包…），
-         其中可能夹一个 720x1275 左右的「组 1」（只是底部页签栏）会被误当画板。
-    判定：没有任何画板组，或画板组之外还有大量可见顶层图层（>=6 且超过画板组数的 2 倍）→ 走 B：整板当 1 个画板。
+    设计稿在 board.visible 里常见三种组织（可混用）：
+      A. 多画板：若干 ~720x1280 的 layerSection/group（每个一屏，如军团02）；
+      B. 散件平铺：没有画板组，整块 board 就是一屏，图层直接平铺（如 签到福利01）；
+      C. 散件屏 + 共享浮层：多屏排版里某屏是散件（靠整屏大图层定界），且设计常把弹窗/按钮等浮层
+         直接挂在 board 顶层、而不是放进画板组（如 邮件详情、排行榜第 4 屏）。
+    处理：先找画板组；散件屏用整屏图层补；其余顶层图层按「中心点到画板矩形距离」归属到最近的一屏，
+    并按原 z 序叠在画板组之上（顶层列表里排在组前面的算更上层）。
     """
-    vis = (sketch.get("board") or {}).get("visible")
+    board = sketch.get("board") or {}
+    vis = board.get("visible")
     artboards, nodes = [], {}
     if not isinstance(vis, list):
         return artboards, nodes
     cand = [l for l in vis if is_artboard_layer(l)]
     cand_ids = {id(x) for x in cand}
     outside = [l for l in vis if id(l) not in cand_ids and not _hidden_or_bg(l)]
-    flat = (len(cand) == 0 and len(outside) > 0) or (len(cand) > 0 and len(outside) >= 6 and len(outside) > 2 * len(cand))
-    board = sketch.get("board") or {}
-    if flat:
-        name = str(board.get("name") or "").strip() or "画板1"
-        bw = _num(board.get("width")) or 720
-        bh = _num(board.get("height")) or 1280
-        kids = [_to_node(l, 0, 0) for l in vis if not _hidden_or_bg(l)]
-        nodes[name] = [k for k in kids if k is not None]
-        artboards.append({"name": name, "left": 0, "top": 0, "width": bw, "height": bh,
+    bw = _num(board.get("width")) or 720
+    bh = _num(board.get("height")) or 1280
+
+    def add_flat(name, raw_kids, ox=0, oy=0, w=None, h=None):
+        nodes[name] = [k for k in (_to_node(c, ox, oy) for c in raw_kids) if k is not None]
+        artboards.append({"name": name, "left": ox, "top": oy, "width": w or bw, "height": h or bh,
                           "children": len(nodes[name])})
+
+    # 单屏散件稿：板宽只有一屏，且画板组不存在或只是夹带的页签栏组
+    if bw <= 820 and ((not cand and outside) or (cand and len(outside) >= 6 and len(outside) > 2 * len(cand))):
+        add_flat(str(board.get("name") or "").strip() or "画板1", [l for l in vis if not _hidden_or_bg(l)])
         return artboards, nodes
+
+    # ---------- 多屏：画板组 + 散件屏
+    screens = []
+    for g in cand:
+        b = layer_box(g)
+        w, h = _canon_size(b)
+        screens.append({"left": b["left"], "top": b["top"], "width": w, "height": h,
+                        "rect": (b["left"], b["top"], b["left"] + b["width"], b["top"] + b["height"]),
+                        "group": g, "overlays": [], "bg_name": ""})
+    for l in outside:
+        if not _is_full_size_layer(l):
+            continue
+        b = layer_box(l)
+        cx, cy = b["left"] + b["width"] / 2.0, b["top"] + b["height"] / 2.0
+        if any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in (s["rect"] for s in screens)):
+            continue
+        if any(abs(s["left"] - b["left"]) <= 12 and abs(s["top"] - b["top"]) <= 12 for s in screens):
+            continue
+        screens.append({"left": b["left"], "top": b["top"], "width": 720, "height": 1280,
+                        "rect": (b["left"], b["top"], b["left"] + 720, b["top"] + 1280),
+                        "group": None, "overlays": [], "bg_name": str(l.get("name") or "")})
+    if not screens:
+        add_flat(str(board.get("name") or "").strip() or "画板1", [l for l in vis if not _hidden_or_bg(l)])
+        return artboards, nodes
+
+    # 顶层图层归属最近的一屏（矩形距离，平手时看中心距离）
+    for l in outside:
+        b = layer_box(l)
+        cx, cy = b["left"] + b["width"] / 2.0, b["top"] + b["height"] / 2.0
+        best, bestkey = None, None
+        for si, s in enumerate(screens):
+            r = s["rect"]
+            d = max(r[0] - cx, 0.0, cx - r[2]) + max(r[1] - cy, 0.0, cy - r[3])
+            key = (round(d, 2), abs(cx - (r[0] + r[2]) / 2.0) + abs(cy - (r[1] + r[3]) / 2.0))
+            if bestkey is None or key < bestkey:
+                best, bestkey = si, key
+        if best is not None and bestkey[0] <= 160:
+            screens[best]["overlays"].append(l)
+
+    order = {id(l): i for i, l in enumerate(vis)}
     seen = {}
-    for layer in cand:
-        b = layer_box(layer)
-        ox, oy = b["left"], b["top"]
-        name = str(layer.get("name") or "")
-        seen[name] = seen.get(name, 0) + 1
-        if seen[name] > 1:
-            name = name + "#" + str(seen[name])
-        artboards.append({"name": name, "left": ox, "top": oy, "width": b["width"],
-                          "height": b["height"], "children": len(layer.get("layers") or [])})
-        kids = [_to_node(c, ox, oy) for c in (layer.get("layers") or [])]
-        nodes[name] = [k for k in kids if k is not None]
+    for s in screens:
+        g = s["group"]
+        ox, oy = s["left"], s["top"]
+        if g is not None:
+            gi = order[id(g)]
+            above = [l for l in s["overlays"] if order[id(l)] < gi]
+            below = [l for l in s["overlays"] if order[id(l)] > gi]
+            raw_kids = above + list(g.get("layers") or []) + below
+            name = str(g.get("name") or "")
+        else:
+            raw_kids = list(s["overlays"])
+            base = s.get("bg_name") or (str(raw_kids[0].get("name") or "") if raw_kids else "散件")
+            name = "散件屏@%s(%s)" % (int(round(ox)), base[:18])
+        base_name = name
+        seen[base_name] = seen.get(base_name, 0) + 1
+        if seen[base_name] > 1:
+            name = base_name + "#" + str(seen[base_name])
+        kids = [k for k in (_to_node(c, ox, oy) for c in raw_kids) if k is not None]
+        artboards.append({"name": name, "left": ox, "top": oy, "width": s["width"], "height": s["height"],
+                          "children": len(kids)})
+        nodes[name] = kids
     return artboards, nodes
 
 

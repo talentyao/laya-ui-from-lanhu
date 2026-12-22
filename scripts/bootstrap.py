@@ -220,10 +220,25 @@ def main():
     ap.add_argument("--dir", default=None, help="lanhu-mcp 安装目录（默认 ~/.lanhu-mcp/server）")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--json", action="store_true")
+    # 用户配置（启用技能时由用户提供；给了就保存，之后流水线默认复用）
+    ap.add_argument("--project", default=None, help="LayaAir 工程根目录")
+    ap.add_argument("--out-dir", default=None, help="UI 导出目录名（.lh 放 assets/pages/<目录名>，补图放 assets/atlas/<同名目录>）")
+    ap.add_argument("--asset-search", action="append", default=None, help="缺失图片搜索路径（可多次/分号分隔）")
+    ap.add_argument("--atlas-dir", default=None, help="覆盖补图目录名（默认同 out-dir 最后一段）")
+    ap.add_argument("--copy-found", dest="copy_found", action="store_true", default=None)
+    ap.add_argument("--no-copy-found", dest="copy_found", action="store_false")
     args = ap.parse_args()
 
+    import user_config as UC
+    patch = {"project": args.project, "out_dir": args.out_dir, "asset_search": args.asset_search,
+             "atlas_dir": args.atlas_dir, "copy_found": args.copy_found}
+    if any(v is not None for v in patch.values()):
+        UC.save({k: v for k, v in patch.items() if v is not None})
+    cfg = UC.load()
+    cfg_problems = UC.problems(cfg)
+
     cfg_mcp = _read_mcp_json()
-    st = {"python": {}, "lanhu_mcp": {}, "lanhu_login": {}, "layaair_mcp": {}, "actions": []}
+    st = {"python": {}, "lanhu_mcp": {}, "lanhu_login": {}, "layaair_mcp": {}, "config": {}, "actions": []}
 
     # 1 python deps
     for m in ("requests", "PIL", "numpy"):
@@ -262,10 +277,27 @@ def main():
     if not ok:
         st["actions"].append("LayaAir IDE 未就绪：打开 LayaAir IDE 3.3+ -> 打开项目 -> 在 IDE 里启用 AI/MCP 服务（监听 127.0.0.1:18090），再重跑体检")
 
+    st["config"] = dict(cfg, file=UC.CONFIG_PATH, problems=[m for _, m in cfg_problems])
+    if cfg.get("project") and cfg.get("out_dir"):
+        try:
+            st["config"].update(UC.paths(cfg["project"], UC.norm_out_dir(cfg["project"], cfg["out_dir"]), cfg.get("atlas_dir") or ""))
+        except ValueError as e:
+            st["config"]["problems"].append(str(e))
+    if cfg_problems:
+        st["actions"].append("缺少用户配置（启用时必须让用户提供）：" + "；".join(m for _, m in cfg_problems) +
+                             "。拿到后执行: python bootstrap.py --project \"%s\" --out-dir \"%s\" --asset-search \"%s\"" % (
+                                 cfg.get("project") or "<项目路径>", cfg.get("out_dir") or "<UI导出目录名>",
+                                 (cfg.get("asset_search") or ["<缺失图片搜索路径>"])[0]))
+
     if args.json:
         print(json.dumps(st, ensure_ascii=False, indent=1))
         return 0 if not st["actions"] else 4
     print("== 环境体检 ==")
+    print("用户配置    :", "项目 %s | 导出目录 %s" % (cfg.get("project"), cfg.get("out_dir")) if not cfg_problems else "未就绪（见待办）")
+    if st["config"].get("lh_dir"):
+        print("  .lh 输出  : %s" % st["config"]["lh_dir"])
+        print("  补图目录  : %s" % st["config"]["atlas_dir"])
+    print("  图片搜索  :", "; ".join(cfg.get("asset_search") or []) or "(未设置)")
     print("Python 依赖 :", ", ".join("%s=%s" % (k, v or "缺失") for k, v in st["python"].items()))
     print("lanhu-mcp  :", "已装 %s" % st["lanhu_mcp"]["dir"] if st["lanhu_mcp"]["installed"] else "未安装",
           "| mcp.json 已登记" if st["lanhu_mcp"]["in_mcp_json"] else "| mcp.json 未登记")
