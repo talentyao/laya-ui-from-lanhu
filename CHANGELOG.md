@@ -2,6 +2,30 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.2.0] - 2026-12-22
+
+以工程已实现 `.lh` 为标准答案对齐抽测稿：限时购的中间列表在标准答案里是 `LimitGiftView.giftList`（`List repeat(1,6) spaceY=7`，itemRender 为 `LimitGiftItem` 预制体），而我们之前生成的是静态散节点。本轮补齐两类结构性差距。
+
+### Added
+
+- **平铺散层等距行 → `List`**（`to_specs.py` 新增 `find_flat_rows / make_flat_list`）：设计稿把每行压成一张 ~550×153 位图（`组 1 拷贝 9~12`）、按钮/次数/价格散落在同层、没有每行 container 时，按「同基名 + 同尺寸 + 同 x + 等距 y，≥3 行」找行锚点；以第 1 行为 `itemRender`（container 取子节点、位图取自身，并把行范围内 ±12px 的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`。限时活动三屏生成 `rowList r1x5 550x793 spaceY=7`，对应标准 `giftList r1x6 spaceY=7`。
+- **`btn_` 切图 → `Button`**：`btn_` 开头且 ≥40×30 的切图生成 `Button`，`stateNum` 由切图自然高 ÷ 节点高推断（≈2 → 2 态、≈3 → 3 态，如 `btn_com_mzmy` 190×124 → 2、`btn_com_huangs` 200×73 → 1），并写标准按钮默认的 `label/labelSize/labelColors/labelAlign/labelVAlign`；统计新增 `button=N`。
+- 离线单测 25 例（新增平铺行 List + 按钮 stateNum 推断）。
+
+### Verified
+
+| 稿 | 指标 | 1.1.3 | 1.2.0 |
+|---|---|---|---|
+| 限时活动 每日/每周/每月限购 | 中间 5 行 | 无 List，4 行位图被跳过、右侧按钮/次数/价格散落静态节点 | **List r1x5 550×793 spaceY=7**，5 行全部渲染 |
+| 限时活动 | mean_abs_diff | 22.33 / 22.35 / 22.33 | **16.33 / 16.38 / 16.36** |
+| 背包补充 | mean_abs_diff | 11.31 | **11.10**（按钮 btn_com_qh01/qh03 2 态、btn_com_fh 1 态） |
+| 邮件 MailAwardView | mean_abs_diff | 65.10 | 65.03 |
+| 排行榜 RankMainView / RankEmptyView | mean_abs_diff | 24.1 / 54.48 | **21.61 / 51.98** |
+| 限时礼包、邮件 MailDetailView、RankReward/RankServer、签到 | mean_abs_diff | — | 不变（45.29 / 32.18 / 14.65 / 21.86 / 102.69），7+5 个 `.lh` 全 VALID |
+
+- 试过给 `img_xslb_bjtu` 写 `bg_rules.json` 按标准 576×1024 摆放，离线对比反涨（16.4 → 39.2，因设计稿是满屏拉伸稿），未保留该规则。
+- 仍与标准答案有差距（未做）：顶部资源条预制体（标准 `CommonTopResItem` / `HomeHeadResourceView`）不装配；List item 未拆成独立预制体（标准 `LimitGiftItem.lh`）、道具格未用 `IconItem` 预制体；`Button.ts`/`Reddot.ts` 脚本不挂；`重置时间` 等运行时文本按设计稿静态值生成。
+
 ## [1.1.3] - 2026-12-22
 
 抽测三份不同排版的新设计稿（限时礼包 / 背包补充 / 限时活动）并修复抽测暴露的两处问题。

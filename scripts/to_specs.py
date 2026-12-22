@@ -446,13 +446,93 @@ def _parent_info(parent):
     return d
 
 
+def find_flat_rows(nodes):
+    """识别「平铺散层」构成的等距列表：设计稿常把每行压成一张 550x153 位图（组 1 拷贝 9~12），
+    而按钮/次数/价格等是同层散落的小图层，没有包在每行 container 里。find_groups 只认 container，
+    这里按「同基名 + 同尺寸 + 同 x + 等距 y」找行锚点，再把第 1 行覆盖范围内的散层收进模板。"""
+    cands = [n for n in nodes if n.get("type") in ("unknown", "image", "container")
+             and (n.get("width") or 0) >= 200 and (n.get("height") or 0) >= 80]
+    by = defaultdict(list)
+    for n in cands:
+        by[(norm_base(n.get("name", "")), num(n.get("width", 0)), num(n.get("height", 0)))].append(n)
+    out = []
+    for (base, w, h), mem in by.items():
+        if len(mem) < 3:
+            continue
+        ms = sorted(mem, key=lambda n: (n.get("y", 0), n.get("x", 0)))
+        xs = [extent(n)[0] for n in ms]
+        ys = [extent(n)[1] for n in ms]
+        if max(xs) - min(xs) > 10:
+            continue
+        diffs = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)]
+        pitch = sum(diffs) / len(diffs)
+        if pitch <= h + 2 or any(abs(d - pitch) > max(3, pitch * 0.08) for d in diffs):
+            continue
+        x0, y0 = xs[0], ys[0]
+        centers = [y + h / 2.0 for y in ys]
+        companions = [[] for _ in ms]
+        for n in nodes:
+            if id(n) in {id(m) for m in ms}:
+                continue
+            cx = (n.get("x", 0) or 0) + (n.get("width", 0) or 0) / 2.0
+            cy = (n.get("y", 0) or 0) + (n.get("height", 0) or 0) / 2.0
+            if not (x0 - 40 <= cx <= x0 + w + 40):
+                continue
+            i = min(range(len(centers)), key=lambda z: abs(cy - centers[z]))
+            if abs(cy - centers[i]) <= h / 2.0 + 12:
+                companions[i].append(n)
+        members = list(ms) + [n for cs in companions for n in cs]
+        out.append({"base": base, "rows": ms, "template": ms[0],
+                    "template_companions": companions[0], "members": members,
+                    "w": w, "h": h, "pitch": pitch, "done": False})
+    return out
+
+
+def make_flat_list(f, ox, oy, used, stats, ctx, parent=None):
+    """把 find_flat_rows 的结果生成 List：itemRender 用第 1 行的图标/底条/按钮/文本，
+    repeatY = 行数、spaceY = 行距 - 行高（与工程 LimitGiftView.giftList 的 spaceY=7 同写法）。"""
+    rows = f["rows"]
+    tpl, comps = f["template"], f["template_companions"]
+    w, h, pitch = f["w"], f["h"], f["pitch"]
+    x, y = extent(tpl)[0], extent(tpl)[1]
+    item_parent = {"name": "List", "w": num(w), "h": num(h)}
+    kids = []
+    if tpl.get("type") == "container":
+        kids += convert_children(tpl.get("children", []), x, y, stats, ctx, item_parent)
+    else:
+        c = make_node(tpl, x, y, used, stats, ctx, item_parent)
+        if c:
+            kids.append(c)
+    for comp in comps:
+        c = make_node(comp, x, y, used, stats, ctx, item_parent)
+        if c:
+            kids.append(c)
+    item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
+                                     "width": num(w), "height": num(h)}, "children": kids}
+    totalH = pitch * (len(rows) - 1) + h
+    props = {"name": dedup(used, "rowList"), "x": num(x - ox), "y": num(y - oy),
+             "width": num(w), "height": num(totalH),
+             "repeatX": 1, "repeatY": len(rows), "spaceX": 0, "spaceY": num(pitch - h),
+             "scrollType": 2, "_comp": ITEM_LIST_COMP}
+    stats["lists"].append("%s %s r1x%d %dx%d" % (props["name"], f["base"] or "(num)", len(rows), num(w), num(totalH)))
+    return {"type": "List", "props": props, "children": [item]}
+
+
 def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     nodes = [n for n in raw_nodes if n.get("visible", True)]
     groups = find_groups(nodes)
     gid = {}
+    consumed = set()
     for g in groups:
         for m in g["members"]:
             gid[id(m)] = g
+            consumed.add(id(m))
+    # 平铺散层列表：在常规 container 分组之外再识别一轮
+    flat = find_flat_rows([n for n in nodes if id(n) not in consumed])
+    fid = {}
+    for f in flat:
+        for m in f["members"]:
+            fid[id(m)] = f
     used = set()
     out = []
     for n in reversed(nodes):
@@ -464,10 +544,19 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
             node = make_list(g, ox, oy, used, stats, ctx, parent)
             if node:
                 out.append(node)
-        else:
-            node = make_node(n, ox, oy, used, stats, ctx, parent)
+            continue
+        f = fid.get(id(n))
+        if f is not None:
+            if f["done"]:
+                continue
+            f["done"] = True
+            node = make_flat_list(f, ox, oy, used, stats, ctx, parent)
             if node:
                 out.append(node)
+            continue
+        node = make_node(n, ox, oy, used, stats, ctx, parent)
+        if node:
+            out.append(node)
     return out
 
 
@@ -609,6 +698,21 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                 props["sizeGrid"] = ctx.grid_db[base]
                 stats["grid"] += 1
         stats["image"] += 1
+        # btn_ 开头的切图按工程写法生成 Button；stateNum 由切图自然高/节点高推断（如 btn_com_mzmy 190x124 -> 2 态）
+        if base.startswith("btn_") and w >= 40 and h >= 30:
+            nat = ctx.atlas.natural_size(skin)
+            sn = 1
+            if nat and h > 0:
+                ratio = nat[1] / float(h)
+                if abs(ratio - 2) < 0.25:
+                    sn = 2
+                elif abs(ratio - 3) < 0.25:
+                    sn = 3
+            props.update({"stateNum": sn, "label": "", "labelSize": 24,
+                          "labelColors": "#56596b,#56596b,#56596b",
+                          "labelAlign": "center", "labelVAlign": "middle"})
+            stats["button"] = stats.get("button", 0) + 1
+            return {"type": "Button", "props": props}
         return {"type": "Image", "props": props}
 
     if t == "container":
@@ -738,13 +842,13 @@ def main():
             print("  ! 画板 %r -> 文件名 %r 非纯英文，建议用 --names 指定" % (a["name"], v))
 
     out, missing = [], []
-    total = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
             print("!! no nodes for artboard %r" % a["name"])
             continue
-        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "grid": 0, "wrap": 0}
+        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "grid": 0, "wrap": 0}
         kids = convert_children(nodes, 0, 0, stats, ctx)
         stats["list"] = len(stats["lists"])
         aw, ah = a.get("width") or 720, a.get("height") or 1280
@@ -758,7 +862,7 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        for k in ("image", "label", "box", "list", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
+        for k in ("image", "label", "box", "list", "button", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
             total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors") else stats[k]
         total["skip"] += len(stats["skip"])
         for s in stats["skip"]:
@@ -850,8 +954,8 @@ def main():
         if conf:
             print("   （其中 %d 个是设计稿导出的整屏/拼合截图位图，不是切图，向美术确认底图即可：%s）" % (len(conf), "、".join(conf)))
 
-    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
-        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["grid"], total["fuzzy"],
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["grid"], total["fuzzy"],
         total["found"], total["alias"], total["colors"], total["skip"]))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)

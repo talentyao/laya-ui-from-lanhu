@@ -78,9 +78,9 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 
 - **画板识别**（`lanhu_api.py`，移植自 lanhu-mcp 的 `raw.ts` 并增强）：设计稿常见三种组织（可混用）——① 多画板：`board.visible` 下是若干 ~720×1280 的 `layerSection/groupLayer/group`，每个是一屏（宽度接受 650~920，被溢出撑大的 803 宽画板组仍算一屏，建屏时规范为 720×1280）；② 散件平铺：整块 board 就是一屏，图层直接挂在 `board.visible` 下（如 签到福利01、限时礼包）。没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板（名字取 design 名，origin 0,0）；③ 多屏排版里某屏没有画板组而是散件：顶层出现整屏大小（≥650×1200）且中心不在任何画板组内的位图 → 补一屏「散件屏@<x>(<位图名>)」。其余挂在 board 顶层的浮层（弹窗/按钮/整屏位图，如邮件的 `组 250`/`btn_com_huangs`/`img_com_kls`）按「中心点到画板矩形的曼哈顿距离 ≤160px」归属到最近一屏，并保持 z 序叠在画板组上方。坐标方言 `bounds > flat > _orgBounds`。PS 位图层（`pixels:true`）打 `pixel` 标记。
 - **坐标**：raw 节点是画板内绝对坐标；Image/Box/List 取左上角，Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 取其子节点递归包围盒；子节点相对父。
-- **类型**：`text` → Label；`container` → Box；`image/unknown/shape` → 名字清洗后查 `assets/atlas/**` 命中 → Image；否则查素材搜索目录（见下）；都没有进缺失清单。
+- **类型**：`text` → Label；`container` → Box；`image/unknown/shape` → 名字清洗后查 `assets/atlas/**` 命中 → Image；**切图名 `btn_` 开头且尺寸 ≥40×30 的生成 `Button`**（`stateNum` 按切图自然高 ÷ 节点高推断：≈2 → 2 态、≈3 → 3 态，如 `btn_com_mzmy` 190×124 放 176×62 → 2 态；`btn_com_huangs` 200×73 → 1 态，统计 `button=N`）；否则查素材搜索目录（见下）；都没有进缺失清单。
 - **顺序**：Sketch 从上到下 → `.lh` children 逆序（下层在前）。
-- **List**：兄弟容器去掉尾数字后同名 ≥2 且排列规则（纵向等高/等距/左对齐，或网格等高数列距均匀）→ `List`（`scrollType:2`、`repeatX/Y`、`spaceX/Y`、挂 `ItemListRenderHandler.ts`），首行为 `itemRender` 模板；不规则布局保持静态 Box，不硬凑。
+- **List**：两种来源——① 兄弟容器（同名去尾数字）≥2、子节点数相近且排列规则（纵向等高/等距/左对齐，或网格等高数列距均匀）→ `List`；② **平铺散层等距行**（设计稿把每行压成一张 ~550×153 位图、按钮/次数/价格等散落在同层）：同基名+同尺寸+同 x+等距 y 且 ≥3 行 → 以第 1 行内容建 `itemRender`（container 取子节点，位图取自身，并把覆盖范围内 ±12px 的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`（如限时购 `rowList r1x5 550x793 spaceY=7`，对应工程 `LimitGiftView.giftList repeat(1,6) spaceY=7`）；`scrollType:2`、挂 `ItemListRenderHandler.ts`。不规则布局保持静态 Box，不硬凑。
 - **文本**：字号取 raw `textStyle.size`，颜色取 raw `textStyle.color`（缺省 24 / `#ffffff`）；单行 `fitContent=yes`、中心锚点；含换行或文本框明显高于一行 → `wordWrap:True + fitContent:height + align:left`（段落按宽度折行）。
 - **切图名规范化**：清掉尾空格、` 拷贝 N`、`*NN%`、全角/半角括号缩放描述 `（缩放90）/(缩放90%)`；模糊兜底：去 `缩放NN/透明度到NN%/选中/改色` 描述后缀、去尾数字 ⇒ `img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；`img_llbk_dz1` 这类 atlas 只有 `dz4` 的不会误配。
 - **缺失图片搜索与补图**：atlas 找不到时，按名（精确→模糊）在 `asset_search`（递归扫 `.png/.jpg/.jpeg/.webp`，同名优先取 `切片库 > 通用 > 按钮 > 图标 > …`）里找；命中且 `copy_found` 开启 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名目录>/<文件名>`，直接生成 Image；命中但未开补图 → 清单「素材库」列标 ✅ 路径；**两边都没有且属「缺素材/位图 / 疑似漏切图 / 整屏拼合位图 / 拼合截图位图」→ 清单顶部「⚠️ 需要补图」+ 控制台 `!! 提醒` 列出名字**（其中整屏/拼合截图位图单独归为「需向美术确认底图」）。图层名里手滑打的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt__xbt3` → 命中 `atlas/friendjb/img_jbxt_xbt3.png`，统计 `fuzzy=N`，via=`exact-norm`）。
@@ -97,11 +97,11 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/pipeline.py "<蓝湖URL>" 
 - 打开（或直接把路径给用户）`<work>/check_sheet.png`：左设计稿、右离线渲染，肉眼核对错位/缺图/折行。
 - 缺切图：`specs.missing.md` 分类——「缺素材/位图」（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、「疑似漏切图」（`img_/btn_/bg_/icon_…` 前缀但 atlas 没有）、「整屏拼合位图 / 拼合截图位图」（720×1280 默认名位图或已登记的区块截图：已把文字/头像烤进图，不是切图）、「预制体占位」（公共预制体/IconItem 等整格截图）、「动态/预制体」（道具/头像 id）、「动态/非规范 / 空图层 / 空容器」；「素材库」列 ✅ 表示素材目录里有（已导入或可用 `--copy-found` 导入）。顶部「⚠️ 需要补图」分两组：**① 缺图，要美术补切图**（缺素材/位图、疑似漏切图）、**② 设计稿给的是整屏/拼合截图位图，需向美术确认底图**。
 - **必须转告用户的提醒**：`to_specs` 控制台会打印 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录 UI 都找不到，需要向美术补图/确认：…`（并注明其中哪几个是整屏/拼合截图位图）；汇报时把这份名单原样（或按重要度）给用户，不要省略。
-- 汇报用表格：文件、节点数（img/lbl/box/list/grid/fuzzy/skip）、VALID、缺图 top 项、已知差异（如 raw 里没有的浮层——蓝湖 Sketch JSON 未导出时 preview 有但生成没有，不是 bug）。
+- 汇报用表格：文件、节点数（img/lbl/box/list/button/grid/fuzzy/skip）、VALID、缺图 top 项、已知差异（如 raw 里没有的浮层——蓝湖 Sketch JSON 未导出时 preview 有但生成没有，不是 bug）。
 
 ## 已知限制（遇到如实说，不要硬编）
 
-- 按钮/公共 prefab（`CommonDialogView`/`IconItem`/`PanelProgressBar`/`HomeHeadResourceView` 等）暂不自动装配，按钮先按 Image 还原外观；点击事件、Tab 选中态、红点等交互逻辑不在范围内。
+- `btn_` 切图已生成 `Button`（含 `stateNum`），但 `Button.ts`/`Reddot.ts` 脚本组件不自动挂；公共 prefab（`CommonDialogView`/`IconItem`/`PanelProgressBar`/`HomeHeadResourceView`/`CommonTopResItem` 等）仍不自动装配，只按 Image 还原外观或标为预制体占位；List 的 itemRender 内联在当前 `.lh`（标准答案常拆成 `XxxItem.lh` 预制体），点击事件、Tab 选中态、红点等交互逻辑不在范围内。
 - 全屏背景默认按节点 bbox 拉伸；若切图比设计稿窄（留白）或需 `y=-160` 偏移，用 `--bg-color` 补底色或手工把该 Image 的 `y/width/height` 写进 `rules/bg_rules.json`（`{切图名:{y,w,h}}`，该 Image 以自然尺寸摆放）。
 - 设计稿里 `raw` 未导出的图层（蓝图/组件内部层）无法生成，只能靠 preview 对比发现。
 - 补图只做按名查找+拷贝，不生成/不切图；素材目录也没有的（如 `img_gg_bjtu`/`bg_com_mb` 这类新版整屏背景、`图层 919`/`图层 573`/`图层 80` 这类整屏拼合位图）只能靠美术重新出图或设计稿切片，会在清单里提醒；生成时这些层被跳过，界面由组件/预制体拼装，整屏背景目前只能沿用工程里旧版切图。

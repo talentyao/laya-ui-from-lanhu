@@ -377,6 +377,46 @@ class TestToSpecs(unittest.TestCase):
         self.assertIn("alias=1", out)
         self.assertIn("fuzzy=1", out)
 
+    def test_flat_rows_to_list_and_buttons(self):
+        # 平铺散层等距行（3 张同尺寸行位图 + 按钮/文本散层）-> List r1x3 spaceY=7，按钮 btn_* -> Button(stateNum 按切图高度推断)
+        from PIL import Image
+        com = os.path.join(self.proj, "assets", "atlas", "common")
+        Image.new("RGBA", (550, 153), (1, 2, 3, 255)).save(os.path.join(com, "img_row.png"))
+        Image.new("RGBA", (200, 73), (1, 2, 3, 255)).save(os.path.join(com, "btn_com_huangs.png"))
+        Image.new("RGBA", (190, 124), (1, 2, 3, 255)).save(os.path.join(com, "btn_two.png"))
+        rows = []
+        for i, y in enumerate((338, 498, 658)):
+            rows.append({"name": "img_row 拷贝 %d" % (i + 1), "type": "unknown", "x": 152, "y": y,
+                         "width": 550, "height": 153, "visible": True})
+        rows.append({"name": "btn_com_huangs", "type": "unknown", "x": 531, "y": 413, "width": 160, "height": 57, "visible": True})
+        rows.append({"name": "btn_two", "type": "unknown", "x": 100, "y": 900, "width": 176, "height": 62, "visible": True})
+        rows.append(_rnode(_text("30元", 584, 440, 55, 24, "30元", 24, {"r": 255, "g": 255, "b": 255})))
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 6}],
+            "nodes": {"主界面": rows},
+        }
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        lists = [k for k in kids if k["type"] == "List"]
+        self.assertEqual(len(lists), 1, out)
+        lp = lists[0]["props"]
+        self.assertEqual((lp["x"], lp["y"], lp["width"]), (152, 338, 550))
+        self.assertEqual((lp["repeatX"], lp["repeatY"], lp["spaceY"]), (1, 3, 7))
+        item = lists[0]["children"][0]
+        self.assertEqual(item["props"]["name"], "itemRender")
+        names = [c["props"]["name"] for c in item["children"]]
+        self.assertIn("img_row", names)                 # 模板用第 1 行
+        self.assertIn("btn_com_huangs", names)          # 同行按钮收进模板
+        b1 = [c for c in item["children"] if c["props"]["name"] == "btn_com_huangs"][0]
+        self.assertEqual((b1["type"], b1["props"]["stateNum"]), ("Button", 1))
+        b2 = [k for k in kids if k["props"]["name"] == "btn_two"][0]
+        self.assertEqual((b2["type"], b2["props"]["stateNum"]), ("Button", 2))   # 190x124 两态切图
+        self.assertIn("button=2", out)
+
     def test_view_names_trailing_space(self):
         # 画板名带尾空格（蓝湖常见）：--names 映射仍能命中
         arts = [{"name": "每月限购 "}, {"name": "每周限购"}]
