@@ -187,7 +187,11 @@ class TestFuzzy(unittest.TestCase):
         self.assertEqual(cm({"name": "img_not_exist", "w": 50, "h": 50, "type": "unknown"}), "疑似漏切图")
         self.assertEqual(cm({"name": "img_jbxt__xbt3", "w": 586, "h": 39, "type": "shape"}), "疑似漏切图")
         self.assertEqual(cm({"name": "椭圆", "w": 78, "h": 78, "type": "shape"}), "动态/非规范")
-        self.assertEqual(cm({"name": "i340051", "w": 72, "h": 78, "type": "unknown"}), "动态/非规范")
+        self.assertEqual(cm({"name": "i340051", "w": 72, "h": 78, "type": "unknown"}), "动态/预制体")
+        self.assertEqual(cm({"name": "head_i1000_1", "w": 92, "h": 92, "type": "unknown"}), "动态/预制体")
+        self.assertEqual(cm({"name": "顶部", "w": 693, "h": 124, "type": "unknown", "pixel": True}), "预制体占位")
+        self.assertEqual(cm({"name": "微信关闭", "w": 160, "h": 60, "type": "unknown", "parent": "顶部", "parent_w": 693, "parent_h": 124}), "预制体占位")
+        self.assertEqual(cm({"name": "图层_47", "w": 0, "h": 0, "type": "unknown", "pixel": True}), "空图层")
         self.assertEqual(cm({"name": "组", "type": "emptyContainer"}), "空容器")
 
 
@@ -298,6 +302,47 @@ class TestToSpecs(unittest.TestCase):
         self.assertIn("图层 80", md)
         self.assertIn("❌ 无", md)
         self.assertIn("img_never", out)                                        # 控制台提醒
+
+    def test_alias_and_solid_color(self):
+        # 设计稿乱名层：底/返回按钮/组 266 按「名字+尺寸」认到工程已有切图；纯色块生成为 Box bgColor（现有 RankView 就是 #e1eef5）
+        from PIL import Image
+        atlas = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(os.path.join(self.proj, "assets", "atlas", "rank"), exist_ok=True)
+        Image.new("RGBA", (39, 107), (1, 2, 3, 255)).save(os.path.join(atlas, "img_com_yqqhd.png"))
+        Image.new("RGBA", (78, 52), (1, 2, 3, 255)).save(os.path.join(atlas, "btn_com_fh.png"))
+        Image.new("RGBA", (288, 89), (1, 2, 3, 255)).save(os.path.join(self.proj, "assets", "atlas", "rank", "img_phb_mq01b.png"))
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 4}],
+            "nodes": {"主界面": [
+                _rnode(_img("底", 0, 1173, 720, 107)),
+                _rnode(_img("返回按钮 拷贝", 19, 1205, 78, 52)),
+                _rnode(_img("组 266 拷贝", 232, 406, 288, 89)),
+                {"name": "纯色：e1eef5", "type": "unknown", "x": 0, "y": 523, "width": 720, "height": 520,
+                 "visible": True, "pixel": True},
+                # 名对尺寸不对：不能套别名
+                _rnode(_img("底", 10, 10, 200, 50)),
+            ]},
+        }
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
+        kids = specs[0]["tree"]["children"]
+        by = {k["props"]["name"]: k for k in kids}
+        self.assertEqual(by["底"]["type"], "Image")
+        self.assertIn(by["底"]["props"]["skin"], ("atlas/common/img_com_yqqhd.png",))
+        self.assertEqual(by["返回按钮"]["props"]["skin"], "atlas/common/btn_com_fh.png")
+        self.assertEqual(by["组_266"]["props"]["skin"], "atlas/rank/img_phb_mq01b.png")
+        colbox = [k for k in kids if k["type"] == "Box" and k["props"].get("bgColor") == "#e1eef5"]
+        self.assertEqual(len(colbox), 1)
+        self.assertEqual((colbox[0]["props"]["width"], colbox[0]["props"]["height"]), (720, 520))
+        # 尺寸不符的「底」仍按模糊/缺失处理，不能误配
+        miss = json.load(open(os.path.join(self.work, "specs.missing.json"), encoding="utf-8"))
+        self.assertTrue(any(m["name"] == "底" and m.get("w") == 200 for m in miss))
+        self.assertIn("alias=3", out)
+        self.assertIn("color=1", out)
 
     def test_multi_artboard_name_rejected(self):
         raw = dict(self.raw)

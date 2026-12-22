@@ -60,19 +60,80 @@ BG_RULES = {}          # 由项目 rules/bg_rules.json 提供（可选）
 MISSING_PREFIX = re.compile(r"^(img_|btn_|bg_|icon_|title_|progress_|mg_|pic_|tab_|bar_|mask_|frame_|box_|txt_|lab_)")
 # 设计稿里 PS 位图层的默认名（中文名/未标题/纯色块/形状等），不在 atlas 里通常是「素材还没出」
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-DEFAULT_NAME_RE = re.compile(r"^(图层|未标题|纯色|形状|椭圆|矩形|路径|编组|组|矩形\s*\d|Rectangle|Ellipse|Layer)")
+DEFAULT_NAME_RE = re.compile(r"^(图层|未标题|纯色|形状|椭圆|矩形|路径|编组|组|Rectangle|Ellipse|Layer)")
+SOLID_RE = re.compile(r"^纯色[：:]\s*#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+# 需要向用户/美术提醒的缺失类别（其余是预制体/动态数据/矢量形状等占位，不当作缺切图）
+ACTIONABLE = ("缺素材/位图", "疑似漏切图")
+MISSING_ORDER = {"缺素材/位图": 0, "疑似漏切图": 1, "预制体占位": 2, "动态/预制体": 3, "动态/非规范": 4, "空图层": 5, "空容器": 6}
 
 
-def classify_missing(item):
-    """缺失清单三分类: 缺素材/位图 | 疑似漏切图 | 动态/非规范。"""
+def load_alias(rules_dir):
+    """乱名/占位层 -> 工程已有切图/预制体/动态资源的对应表（rules/name_alias.json）。"""
+    p = os.path.join(rules_dir, "name_alias.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f)
+            d.setdefault("by_name_size", [])
+            d.setdefault("prefab_containers", [])
+            d.setdefault("dynamic", [])
+            return d
+        except Exception:
+            pass
+    return {"by_name_size": [], "prefab_containers": [], "dynamic": []}
+
+
+ALIAS_CFG = load_alias(os.path.join(SKILL_DIR, "rules"))
+
+
+def _name_eq(a, b):
+    a, b = str(a or "").strip(), str(b or "").strip()
+    if not a or not b:
+        return False
+    return a == b or clean_name(a) == clean_name(b)
+
+
+def alias_lookup(nm, w, h, tol=3):
+    """按「图层名 + 尺寸」找已知别名（只认尺寸也对得上的，避免同名不同图误配）。"""
+    for r in ALIAS_CFG.get("by_name_size", []):
+        if _name_eq(nm, r.get("name")) and abs((w or 0) - r.get("w", -99)) <= tol and abs((h or 0) - r.get("h", -99)) <= tol:
+            return r
+    return None
+
+
+def classify_missing(item, cfg=None):
+    """缺失图层分类。
+
+    需处理(要提醒用户/美术): 缺素材/位图 | 疑似漏切图
+    不用处理(占位/运行时生成): 预制体占位 | 动态/预制体 | 动态/非规范 | 空图层 | 空容器
+    """
+    cfg = cfg if cfg is not None else ALIAS_CFG
     nm = str(item.get("name") or "")
     t = item.get("type") or ""
+    w, h = item.get("w", 0) or 0, item.get("h", 0) or 0
     if t == "emptyContainer":
         return "空容器"
+    if w <= 0 or h <= 0:
+        return "空图层"
+    # 1) 公共预制体容器本身，或它的子节点（如 顶部 = HomeHeadResourceView）
+    for pc in cfg.get("prefab_containers", []):
+        if _name_eq(nm, pc.get("name")) and abs(w - pc.get("w", -99)) <= 3 and abs(h - pc.get("h", -99)) <= 3:
+            return "预制体占位"
+        if item.get("parent") and _name_eq(item.get("parent"), pc.get("name")) \
+                and abs((item.get("parent_w") or 0) - pc.get("w", -99)) <= 3 and abs((item.get("parent_h") or 0) - pc.get("h", -99)) <= 3:
+            return "预制体占位"
+        for a in item.get("anc") or []:
+            if isinstance(a, list) and len(a) >= 3 and _name_eq(a[0], pc.get("name")) \
+                    and abs((a[1] or 0) - pc.get("w", -99)) <= 3 and abs((a[2] or 0) - pc.get("h", -99)) <= 3:
+                return "预制体占位"
+    # 2) 动态 id 命名的节点（道具图标 iNNNN、头像 head_iNN）
+    flat = nm.replace(" ", "")
+    for dy in cfg.get("dynamic", []):
+        if re.search(dy.get("pattern", "^$"), flat):
+            return "动态/预制体"
     if item.get("pixel"):
         return "缺素材/位图"
     if t in ("unknown", "shape", "image"):
-        w, h = item.get("w", 0) or 0, item.get("h", 0) or 0
         if w >= 100 and h >= 100 and not MISSING_PREFIX.match(nm) and (CJK_RE.search(nm) or DEFAULT_NAME_RE.match(nm)):
             return "缺素材/位图"
         if MISSING_PREFIX.match(nm):
@@ -341,7 +402,16 @@ class Ctx:
         return self.found_dir.rstrip("/") + "/" + os.path.basename(src)
 
 
-def convert_children(raw_nodes, ox, oy, stats, ctx):
+def _parent_info(parent):
+    if not parent:
+        return {}
+    d = {"parent": parent.get("name"), "parent_w": parent.get("w"), "parent_h": parent.get("h")}
+    if parent.get("anc"):
+        d["anc"] = parent["anc"]
+    return d
+
+
+def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     nodes = [n for n in raw_nodes if n.get("visible", True)]
     groups = find_groups(nodes)
     gid = {}
@@ -356,17 +426,17 @@ def convert_children(raw_nodes, ox, oy, stats, ctx):
             if g["done"]:
                 continue
             g["done"] = True
-            node = make_list(g, ox, oy, used, stats, ctx)
+            node = make_list(g, ox, oy, used, stats, ctx, parent)
             if node:
                 out.append(node)
         else:
-            node = make_node(n, ox, oy, used, stats, ctx)
+            node = make_node(n, ox, oy, used, stats, ctx, parent)
             if node:
                 out.append(node)
     return out
 
 
-def make_list(g, ox, oy, used, stats, ctx):
+def make_list(g, ox, oy, used, stats, ctx, parent=None):
     rows = g["rows"]
     nrows = len(rows)
     cols = max(len(r["items"]) for r in rows)
@@ -395,7 +465,8 @@ def make_list(g, ox, oy, used, stats, ctx):
         kind = "gridList"
     x, y = tb[0], tb[1]
     nm = dedup(used, kind)
-    item_kids = convert_children(tpl.get("children", []), x, y, stats, ctx)
+    item_kids = convert_children(tpl.get("children", []), x, y, stats, ctx,
+                                 {"name": "List", "w": num(itemW), "h": num(itemH)})
     item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
                                      "width": num(itemW), "height": num(itemH)}, "children": item_kids}
     props = {"name": nm, "x": num(x - ox), "y": num(y - oy),
@@ -406,8 +477,22 @@ def make_list(g, ox, oy, used, stats, ctx):
     return {"type": "List", "props": props, "children": [item]}
 
 
-def make_node(n, ox, oy, used, stats, ctx):
+def make_node(n, ox, oy, used, stats, ctx, parent=None):
     t = n.get("type")
+    raw_nm = str(n.get("name") or "")
+    # 纯色块图层（如 排行榜的「纯色：e1eef5」720x520）：工程现有实现就是 Box bgColor，不是切图
+    mcol = SOLID_RE.match(raw_nm.strip())
+    if mcol and t in ("unknown", "shape", "image", "container"):
+        c = mcol.group(1).lower()
+        if len(c) == 3:
+            c = "".join(ch * 2 for ch in c)
+        props = {"name": dedup(used, clean_name(raw_nm) or "colorBox"),
+                 "x": num(n.get("x", 0) - ox), "y": num(n.get("y", 0) - oy),
+                 "width": num(n.get("width", 0)), "height": num(n.get("height", 0)),
+                 "bgColor": "#" + c}
+        stats["box"] += 1
+        stats.setdefault("colors", []).append("%s -> #%s" % (raw_nm.strip(), c))
+        return {"type": "Box", "props": props}
     if t == "text":
         ts = n.get("textStyle") or {}
         txt = (ts.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -440,7 +525,18 @@ def make_node(n, ox, oy, used, stats, ctx):
 
     if t in ("unknown", "shape", "image"):
         nm0 = clean_name(n.get("name", ""))
+        w, h = num(n.get("width", 0)), num(n.get("height", 0))
         skin, via = ctx.atlas.lookup(nm0)
+        # 工程已有切图的乱名/中文名图层（rules/name_alias.json：图层名 + 尺寸都对上才认）
+        if not skin:
+            rule = alias_lookup(nm0, w, h)
+            if rule:
+                stem = os.path.splitext(os.path.basename(rule["skin"]))[0]
+                cands = ctx.atlas.idx.get(stem) or []
+                if rule["skin"] in cands or (not cands and os.path.exists(os.path.join(ctx.atlas.assets, rule["skin"]))):
+                    skin, via = rule["skin"], "alias"
+                elif cands:
+                    skin, via = cands[0], "alias"
         hit, hit_rel = None, None
         if not skin and ctx.search is not None:
             hit = ctx.search.lookup(nm0)
@@ -451,19 +547,20 @@ def make_node(n, ox, oy, used, stats, ctx):
                     if rel:
                         skin, via = rel, "search"
         if not skin:
-            item = {"name": nm0 or n.get("name"), "w": num(n.get("width", 0)),
-                    "h": num(n.get("height", 0)), "type": t}
+            item = {"name": nm0 or n.get("name"), "w": w, "h": h, "type": t}
             if n.get("pixel"):
                 item["pixel"] = True
             if hit_rel:
                 item["found"] = hit_rel
+            item.update(_parent_info(parent))
             stats["skip"].append(item)
             return None
         if via == "fuzzy":
             stats["fuzzy"].append("%s->%s" % (nm0, os.path.splitext(os.path.basename(skin))[0]))
+        elif via == "alias":
+            stats.setdefault("alias", []).append("%s->%s" % (nm0, skin))
         elif via == "search":
             stats["found"].append("%s->%s (来自 %s)" % (nm0, skin, hit_rel))
-        w, h = num(n.get("width", 0)), num(n.get("height", 0))
         props = {"name": dedup(used, nm0 or "img"),
                  "x": num(n.get("x", 0) - ox), "y": num(n.get("y", 0) - oy),
                  "width": w, "height": h, "skin": skin, "color": "#ffffff"}
@@ -481,18 +578,24 @@ def make_node(n, ox, oy, used, stats, ctx):
 
     if t == "container":
         b = extent(n)
-        kids = convert_children(n.get("children", []), b[0], b[1], stats, ctx)
         nm0 = clean_name(n.get("name", "")) or "box"
+        bw, bh = num(b[2] - b[0]), num(b[3] - b[1])
+        anc = list((parent or {}).get("anc") or []) + [[nm0, bw, bh]]
+        kids = convert_children(n.get("children", []), b[0], b[1], stats, ctx, {"name": nm0, "w": bw, "h": bh, "anc": anc})
         if not kids:
-            stats["skip"].append({"name": nm0, "type": "emptyContainer"})
+            it = {"name": nm0, "type": "emptyContainer"}
+            it.update(_parent_info(parent))
+            stats["skip"].append(it)
             return None
         props = {"name": dedup(used, nm0),
                  "x": num(b[0] - ox), "y": num(b[1] - oy),
-                 "width": num(b[2] - b[0]), "height": num(b[3] - b[1])}
+                 "width": bw, "height": bh}
         stats["box"] += 1
         return {"type": "Box", "props": props, "children": kids}
 
-    stats["skip"].append({"name": "%s:%s" % (t, n.get("name")), "type": t or "?"})
+    it = {"name": "%s:%s" % (t, n.get("name")), "type": t or "?"}
+    it.update(_parent_info(parent))
+    stats["skip"].append(it)
     return None
 
 
@@ -564,6 +667,8 @@ def main():
     ap.add_argument("--found-dir", default=None,
                     help="导入目录（相对 assets），如 atlas/<UI导出目录名>；默认 atlas/_found")
     args = ap.parse_args()
+    global ALIAS_CFG
+    ALIAS_CFG = load_alias(args.rules)
 
     raw_path = os.path.join(args.raw, "raw-tree.json") if os.path.isdir(args.raw) else args.raw
     raw_dir = os.path.dirname(os.path.abspath(raw_path))
@@ -599,13 +704,13 @@ def main():
             print("  ! 画板 %r -> 文件名 %r 非纯英文，建议用 --names 指定" % (a["name"], v))
 
     out, missing = [], []
-    total = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0}
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
             print("!! no nodes for artboard %r" % a["name"])
             continue
-        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "grid": 0, "wrap": 0}
+        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "grid": 0, "wrap": 0}
         kids = convert_children(nodes, 0, 0, stats, ctx)
         stats["list"] = len(stats["lists"])
         aw, ah = a.get("width") or 720, a.get("height") or 1280
@@ -619,16 +724,17 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        for k in ("image", "label", "box", "list", "grid", "fuzzy", "wrap", "found"):
-            total[k] += len(stats[k]) if k in ("fuzzy", "found") else stats[k]
+        for k in ("image", "label", "box", "list", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
+            total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors") else stats[k]
         total["skip"] += len(stats["skip"])
         for s in stats["skip"]:
             s2 = dict(s)
             s2.update({"artboard": a["name"], "file": unit["file"]})
             missing.append(s2)
-        print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d skip=%2d  %s" % (
+        print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%2d  %s" % (
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
-            stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["skip"]), "; ".join(stats["lists"])[:60]))
+            stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["alias"]), len(stats["colors"]),
+            len(stats["skip"]), "; ".join(stats["lists"])[:60]))
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     mp = os.path.splitext(out_path)[0] + ".missing.json"
@@ -649,10 +755,14 @@ def main():
     lines = ["# atlas 里找不到的图层", "",
              "- **缺素材/位图**: 设计稿里整张的位图（PS 位图层 `pixel:true`，或 >=100x100 的中文/默认名大图），需要美术出图或从设计稿切片",
              "- **疑似漏切图**: 名字符合工程规范前缀（img_/btn_/bg_/...）但 atlas 没有，优先找现有相近切图或补切",
-             "- **动态/非规范**: 九宫格底图纯色块、特效/遮罩、无意义命名等，通常不生成",
-             "- **素材库**列: ✅ = 已从%s 找到（`--copy-found` 时已自动拷入工程 `assets/%s` 并生成 Image）；❌ = 工程 atlas 和素材目录都没有" % (src_note, ctx.found_dir), ""]
-    # 两边都找不到的：给用户醒目提醒
-    both_missing = [s for s in missing if not s.get("found")]
+             "- **预制体占位**: 位于工程公共预制体内（如 `顶部` = `pages/home/HomeHeadResourceView.lh`）或是预制体截图占位，现有实现用预制体生成，不算缺切图",
+             "- **动态/预制体**: 道具/头像 id（`i340051`、`head_i1000_1`）等运行时取图，或动态内容，不生成",
+             "- **动态/非规范 / 空图层 / 空容器**: 矢量形状、0x0 空层、空容器等，忽略",
+             "- **素材库**列: ✅ = 已从%s 找到（`--copy-found` 时已自动拷入工程 `assets/%s` 并生成 Image）；❌ = 工程 atlas 和素材目录都没有" % (src_note, ctx.found_dir),
+             "- 缺图清单只提醒上面 **缺素材/位图** 与 **疑似漏切图** 两类（且两边都没有的）；其余占位/动态层列在下方「不算缺图」里备查", ""]
+    # 两边都找不到 & 属于需处理类别的：给用户醒目提醒
+    both_missing = [s for s in missing if not s.get("found") and classify_missing(s) in ACTIONABLE]
+    ph_item = [s for s in missing if classify_missing(s) not in ACTIONABLE]
     if both_missing:
         u = sorted({norm_display_name(s["name"]) for s in both_missing})
         lines += ["## ⚠️ 需要补图：工程 atlas 和素材搜索目录都没有（%d 层 / %d 个名字）" % (len(both_missing), len(u)), ""]
@@ -662,18 +772,28 @@ def main():
     if search is not None and any(s.get("found") for s in missing):
         lines += ["## ℹ️ 素材目录里有、但没有导入工程（%d 层）" % sum(1 for s in missing if s.get("found")), ""]
         lines += ["- `%s` -> `%s`" % (s["name"], s["found"]) for s in missing if s.get("found")][:60] + [""]
-    lines += ["## 明细", "", "| 图层名 | 尺寸 | 类型 | 次数 | 画板 | 判定 | 素材库 |", "|---|---|---|---|---|---|---|"]
-    order = {"缺素材/位图": 0, "疑似漏切图": 1, "动态/非规范": 2, "空容器": 3}
-    for (nm, w, h, t, px), c in sorted(agg.items(), key=lambda x: (order.get(classify_missing(dict(name=x[0][0], w=x[0][1], h=x[0][2], type=x[0][3], pixel=x[0][4])), 9), -x[1], str(x[0][0]))):
-        it = dict(name=nm, w=w, h=h, type=t, pixel=px)
+    if ph_item:
+        c2 = Counter(classify_missing(s) for s in ph_item)
+        lines += ["## 不算缺图：预制体占位 / 动态数据 / 形状占位（%d 层，已排除在提醒外）" % len(ph_item), ""]
+        for k in sorted(c2, key=lambda z: MISSING_ORDER.get(z, 9)):
+            exs = []
+            for s in ph_item:
+                if classify_missing(s) == k and norm_display_name(s["name"]) not in exs:
+                    exs.append(norm_display_name(s["name"]))
+            lines += ["- **%s**（%d 层）: %s" % (k, c2[k], "、".join("`%s`" % e for e in exs[:12]) + (" …" if len(exs) > 12 else ""))]
+        lines += [""]
+    lines += ["## 明细", "", "| 图层名 | 尺寸 | 类型 | 次数 | 画板 | 父级 | 判定 | 素材库 |", "|---|---|---|---|---|---|---|---|"]
+    for key in sorted(agg, key=lambda x: (MISSING_ORDER.get(classify_missing(ex[x]), 9), -agg[x], str(x[0]))):
+        nm, w, h, t, px = key
+        it = ex[key]
         kind = classify_missing(it)
-        lines.append("| %s | %sx%s | %s%s | %d | %s | %s | %s |" % (
-            norm_display_name(nm), w, h, t, "·位图" if px else "", c, ex[(nm, w, h, t, px)].get("artboard", ""), kind,
-            ("✅ " + ex[(nm, w, h, t, px)]["found"]) if ex[(nm, w, h, t, px)].get("found") else "❌ 无"))
+        lines.append("| %s | %sx%s | %s%s | %d | %s | %s | %s | %s |" % (
+            norm_display_name(nm), w, h, t, "·位图" if px else "", agg[key], it.get("artboard", ""), it.get("parent") or "-", kind,
+            ("✅ " + it["found"]) if it.get("found") else "❌ 无"))
     with open(mdp, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
-    # 控制台提醒：两边都找不到的图片名（去重）
+    # 控制台提醒：两边都找不到 & 需处理的图片名（去重）
     if both_missing:
         names = []
         for s in both_missing:
@@ -685,11 +805,12 @@ def main():
         for i in range(0, len(names), 6):
             print("   " + "  ".join(names[i:i + 6]))
 
-    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d grid=%d fuzzy=%d found=%d skip=%d" % (
-        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["grid"], total["fuzzy"], total["found"], total["skip"]))
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["grid"], total["fuzzy"],
+        total["found"], total["alias"], total["colors"], total["skip"]))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)
-    extra = "  " + " ".join("%s=%d" % (k, cats[k]) for k in sorted(cats, key=lambda z: -cats[z])) if missing else ""
+    extra = "  " + " ".join("%s=%d" % (k, cats[k]) for k in sorted(cats, key=lambda z: (MISSING_ORDER.get(z, 9), -cats[z]))) if missing else ""
     print("missing:", mp, "(%d 层 / %d 种)%s" % (len(missing), len(agg), extra))
 
 

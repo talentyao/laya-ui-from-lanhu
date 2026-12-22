@@ -19,7 +19,7 @@
 - **直连蓝湖 API**：只复用 `~/.lanhu-mcp/cookie.json` 登录态，不依赖 MCP 工具是否已注册到当前会话；`tid/pid/image_id` 链接和 `detailDetach` 的 `child=` 链接都支持。
 - **三种排版 + 浮层都能识别**：多画板（`board.visible` 下多个 720×1280 画板组，被溢出撑到 803 宽也算一屏）、散件平铺（整块 board 就是一屏，如签到福利/限时礼包）、散件屏（多屏里某屏没有画板组，靠整屏位图定界，自动补「散件屏@x(位图名)」）；挂在 board 顶层的共享浮层（弹窗/按钮/整屏位图）按距离归属到最近一屏并保持 z 序；坐标方言 `bounds > flat > _orgBounds`。
 - **用户配置（启用时收集一次）**：项目路径、UI 导出目录名、缺失图片搜索路径存 `~/.laya-ui-from-lanhu/config.json`；`.lh` 统一落 `assets/pages/<导出目录名>`。
-- **缺失图片自动补齐 + 缺图提醒**：工程 atlas 没有的切图，按名到美术资源目录（如 `D:\art\ui_export`）递归查找，命中就拷到 `assets/atlas/<与导出目录同名>/` 并直接生成 Image；**两边都找不到的名字会在 `specs.missing.md` 顶部「⚠️ 需要补图」和控制台 `!! 提醒` 里列出**。
+- **缺失图片自动补齐 + 缺图提醒**：工程 atlas 没有的切图，先按「图层名+尺寸」查 `rules/name_alias.json` 认到工程已有切图/预制体/纯色块（`底`/`返回按钮`/`组 266`/`顶部` 等），再按名到美术资源目录递归查找，命中就拷到 `assets/atlas/<与导出目录同名>/` 并直接生成 Image；**真正两边都没有的（缺素材/位图、疑似漏切图）才会进 `specs.missing.md` 顶部「⚠️ 需要补图」和控制台 `!! 提醒`**，预制体/动态道具头像/形状等占位单独归入「不算缺图」。
 - **切图名模糊归一化**：`img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；只去描述后缀/尾数字且 atlas 必须真有该文件（不同款式 `dz1` 不会误配到 `dz4`）。
 - **九宫格经验库**：`rules/grid_db.json` 收录 301 种切图的真实 `sizeGrid`（从 1000+ 已实现 `.lh` 统计），仅当切图被拉伸/压缩时自动套用。
 - **重复行/网格 → `List`**：规则排列的兄弟容器自动生成 `List`（`scrollType:2`、`repeatX/Y`、`spaceX/Y`、内联 `itemRender`、挂 `ItemListRenderHandler.ts`），不规则布局保持静态。
@@ -131,7 +131,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 素材搜索导入与提醒 / 用户配置，共 21 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 素材搜索导入与提醒 / 用户配置，共 22 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测、文本文件 LF 检查、常见密钥模式扫描。
@@ -152,6 +152,7 @@ scripts/
   render_check.py            .lh 离线渲染 vs design preview
 rules/
   grid_db.json               301 种切图九宫格经验值
+  name_alias.json            乱名/占位层 ↔ 工程已有切图/预制体/动态资源（底/返回按钮/组 266/顶部/道具头像 id 等）
   bootstrap.json             可选：内网 lanhu-mcp fork 地址
 vendor/lanhu-mcp/            蓝湖 MCP fork 源码（自动安装用）
 tests/

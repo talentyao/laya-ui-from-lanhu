@@ -1,0 +1,45 @@
+{
+ "_doc": "设计稿乱名/占位层 与 工程已有切图/预制体/动态资源 的对应关系（来自与工程已实现 .lh 的比对）。由 to_specs.py 读取。",
+ "by_name_size": [
+  {
+   "name": "底",
+   "w": 720,
+   "h": 107,
+   "skin": "atlas/common/img_com_yqqhd.png",
+   "why": "底栏底图：切图名 img_com_yqqhd（自然尺寸 39x107，九宫格横向拉伸），现有 RankView/RankAloneView 等 34 个 .lh 都这样用"
+  },
+  {
+   "name": "返回按钮",
+   "w": 78,
+   "h": 52,
+   "skin": "atlas/common/btn_com_fh.png",
+   "why": "通用返回按钮：与 atlas/common/btn_com_fh.png 尺寸一致（78x52），设计稿图层被命名成中文"
+  },
+  {
+   "name": "组 266",
+   "w": 288,
+   "h": 89,
+   "skin": "atlas/rank/img_phb_mq01b.png",
+   "why": "排行榜第一名名牌底：与 atlas/rank/img_phb_mq01b.png 尺寸一致（288x89），PS 位图层用了分组默认名"
+  }
+ ],
+ "prefab_containers": [
+  {
+   "name": "顶部",
+   "w": 693,
+   "h": 124,
+   "prefab": "pages/home/HomeHeadResourceView.lh",
+   "why": "顶部资源条（头像/战力/元宝铜钱/返回）在工程里是公共预制体 HomeHeadResourceView，现有 MailView/RankView/DailySignView 都直接挂它；设计稿里的顶部是位图截图占位，里面拆出来的头像/头像框/钻石/金币/矩形/微信关闭都不是独立切图"
+  }
+ ],
+ "dynamic": [
+  {
+   "pattern": "^i\\d{4,}$",
+   "why": "道具/奖励图标 id（如 i340051、i322401、i4201141）：运行时 IconItem/奖励项按 itemId 取图，不是固定切图"
+  },
+  {
+   "pattern": "^head_i\\d+(_\\d+)?$",
+   "why": "玩家头像 id（如 head_i1000_1）：运行时 headItem 按头像 id 取图（atlas/common 只有 head_i1000_00 默认样式）"
+  }
+ ]
+}
