@@ -129,7 +129,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
 - **纯色块** `纯色：e1eef5` → `Box{bgColor:"#e1eef5"}`。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。
-- **像素层（`pixel:true`）摆法校正**：这类层的 raw bbox 偶尔不可信——设计稿把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个（被拉高/压扁的）盒子，如过关斩将2 主界面 `img_ggzj_bjtu02` raw `720×535@0,745`，切图自然 `720×392` 实际贴底 `y=888`（`745+535=1280` 同样是底对齐，拉伸后标题条高出 140px）。`pixel_natural_fit()` 用 `preview.png` 实测裁决：分别算「拉伸到 raw bbox」与「自然尺寸 × x(同左/居中/贴右) × y(同顶/居中/贴底)」九种摆法在切图不透明区的像素误差，自然尺寸误差 < 拉伸的 80% 才改（`btn_` 开头、任一边 <80px 的不参与，避免误判九宫格框/整屏底图）；结果写 `specs.decisions.md`「像素层摆法校正」节、控制台 `pxfit=N`。
+- **摆法校正（`pixel:true` 像素层 + 宽高比不符的图层）**：raw bbox 偶尔不可信——设计稿把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个（被拉高/压扁/被外发光撑大）的盒子：如过关斩将2 主界面 `img_ggzj_bjtu02` raw `720×535@0,745`，切图自然 `720×392` 实际贴底 `y=888`；官职「锦带吴钩」页签 `btn_jdwg` raw `154×131@558,1133`（带外发光/阴影的图层边界被撑大），切图 `158×108` 实际贴底 `y=1156`（按 raw 拉伸纵拉 1.21 倍、卡顶冒出高亮框）。`pixel_natural_fit()` 用 `preview.png` 实测裁决：分别算「拉伸到 raw bbox」与「候选尺寸（切图自然尺寸 / 等比缩放到节点宽）× x(同左/居中/贴右) × y(同顶/居中/贴底)」在切图不透明区的像素误差，最优误差比拉伸低 20% 以上才改（触发条件：`pixel:true`，或 `_size_mismatch()`——切图与节点宽高比差 ≥10%，等比微缩/@2x 切片/竖排多态 `btn_`（宽≈节点宽、高=2/3/4 倍）不算；任一边 <80px 不参与，避免误判九宫格框/整屏底图）；结果写 `specs.decisions.md`「像素层摆法校正」节、控制台 `pxfit=N`。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、Box/List 宽高重算、半像素取整、根加边距——`build_lh.py` 按 spec 逐节点写回（幂等），prefab 实例走 `instantiatePrefab` 并写回 `_$child` overrides、`_$comp` 脚本、Button `selected`；清残留临时 `Root*`。
 
 ## 验收与汇报（每次生成完必须给）
@@ -183,5 +183,5 @@ laya-ui-from-lanhu/
   scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py regroup.py laya_mcp.py build_lh.py render_check.py pipeline.py
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（56 例离线单测）
+  tests/    test_offline.py（57 例离线单测）
 ```

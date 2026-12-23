@@ -1991,18 +1991,33 @@ def find_button_label(ctx, n, w, h):
     return None
 
 
+def _size_mismatch(nat, w, h):
+    """raw bbox 与素材自然尺寸「宽高比」明显不符（如带外发光/阴影的图层 bbox 被撑大、素材却不含效果）。
+    典型：官职「锦带吴钩」页签 btn_jdwg raw 154x131，素材 158x108（rx=1.03, ry=0.82）→ 纵拉 1.21 倍、顶上溢出。
+    只认宽高比变化（两轴缩放比例差 ≥10%）：等比缩放/微缩（158x108→154x105）不算；
+    竖排多态按钮（宽≈节点宽、高=2/3/4 倍）不算。"""
+    nw, nh = nat
+    if w <= 0 or h <= 0 or nw <= 0 or nh <= 0:
+        return False
+    rx, ry = nw / float(w), nh / float(h)
+    if abs(rx - 1) <= 0.2 and 2 <= round(ry) <= 4 and abs(ry - round(ry)) <= 0.15:
+        return False
+    return abs(rx - ry) / max(rx, ry) >= 0.10
+
+
 def pixel_natural_fit(ctx, n, skin, w, h):
-    """pixel:true 像素层：raw bbox 偶尔不可信（设计稿实际把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个盒子，
-    如过关斩将2 主界面 img_ggzj_bjtu02 raw 720×535@y745，切图自然 720×392 贴底 y=888）。
+    """pixel:true 像素层（或 raw bbox 与素材宽高比明显不符的图层）：raw bbox 偶尔不可信（设计稿实际把切图按
+    自然尺寸贴底/贴顶摆放，raw 却给了另一个盒子，如过关斩将2 主界面 img_ggzj_bjtu02 raw 720×535@y745，
+    切图自然 720×392 贴底 y=888；官职页签 btn_jdwg raw 154×131，切图 158×108 实际贴底 y=1156）。
     用 preview.png 实测裁决：拉伸到 raw bbox vs 自然尺寸（x/y 各三种贴靠）谁更像设计稿。
     返回 (abs_x, abs_y, nat_w, nat_h, how, e_nat, e_stretch) 或 None（维持 raw 摆法）。"""
-    if not n.get("pixel"):
-        return None
     prev = ctx.preview()
     nat = ctx.atlas.natural_size(skin)
     if prev is None or not nat:
         return None
     nw, nh = int(nat[0]), int(nat[1])
+    if not n.get("pixel") and not _size_mismatch((nw, nh), w, h):
+        return None
     if nw < 80 or nh < 80:
         return None                                    # 小图标 / 进度条秒表之类不参与
     if abs(nw - w) <= 1 and abs(nh - h) <= 1:
@@ -2037,23 +2052,27 @@ def pixel_natural_fit(ctx, n, skin, w, h):
     e_s = err(ax, ay, w, h)
     if e_s is None:
         return None
-    xs = [ax]
-    if abs(nw - w) > 1:
-        xs += [ax + (w - nw) // 2, ax + w - nw]
-    ys = [ay]
-    if abs(nh - h) > 1:
-        ys += [ay + (h - nh) // 2, ay + h - nh]
+    # 候选尺寸：① 切图自然尺寸；② 等比缩放到节点宽度（设计稿常把切图等比微缩摆放，如 158x108 显示成 154x105）
+    cands = [(nw, nh)]
+    tw2 = int(round(w))
+    th2 = int(round(nh * w / float(nw)))
+    if tw2 >= 80 and th2 >= 80 and (abs(tw2 - nw) > 1 or abs(th2 - nh) > 1):
+        cands.append((tw2, th2))
     best = None
-    for cx in xs:
-        for cy in ys:
-            e = err(cx, cy, nw, nh)
-            if e is not None and (best is None or e < best[0]):
-                best = (e, cx, cy)
+    for cw, ch in cands:
+        xs = [ax] if abs(cw - w) <= 1 else [ax, ax + (w - cw) // 2, ax + w - cw]
+        ys = [ay] if abs(ch - h) <= 1 else [ay, ay + (h - ch) // 2, ay + h - ch]
+        for cx in xs:
+            for cy in ys:
+                e = err(cx, cy, cw, ch)
+                if e is not None and (best is None or e < best[0] * 0.98):
+                    best = (e, cx, cy, cw, ch)
     # 自然尺寸必须明显更像（误差 < 拉伸的 80%）才改，避免把真拉伸（整屏底图 / 九宫格框）误判
     if best and best[0] < e_s * 0.8:
-        how = "x:%s y:%s" % ("同左" if best[1] == ax else ("居中" if best[1] == ax + (w - nw) // 2 else "贴右"),
-                             "同顶" if best[2] == ay else ("居中" if best[2] == ay + (h - nh) // 2 else "贴底"))
-        return (best[1], best[2], nw, nh, how, round(best[0], 1), round(e_s, 1))
+        be, bx, by, bw, bh = best
+        how = "x:%s y:%s" % ("同左" if bx == ax else ("居中" if bx == ax + (w - bw) // 2 else "贴右"),
+                             "同顶" if by == ay else ("居中" if by == ay + (h - bh) // 2 else "贴底"))
+        return (bx, by, bw, bh, how, round(be, 1), round(e_s, 1))
     return None
 
 
@@ -2177,7 +2196,7 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                  "width": num(bw_), "height": num(bh_), "skin": skin, "color": "#ffffff"}
         w, h = bw_, bh_
         base = os.path.splitext(os.path.basename(skin))[0]
-        if base[:4] != "btn_" and via != "cover":
+        if via != "cover":
             fit = pixel_natural_fit(ctx, n, skin, w, h)
             if fit:
                 fx, fy, fw, fh, fhow, fen, fes = fit

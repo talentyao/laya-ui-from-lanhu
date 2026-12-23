@@ -2,6 +2,27 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.7] - 2026-12-23
+
+官职「锦带吴钩」页底三张页签对照发现第三张选中卡「锦带吴钩」顶出金色高亮框、比同排两张高一截：`btn_jdwg` 的 raw bbox 不可信。
+
+### Fixed
+
+- **raw bbox 与素材宽高比不符的图层也做 preview 实测摆法校正**（原先只对 `pixel:true` 层，且一律跳过 `btn_`）：
+  - 案例：`btn_jdwg` raw `154×131@558,1133`（图层带外发光/阴影边界被撑大），切图 `158×108` 不含效果；按 raw 拉伸纵拉 1.21 倍 → 卡片比同排高 26px、卡顶从金色高亮框（`img_zz_hdrkxz` 168×116@551,1152）里冒出来。设计稿实际是 158×108 贴底 `y=1156`。
+  - `to_specs.py` 新增 `_size_mismatch(nat, w, h)`：切图与节点「宽高比」差 ≥10% 才算（等比微缩 158×108→154×105、@2x 切片、竖排多态 `btn_` 不算）；`pixel_natural_fit()` 触发条件放宽为 `pixel:true` 或 `_size_mismatch`，调用处不再一律跳过 `btn_`。
+  - 拟合候选尺寸加入「等比缩放到节点宽度」（`(w, round(nh·w/nw))`）；替换当前最优要求再低 2% 才换（防抖动）。
+
+### Tests
+
+- 离线单测 56 → 57 例：`test_ratio_mismatch_button_natural_fit`（btn_ 层宽高比不符 → preview 实测自然尺寸贴底；`_size_mismatch` 边界）。
+
+### Verified
+
+- 官职 12 屏重跑：`pxfit=9 → 14`（5 屏各多校正一个 `btn_jdwg`：Fhx/Bzpz/Jdwg×3 → `raw 154×131@558,1133 → 158×108@558,1156（x:同左 y:贴底；preview 误差 拉伸 64.8 → 自然 47.1）`）；`group=89 → 94`（高亮框 `img_zz_hdrkxz` 与选中的 `btn_jdwg` 自动收成 `grp_zz_hdrkxz` 168×116，外加 `grp_com_hdjbd` 720×128@0,19 + `box_2` 720×147）。
+- 12 个 `.lh` 重建全 VALID；`render_check` placeholder=0、label_overflow=0；并排图第三卡与设计稿同排对齐、金框包住整卡。MAE：JdwgClaimed 61.21→61.41、JdwgUp 59.01→59.27、Fhx 54.56→54.76、Bzpz 57.03→57.29、Jdwg 53.97→54.24（拟合 158×108 比设计稿实绘 154×105 大 4px 的残差），其余 7 屏不变。
+- 单测 57 例全过。
+
 ## [1.5.6] - 2026-12-23
 
 排查发现 CI 从 v1.3.x 起在 Linux 上一直红（本机 Windows 全过，看不出来）：`render_check.py` 的兜底字体写死 `C:\Windows\Fonts\msyh.ttc`。

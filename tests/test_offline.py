@@ -1419,6 +1419,38 @@ class TestToSpecs(unittest.TestCase):
         self.assertTrue(ix.fits(os.path.join(art, "切片库", "img_2x.png"), 200, 100))
         self.assertFalse(ix.fits(os.path.join(art, "切片库", "img_2x.png"), 40, 20))    # 放大 10 倍不认（只认 1.4~4.5 的 @2x/@3x/@4x 切片）
 
+    # ---------------- v1.5.7：非 pixel 层 raw bbox 与素材宽高比不符 → 同样用 preview 实测校正 ----------------
+    def test_ratio_mismatch_button_natural_fit(self):
+        # 官职「锦带吴钩」页签 btn_jdwg：raw 154x131@558,1133（带外发光/阴影的图层 bbox 被撑大，素材 158x108 不含效果），
+        # 按 raw 拉伸会纵拉 1.21 倍、卡顶冒出高亮框；preview 实测自然尺寸贴底 158x108@558,1156 才像设计稿
+        import to_specs as TS
+        from PIL import Image, ImageDraw
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        tex = Image.new("RGBA", (158, 108), (40, 60, 160, 255))
+        dr = ImageDraw.Draw(tex)
+        for i in range(0, 158, 20):
+            dr.rectangle([i, 0, i + 9, 107], fill=(250, 150 + i // 4, 40, 255))
+        dr.rectangle([0, 86, 157, 107], fill=(255, 255, 255, 255))            # 底部白色文字条（对位敏感）
+        tex.save(os.path.join(d, "btn_tabx.png"))
+        prev = Image.new("RGB", (720, 1280), (255, 255, 255))
+        prev.paste(Image.open(os.path.join(d, "btn_tabx.png")).convert("RGB"), (558, 1156))
+        prev.save(os.path.join(self.work, "preview.png"))
+        self._write_raw([{"name": "btn_tabx", "type": "unknown", "x": 558, "y": 1133, "width": 154, "height": 131, "visible": True}])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertIn("pxfit=1", out)
+        idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
+        p = idx["btn_tabx"]["props"]
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (558, 1156, 158, 108))
+        self.assertEqual(idx["btn_tabx"]["type"], "Button")                   # btn_ 前缀 -> Button
+        # 只有宽高比变化才算不符：等比微缩 / @2x 切片 / 竖排两态按钮都不参与
+        self.assertTrue(TS._size_mismatch((158, 108), 154, 131))
+        self.assertFalse(TS._size_mismatch((158, 108), 154, 105))
+        self.assertFalse(TS._size_mismatch((400, 200), 200, 100))
+        self.assertFalse(TS._size_mismatch((120, 204), 120, 102))
+
 
 class TestConfig(unittest.TestCase):
     def setUp(self):
