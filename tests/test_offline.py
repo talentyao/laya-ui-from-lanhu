@@ -1227,11 +1227,15 @@ class TestToSpecs(unittest.TestCase):
         self.assertIn("已用 preview 裁切兜底", md)
         dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
         self.assertIn("preview 裁切占位", dec)
-        # 不给 --cover-missing：照旧跳过，不生成 Image
-        r2 = self._run()
+        # 不给 --cover-missing（同一个 found-dir）：照旧跳过、不生成 Image，并把上次的占位图清掉
+        r2 = self._run("--found-dir", "atlas/demo")
         out2 = r2.stdout.decode("utf-8", "replace")
         self.assertEqual(r2.returncode, 0, out2)
         self.assertIn("cover=0", out2)
+        self.assertIn("清理上次 --cover-missing", out2)
+        png = os.path.join(self.proj, "assets", p["skin"].replace("/", os.sep))
+        self.assertFalse(os.path.exists(png))                       # 不带开关重跑：占位图自动清掉，不留进工程 atlas
+        self.assertFalse(os.path.exists(os.path.dirname(png)))
         imgs2 = []
 
         def walk2(n):
@@ -1333,6 +1337,26 @@ class TestToSpecs(unittest.TestCase):
         walk2(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
         self.assertEqual(len(lists2), 2, json.dumps(lists2, ensure_ascii=False))
         self.assertTrue(all(p["repeatY"] == 1 for p in lists2))
+
+    # ---------------- v1.5.4：占位图（_pv/）拦截 ----------------
+    def test_placeholder_skins_flagged_by_render_and_build(self):
+        # --cover-missing 的 preview 裁切占位图（assets/**/_pv/）不能混进交付：
+        # render_check 统计 placeholder（交付验收应为 0）；build_lh 默认拒绝引用占位图的 specs（只做对照要显式 --allow-placeholder）
+        import render_check as RC
+        import build_lh as BL
+        from PIL import Image
+        d = os.path.join(self.proj, "assets", "atlas", "demo", "_pv")
+        os.makedirs(d, exist_ok=True)
+        sk = "atlas/demo/_pv/_pv_x_40x30_00000000.png"
+        Image.new("RGBA", (40, 30), (200, 10, 10, 255)).save(os.path.join(self.proj, "assets", sk.replace("/", os.sep)))
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280, "_$child": [
+            {"_$id": "a", "_$type": "Image", "name": "img", "x": 10, "y": 10, "width": 40, "height": 30, "skin": sk}]}
+        im, stat, missing = RC.render_lh(lh, os.path.join(self.proj, "assets"))
+        self.assertEqual(stat["placeholder"], 1)
+        specs = [{"file": "DemoView.lh", "tree": {"children": [{"type": "Image", "props": {"name": "img", "skin": sk}}]}},
+                 {"file": "Ok.lh", "tree": {"children": [{"type": "Image", "props": {"name": "img2", "skin": "atlas/common/img_com_kls.png"}}]}}]
+        self.assertEqual(BL._pv_refs(specs), [("DemoView.lh", "img", sk)])
+        self.assertEqual(BL._pv_refs(specs[1:]), [])
 
 
 class TestConfig(unittest.TestCase):

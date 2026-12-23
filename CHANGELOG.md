@@ -2,6 +2,26 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.4] - 2026-12-23
+
+主人发现 `assets/atlas/officesAI/_pv/` 的占位图不应留在工程里，且 `.lh` 仍在引用它们——`--cover-missing` 的兜底产物没有清理门禁。
+
+### Fixed
+
+- **占位图清理与拦截（`_pv/` 不得进交付）**：
+  - `to_specs.py` 不带 `--cover-missing` 重跑时自动清掉 `assets/<found-dir>/_pv/_pv_*.png` 及其 `.meta`（空了连目录删），控制台 `清理上次 --cover-missing 留下的 preview 占位图: N 张`。
+  - `build_lh.py` 新增门禁：specs 里只要有节点 `skin` 含 `/_pv/` 就 **exit 4** 拒绝落盘并列出前 8 处；只做对照预览需显式 `--allow-placeholder`（落盘后再提示一次"仅作对照预览"）。
+  - `render_check.py` 每屏统计新增 `placeholder`（引用 `/_pv/` 的 Image 数），交付验收必须为 0。
+  - `SKILL.md` 流水线第 3/4 步、`--cover-missing` 段、验收清单同步：交付前不带开关重跑 + `placeholder=0` + `atlas/<导出目录>/` 无 `_pv/` 目录。
+
+### Tests
+
+- 离线单测 54 → 55 例：`test_placeholder_skins_flagged_by_render_and_build`；`test_cover_missing_crops_preview_placeholder` 补断言：不带开关重跑后占位 png 与 `_pv/` 目录被清掉。
+
+### Verified
+
+- 官职稿 12 屏按交付口径重建：`TOTAL artboards=12 img=215 label=73(折行1) box=67 list=32 button=27 prefab=50 grid=28 group=89 pxfit=9 cover=0 skip=49`；12 个 `.lh` 全 `VALID`；扫描 223 处 skin 引用 `_pv/` = **0**、指向不存在文件 = **0**；`assets/atlas/officesAI/` 只剩 `btn_junx.png`、`img_gz_js.png`、`聊天.jpg`（+meta）。`render_check`：`placeholder=0` 全屏，MAE 回到「仅结构」口径（PromoteLock 38.21 / Congrats 14.37 / PassAct 63.03 / JdwgClaimed 61.21 / JdwgUp 59.01 / Fhx 34.93 / Bzpz 57.03 / Jdwg 53.97 / Promote 39.02 / Max 145.4 / MainUp 14.72 / Main 18.46）。对照用 cover 版产物另存 `jun02/skilltest/bt_80f0/specs.cover.json`、`check_sheet_cover.png`。
+
 ## [1.5.3] - 2026-12-23
 
 官职稿 `OfficesPassActView` 反馈：`rowList → itemRender` 里出现 `listAward` + `listAward_2` 两个 4×1 的 List，应合成一个 4×2 的。

@@ -202,7 +202,7 @@ def _project_font(assets):
 
 def render_lh(d_lh, assets):
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
-    stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "label_overflow": 0}
+    stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "label_overflow": 0, "placeholder": 0}
     missing = []
     index = AssetIndex(assets)
     pf_cache = {}
@@ -340,6 +340,8 @@ def render_lh(d_lh, assets):
         if typ == "Image":
             stat["image"] += 1
             skin = node.get("skin")
+            if skin and "/_pv/" in skin:
+                stat["placeholder"] += 1          # --cover-missing 的 preview 裁切占位图（不可交付，交付验收应为 0）
             if not skin:
                 return
             if skin.startswith("res://"):

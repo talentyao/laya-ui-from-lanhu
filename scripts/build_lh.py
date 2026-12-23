@@ -222,7 +222,17 @@ def main():
     ap.add_argument("--project", default=DEFAULT_PROJECT)
     ap.add_argument("--only", nargs="*", type=int, default=None, help="只构建指定 unit index")
     ap.add_argument("--no-fix", action="store_true")
+    ap.add_argument("--allow-placeholder", action="store_true",
+                    help="允许 .lh 引用 --cover-missing 的 preview 裁切占位图（assets/**/_pv/）：只用于对照预览，不是交付版本")
     args = ap.parse_args()
+
+    ph = _pv_refs(json.load(open(args.specs, encoding="utf-8")))
+    if ph and not args.allow_placeholder:
+        print("!! specs 里引用了 %d 处 preview 裁切占位图（--cover-missing 的视觉占位，不是切图，不能交付）：" % len(ph))
+        for fn, nm, sk in ph[:8]:
+            print("     %s  %s -> %s" % (fn, nm, sk))
+        print("   只做对照预览：加 --allow-placeholder 重跑；交付版本：不带 --cover-missing 重跑 to_specs（会自动清掉 _pv/）再重建")
+        sys.exit(4)
 
     ok, msg = ping()
     if not ok:
@@ -288,8 +298,29 @@ def main():
             bad += 1
         print("  validate %-24s %s %s" % (u["file"], "VALID" if valid else "INVALID", "" if valid else json.dumps(vr, ensure_ascii=False)[:220]))
     print("built=%d invalid=%d -> %s" % (len(built), bad, abs_dir))
+    if ph:
+        print("!! 注意：本次落盘的 .lh 引用了 %d 处 preview 占位图（_pv/），仅作对照预览，交付前必须不带 --cover-missing 重跑 to_specs 并重建" % len(ph))
     if bad:
         sys.exit(1)
+
+
+def _pv_refs(specs):
+    """specs 里引用了多少处 --cover-missing 的 preview 裁切占位图（skin 含 /_pv/）。返回 [(file, name, skin)]。"""
+    hits = []
+
+    def walk(n, fn):
+        if isinstance(n, dict):
+            p = n.get("props") or {}
+            sk = p.get("skin") or ""
+            if "/_pv/" in sk:
+                hits.append((fn, p.get("name"), sk))
+            for c in n.get("children") or []:
+                walk(c, fn)
+
+    for u in specs:
+        for k in u.get("tree", {}).get("children") or []:
+            walk(k, u.get("file"))
+    return hits
 
 
 def _count_lh(d):

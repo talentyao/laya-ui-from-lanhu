@@ -1020,6 +1020,36 @@ class Ctx:
             return None
         return self.found_dir.rstrip("/") + "/" + os.path.basename(src)
 
+    def clean_cover_dir(self):
+        """不带 --cover-missing 重跑时，清掉上次 --cover-missing 留下的 preview 裁切占位图
+        （assets/<found_dir>/_pv/_pv_*.png 及其 .meta），避免占位图残留进工程 atlas。返回删掉的 png 数。"""
+        if not self.project:
+            return 0
+        d = os.path.join(self.project, "assets", self.found_dir.replace("/", os.sep), "_pv")
+        if not os.path.isdir(d):
+            return 0
+        n = 0
+        try:
+            names = os.listdir(d)
+        except Exception:
+            return 0
+        for fn in names:
+            if not fn.startswith("_pv_"):
+                continue
+            if fn.endswith(".png"):
+                n += 1
+            if fn.endswith((".png", ".png.meta")):
+                try:
+                    os.remove(os.path.join(d, fn))
+                except Exception:
+                    pass
+        try:
+            if not os.listdir(d):
+                os.rmdir(d)
+        except Exception:
+            pass
+        return n
+
     def cover_crop(self, n, w, h):
         """--cover-missing：缺失位图从整板 preview.png 裁出当占位图（存 assets/<found_dir>/_pv/）。
         只用于视觉对照/占位：裁出来的是设计稿最终画面，字/头像/按钮都已烤进图里，不可直接上线。
@@ -2353,6 +2383,11 @@ def main():
         print("  ! 读取项目事实失败（红点/脚本组件退回内置定义）: %s" % str(e)[:80])
     ctx.reddot_names = {x.strip() for x in (args.reddot or "").split(",") if x.strip()}
     ctx.cover_missing = bool(args.cover_missing)
+    if not ctx.cover_missing:
+        # 占位图只是 --cover-missing 那一次的对照产物：正式重跑（不带开关）时自动清掉，不留垃圾在工程 atlas 里
+        n_pv = ctx.clean_cover_dir()
+        if n_pv:
+            print("清理上次 --cover-missing 留下的 preview 占位图: %d 张（assets/%s/_pv）" % (n_pv, ctx.found_dir))
     pv = os.path.join(raw_dir, "preview.png")
     if os.path.exists(pv):
         ctx.preview_path = pv
