@@ -104,12 +104,12 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 
 ## 底稿规则（`to_specs.py`，确定性部分；判断部分见上）
 
-- **画板识别**（`lanhu_api.py`）：设计稿常见三种组织（可混用）——① 多画板：`board.visible` 下若干 ~720×1280 的 `layerSection/groupLayer/group` 各是一屏（宽 650~920）；② 散件平铺：整块 board 即一屏；没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板；③ 多屏里某屏无画板组而是散件：顶层出现 ≥650×1200 且中心不在任何画板组内的位图 → 补「散件屏@<x>(<位图名>)」。顶层浮层（弹窗/按钮/整屏位图）按「中心点到画板矩形的曼哈顿距离 ≤160px」归属最近一屏，保持 z 序叠在画板组上方。坐标方言 `bounds > flat > _orgBounds`；PS 位图层打 `pixel` 标记。
-- **坐标**：raw 是画板内绝对坐标；Image/Box/List 取左上角，Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 用自身矩形，自身矩形明显畸大（Sketch 编组 bounds 写成整板，如 5198×2584）或子层越界时退回子节点递归包围盒（面积比 >2.5 倍即视为畸大）；子节点相对父。**与画板矩形完全无交集的顶层编组**（别的屏的弹窗被塞进本画板图层树）丢弃并在输出里注明。
-- **公共 prefab 自动装配**（`rules/prefab_rules.json` 的 `buttons/star_row/cost/icon_item/bind/list_items`；prefab 的 uuid 从 `<assets>/<prefab>.meta` 读，缺 meta 跳过）：`btn_com_huangs/btn_com_lans` → `Button1/Button2`（文字吸收进 `btn.label` override、`anchor 0.5`）；小图标+紧邻数量 → `CostIconText`；≥3 颗等距 `img_com_star` → `HeroStarListItem`（按单星中心分行聚类，`scale`=单星÷48、`spaceX`=步长÷scale−48）；≈102×102 奖励格等距排列 → `List listAward` + `IconItem` itemRender；顶部/元宝资源/`组 1` 行模板 → `HomeHeadResourceView`/`CommonTopResItem`/`LimitGiftItem`。
+- **画板识别**（`lanhu_api.py`）：设计稿常见三种组织（可混用）——① 多画板：`board.visible` 下若干 ~720×1280 的 `layerSection/groupLayer/group` 各是一屏（宽 650~920）；② 散件平铺：整块 board 即一屏；没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板；③ 多屏里某屏无画板组而是散件：顶层出现 ≥650×1200 且中心不在任何画板组内的位图 → 补「散件屏@<x>(<位图名>)」。顶层浮层（弹窗/按钮/整屏位图）按「中心点到画板矩形的曼哈顿距离 ≤160px」归属最近一屏，保持 z 序叠在画板组上方。**被撑大的画板组**（组内嵌了别的画板整组，bbox 远大于 720×1280，如过关斩将2 的 `组 7` 2921×1607）：中心虽落在邻屏范围内，但按自身 left/top 仍单独建一屏（720×1280），不并进邻屏；**跨屏嵌套副本**：某屏图层树里出现与另一屏顶层屏组同 bbox（±12px）的成组图层（`layers` 非空）一律剔除，避免 `组 10` 里混进 `组 7` 主界面（只认出成组图层，屏内整屏背景位图不剔）。坐标方言 `bounds > flat > _orgBounds`；PS 位图层打 `pixel` 标记。宽 >720 的屏组不硬裁（`组 277` 720×1572 仍整组一屏）。
+- **坐标**：raw 是画板内绝对坐标；Image/Box/List 取左上角，Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 用自身矩形，自身矩形明显畸大（Sketch 编组 bounds 写成整板，如 5198×2584）或子层越界时退回子节点递归包围盒（面积比 >2.5 倍即视为畸大）；子节点相对父。**与画板矩形完全无交集的顶层编组**（别的屏的弹窗被塞进本画板图层树）丢弃并在输出里注明。**空/零尺寸容器**（无子节点或宽/高 ≤0，如 `组 271 拷贝` 0×0）不参与 extent、不进节点树（否则会在 `collect(cx,cy)` 落成孤儿节点污染外层坐标）。
+- **公共 prefab 自动装配**（`rules/prefab_rules.json` 的 `buttons/star_row/cost/icon_item/bind/list_items`；prefab 的 uuid 从 `<assets>/<prefab>.meta` 读，缺 meta 跳过）：`btn_com_huangs/btn_com_lans` → `Button1/Button2`（文字吸收进 `btn.label` override、`anchor 0.5`）；小图标+紧邻数量 → `CostIconText`；≥3 颗等距 `img_com_star` → `HeroStarListItem`（按单星中心分行聚类，`scale`=单星÷48、`spaceX`=步长÷scale−48）；≈102×102 奖励格等距排列 → `List listAward` + `IconItem` itemRender；顶部/元宝资源/`组 1` 行模板 → `HomeHeadResourceView`/`CommonTopResItem`/`LimitGiftItem`。`bind` 类（弹窗等）吸收周围层时：被吸收层名允许带数字后缀（`img_com_djkbqygb1/2/3` 都归 `CommonDialogView`，按 `clean_name+数字` 全匹配）；prefab 实例落位按该组**全部成员（触发/匹配/吸收）的 z 序最低者**（否则触发层在底层时整个 prefab 会被画到列表/内容之上盖住它们）。
 - **类型**：`text`→Label；`container`→Box；`image/unknown/shape`→名字清洗查 `assets/atlas/**`→Image；**`btn_` 开头且 ≥40×30 → Button**（`stateNum` 按切图自然高÷节点高推断，±0.25 内取 2/3；竖排两态页签整图/局部露出均规范到单态尺寸贴底、官方 `stateNum=2`；多态按钮选中态由 preview 像素比判定，按钮范围内文本吸收为 `Button.label`+`labelColors`）；否则查素材目录→命中可 `--copy-found` 导入；都没有进缺图清单。
 - **顺序**：Sketch 从上到下 → `.lh` children 逆序（下层在前）。
-- **List**：① 兄弟容器（同名去尾数字）≥2 且排列规则（纵/横向等高等距对齐，或网格）→ List + `ItemListRenderHandler.ts`；② **平铺散层等距行**（每行压成 ~550×153 位图、按钮/次数/价格散落同层）：同基名同尺寸同 x 等距 y ≥3 行 → 以第 1 行建 `itemRender`（±12px 内的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`；行模板命中 `list_items`（`组 1` 550×153 → `LimitGiftItem.lh`）时 `itemRender` 直接用该 prefab 实例并填文本 overrides。不规则布局保持静态 Box。
+- **List**：① 兄弟容器（同名去尾数字）≥2 且排列规则（纵/横向等高等距对齐，或网格）→ List + `ItemListRenderHandler.ts`；② **平铺散层等距行**（每行压成 ~550×153 位图、按钮/次数/价格散落同层）：同基名同尺寸同 x 等距 y ≥3 行 → 以第 1 行建 `itemRender`（±12px 内的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`；行模板命中 `list_items`（`组 1` 550×153 → `LimitGiftItem.lh`）时 `itemRender` 直接用该 prefab 实例并填文本 overrides。不规则布局保持静态 Box。平铺行细节：伴生层（同行按钮/文本/底框）必须**整层落在行带内**（左右 ±10、上下 ±6）才收进模板，组去重按面积大到小（带底框的整行优先，行锚点被占用则丢弃另一组）；非 anchors 的 `flat_extra`（其它行的伴生层）不生成独立节点，只留第 1 行模板 + 列表。①的兄弟容器同组还要求**同尺寸**（宽高各自 ±max(6px,10%)）：同名归并会把 `组 288`（单格 104×107）和 `组 11`（整块双格槽 233×103）算成一组生成错位网格并吞掉灰槽，不同尺寸不成 List。
 - **文本**：字号/颜色取 raw `textStyle`（缺省 24 / `#ffffff`）；单行 `fitContent=yes` 中心锚点；含换行或框高 > 字号×1.75 → `wordWrap + fitContent:height + align:left`。
 - **切图名规范化**：去尾空格、` 拷贝 N`、`*NN%`、括号缩放描述；模糊兜底去 `缩放NN/透明度到NN%/选中/改色`、尾数字（`img_mp_huang1→img_mp_huang`、`btn_zjm_zc选中→btn_zjm_zc`）；不误配不同款式（`img_llbk_dz1` 不配 `dz4`）。
 - **缺失图片搜索与补图**：atlas 找不到时按名（精确→模糊）在 `asset_search`（递归 `.png/.jpg/.jpeg/.webp`，同名优先 切片库 > 通用 > 按钮 > 图标）找；命中且 `copy_found` 开 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名>/<文件名>`；`specs.missing.md` 分类：缺素材/位图、疑似漏切图、整屏拼合位图/拼合截图位图、预制体占位、动态/预制体、动态/非规范、空图层、空容器；顶部「⚠️ 需要补图」两组：① 要美术补切图 ② 设计稿给的是整屏/拼合截图需向美术确认底图。
@@ -123,7 +123,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - `build_lh.py` 输出 `VALID`/`INVALID`；**必须打开 `check_sheet.png` / `check_NN_side.png` 亲眼核对**错位、缺图、折行、选中态、九宫格，不要只看数字。
 - 读 `specs.decisions.md` 在汇报里交代模型复核结论：哪些自动装配确认无误、哪些被改过（如手工改了 `specs.json` 或 `--reddot` 补挂）、哪些留作运行时处理。
 - 缺切图：`to_specs` 控制台 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录都找不到…` 必须转告用户（含哪些是整屏/拼合截图位图）；汇报表格给 文件、节点数、VALID、缺图 top、已知差异（如 raw 没导出的动态层、整屏位图）。
-- 渲染里 prefab 内部留给运行时的默认占位（`Label`/`label`/`Title`）不画；但被 overrides 填了设计值的会画出来。
+- 渲染里 prefab 内部留给运行时的默认占位（`Label`/`label`/`Title`）不画；但被 overrides 填了设计值的会画出来。prefab 实例尺寸 ≠ prefab 根尺寸时（如 `CommonDialogView` 实例被拉高），渲染按子节点自身 `left/right/top/bottom/centerX/centerY` 约束重算位置（`imgBg` 四边 0 拉伸、`imgClose` bottom 贴底、标题 centerX 居中），再递归到子层。
 
 ## 已知限制（遇到如实说）
 
@@ -131,6 +131,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - 设计稿导出成整张位图的层（`组 29` 整行、整屏 `图层 N`、头像+框烤在一张图等）若不拆开就只能按图或按动态层处理：raw 里没有单独子层的，脚本变不出来，要么按事实换成 prefab（外观由运行时填），要么在清单里提示向美术要切图。
 - 全屏背景默认按节点 bbox 拉伸；切图比设计稿窄或需 `y=-160` 时用 `--bg-color` 或 `rules/bg_rules.json`。
 - 散件平铺且整板宽 >820 的稿（疑多屏并排无画板组）按一块会右溢出：先 `--stop-after fetch` 看 `boardSize`，让设计在蓝湖里单独导出。
+- 业务 prefab（`SkinItem` 立绘、`BreakThroughBuffItem` 行、`BreakThroughComboBox` 下拉等，非 `assets/pages/common`）不在自动装配规则里：脚本会把它们展开成通用切图静态节点（画面大致对，但人类版是轻量 prefab 实例）；要按工程习惯装配，由模型读 `project_facts.md` 后在 `specs.json` 里改成 `Prefab` 节点。
 - 离线渲染里 List 预览行是模板重复（真实内容运行时填）；列表项是 prefab 时看到的是模板空壳，MAE 会偏高，结构以 `.lh` 与标准答案比对为准。
 
 ## 分享给同事
@@ -161,5 +162,5 @@ laya-ui-from-lanhu/
   scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py laya_mcp.py build_lh.py render_check.py pipeline.py
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（43 例离线单测）
+  tests/    test_offline.py（45 例离线单测）
 ```

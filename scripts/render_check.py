@@ -125,6 +125,45 @@ def _color(c, default=(255, 255, 255, 255)):
     return default
 
 
+def _fit_constraints(node, pw, ph):
+    """按父容器实际尺寸 (pw, ph) 重新求带约束的子节点位置/尺寸（Laya 的 left/right/top/bottom/centerX/centerY）。
+    prefab 实例被改宽高（如 CommonDialogView 拉到 647 高）时，内部 imgClose/标题/底图要跟着走，递归处理。"""
+    keys = ("left", "right", "top", "bottom", "centerX", "centerY")
+    c = node
+    if any(c.get(k) is not None for k in keys):
+        c = dict(c)
+        cw, ch = c.get("width") or 0, c.get("height") or 0
+        if c.get("left") is not None and c.get("right") is not None:
+            c["width"] = pw - (c.get("left") or 0) - (c.get("right") or 0)
+            cw = c["width"]
+            c["x"] = c.get("left") or 0
+        elif c.get("right") is not None:
+            c["x"] = pw - cw - (c.get("right") or 0)
+        elif c.get("centerX") is not None:
+            c["x"] = (pw - cw) / 2.0 + (c.get("centerX") or 0)
+        if c.get("top") is not None and c.get("bottom") is not None:
+            c["height"] = ph - (c.get("top") or 0) - (c.get("bottom") or 0)
+            ch = c["height"]
+            c["y"] = c.get("top") or 0
+        elif c.get("bottom") is not None:
+            c["y"] = ph - ch - (c.get("bottom") or 0)
+        elif c.get("centerY") is not None:
+            c["y"] = (ph - ch) / 2.0 + (c.get("centerY") or 0)
+    kids = c.get("_$child")
+    if kids:
+        nw, nh = c.get("width") or pw, c.get("height") or ph
+        new_kids = []
+        for k in kids:
+            if k.get("_$override"):
+                new_kids.append(k)
+            else:
+                new_kids.append(_fit_constraints(k, nw, nh))
+        if c is node:
+            c = dict(c)
+        c["_$child"] = new_kids
+    return c
+
+
 def render_lh(d_lh, assets):
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0}
@@ -202,7 +241,13 @@ def render_lh(d_lh, assets):
                 ew = w if w is not None else ((pf.get("width") or 0) * sx1)
                 eh = h if h is not None else ((pf.get("height") or 0) * sy1)
                 px, py = x - ew * ax, y - eh * ay
+                # 实例高度/宽度改写后，prefab 内带 bottom/right/centerX/centerY 约束的子节点（如 CommonDialogView 的
+                # imgClose: bottom=-61）要跟着实例尺寸重新定位（Laya 运行时同样按约束布局）
+                pw_l, ph_l = (ew / sx1) if sx1 else ew, (eh / sy1) if sy1 else eh
+                fit = (pw_l != pf.get("width") or ph_l != pf.get("height"))
                 for c in pf.get("_$child") or []:
+                    if fit and not c.get("_$override"):
+                        c = _fit_constraints(c, pw_l, ph_l)
                     draw(c, px, py, pdepth + 1, False, inner or None, (sx1, sy1))
                 return
             key = node["_$prefab"][:8]

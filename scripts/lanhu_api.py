@@ -333,7 +333,20 @@ def _collect(sketch):
             continue
         b = layer_box(l)
         cx, cy = b["left"] + b["width"] / 2.0, b["top"] + b["height"] / 2.0
-        if any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in (s["rect"] for s in screens)):
+        hit = next((s for s in screens if s["rect"][0] <= cx <= s["rect"][2] and s["rect"][1] <= cy <= s["rect"][3]), None)
+        if hit is not None:
+            # Sketch 编组 bounds 被撑大的画板组（如 2921x1607 跨了多屏，中心落进别的屏里）：
+            # 自身 left/top 没被任何屏占用、是组且把已有屏整个包住 → 仍按它自己的 left/top 建一屏
+            r0, t0, r1, t1 = b["left"], b["top"], b["left"] + b["width"], b["top"] + b["height"]
+            stretched = (l.get("type") in ("layerSection", "groupLayer", "group")
+                         and len(l.get("layers") or []) >= 4
+                         and r0 <= hit["left"] and t0 <= hit["top"] and r1 >= hit["rect"][2] and t1 >= hit["rect"][3]
+                         and not any(abs(s["left"] - r0) <= 12 and abs(s["top"] - t0) <= 12 for s in screens))
+            if not stretched:
+                continue
+            screens.append({"left": r0, "top": t0, "width": 720, "height": 1280,
+                            "rect": (r0, t0, r0 + 720, t0 + 1280),
+                            "group": l, "overlays": [], "bg_name": ""})
             continue
         if any(abs(s["left"] - b["left"]) <= 12 and abs(s["top"] - b["top"]) <= 12 for s in screens):
             continue
@@ -359,8 +372,33 @@ def _collect(sketch):
             screens[best]["overlays"].append(l)
 
     order = {id(l): i for i, l in enumerate(vis)}
+    # 跨屏残留：画板组里偶尔夹着另一个画板组/散件屏的整组副本（Sketch 里嵌套进了别屏的组，
+    # 如 组 10 里嵌了主界面 组 7，宽 2921>720 明显不是一屏）——按 bbox 对上顶层屏组就剔除
+    refs = []
+    for si, s in enumerate(screens):
+        gl = s["group"]
+        if gl is not None:
+            refs.append((si, id(gl), layer_box(gl)))
+        for l in s.get("overlays") or []:
+            if _is_full_size_layer(l):
+                refs.append((si, id(l), layer_box(l)))
+
+    def _foreign(child, own_si):
+        # 只认「成组的图层」（layerSection/groupLayer/group 且有子层）：整屏背景位图 bbox 也等于屏，
+        # 但那是本屏的底图，不能按 bbox 误杀
+        if child.get("type") not in ("layerSection", "groupLayer", "group") or not (child.get("layers") or []):
+            return False
+        cb = layer_box(child)
+        for si, rid, rb in refs:
+            if si == own_si:
+                continue
+            if abs(cb["left"] - rb["left"]) <= 12 and abs(cb["top"] - rb["top"]) <= 12 \
+                    and abs(cb["width"] - rb["width"]) <= 12 and abs(cb["height"] - rb["height"]) <= 12:
+                return True
+        return False
+
     seen = {}
-    for s in screens:
+    for si, s in enumerate(screens):
         g = s["group"]
         ox, oy = s["left"], s["top"]
         if g is not None:
@@ -373,6 +411,8 @@ def _collect(sketch):
             raw_kids = list(s["overlays"])
             base = s.get("bg_name") or (str(raw_kids[0].get("name") or "") if raw_kids else "散件")
             name = "散件屏@%s(%s)" % (int(round(ox)), base[:18])
+        # 宽 >720 的嵌套整组副本不属于本屏（项目默认 720x1280，超过 720 必是另一个独立 UI）
+        raw_kids = [c for c in raw_kids if not _foreign(c, si)]
         base_name = name
         seen[base_name] = seen.get(base_name, 0) + 1
         if seen[base_name] > 1:

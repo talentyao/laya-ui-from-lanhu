@@ -95,6 +95,19 @@ class TestRaw(unittest.TestCase):
         self.assertEqual(names_b, ["img_popup", "img_b_bg"])      # overlay 在组之前 -> 排在 children 前面（更上层）
         self.assertEqual([n["name"] for n in raw["nodes"]["屏A"]], ["img_a_bg"])
 
+    def test_nested_foreign_screen_group_dropped(self):
+        # Sketch 跨屏残留：屏B 组里嵌了一份主界面 组7 的整组副本（bbox 与顶层 组7 相同、宽 2921>720）→ 从屏B 剔除；
+        # 顶层 组7（2921x1607 被撑大但把已有屏整个包住）仍按自己的 left/top 建一屏
+        g7_kids = [_img("img_k%d" % i, 10 * i, 0, 50, 50) for i in range(4)]
+        g7 = _artboard("组 7", 0, 0, g7_kids, w=2921, h=1607)
+        b2 = _artboard("屏B", 763, 0, [_img("img_b_bg", 763, 0, 720, 1280), {"type": "layerSection", "name": "组 7",
+                                                                            "bounds": g7["bounds"], "layers": g7_kids}])
+        b3 = _artboard("屏C", 1532, 0, [_img("img_c_bg", 1532, 0, 720, 1280)])
+        raw = LA.to_raw_design({"board": {"name": "d", "width": 3020, "height": 2604, "visible": [g7, b2, b3]}})
+        self.assertEqual([n["name"] for n in raw["nodes"]["屏B"]], ["img_b_bg"])
+        self.assertIn("组 7", raw["nodes"])
+        self.assertEqual(len(raw["nodes"]["组 7"]), 4)
+
     def test_wide_artboard_canonical_size(self):
         # 被溢出元素撑到 803 宽的画板组仍是一屏，建屏时规范到 720 宽
         a = _artboard("组 255", 736, 0, [_img("img_a", 0, 0, 100, 100)], w=803)
@@ -967,6 +980,24 @@ class TestToSpecs(unittest.TestCase):
         red_shifted = sum(1 for px in im.crop((450, 126, 470, 146)).getdata() if px[0] > 200 and px[1] < 60)
         self.assertGreater(red_at_expected, 50)
         self.assertEqual(red_shifted, 0)
+
+    def test_same_name_mixed_size_containers_not_grouped(self):
+        # 同名归并（组 288 单格 104x107 vs 组 11 整块双格 233x103）尺寸不一致不能并成 gridList（否则灰槽被吞）
+        self._atlas_img("img_com_kls.png", (200, 200))
+        nodes = []
+        for i, (nm, x, y, w, h) in enumerate((("组 288", 253, 383, 104, 107), ("组 11", 384, 387, 233, 103),
+                                              ("组 11 拷贝", 384, 507, 233, 103), ("组 11 拷贝 2", 122, 507, 233, 103))):
+            # 子层铺满容器四角（贴近真实 raw：container 子层是绝坐标、包围盒≈容器自身矩形）
+            kids = [{"name": "img_com_kls", "type": "unknown", "x": x + (w - 20) * (k % 2), "y": y + (h - 20) * (k // 2),
+                     "width": 20, "height": 20, "visible": True} for k in range(4)]
+            nodes.append({"name": nm, "type": "container", "x": x, "y": y, "width": w, "height": h, "visible": True, "children": kids})
+        self._write_raw(nodes)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual([k["type"] for k in kids], ["Box"] * 4, out + json.dumps(kids, ensure_ascii=False)[:600])
+        self.assertIn("list=0", out)
 
     def test_multi_artboard_name_rejected(self):
         raw = dict(self.raw)

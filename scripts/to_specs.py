@@ -430,6 +430,15 @@ def sanitize_names(kids, renames):
             sanitize_names(n["children"], renames)
 
 
+def _degenerate(n):
+    """空容器/零尺寸容器（如跨屏残留的 `组 271 拷贝` -2300,0 0x0）：不参与包围盒，也不生成节点。"""
+    if n.get("type") != "container":
+        return False
+    if not (n.get("children") or []):
+        return True
+    return (n.get("width") or 0) <= 0 or (n.get("height") or 0) <= 0
+
+
 def extent(n):
     x, y, w, h = n.get("x", 0), n.get("y", 0), n.get("width", 0), n.get("height", 0)
     box = [x, y, x + w, y + h]
@@ -437,7 +446,7 @@ def extent(n):
         # 容器尺寸/原点取「子节点递归包围盒」（与工程惯例一致）。raw 里 Sketch 编组的 bounds 偶尔是整块画板
         # （如 5198x2584 的 天赋详情/队伍调整 组，子层才是真实绝坐标），此时不能用自身矩形兜底，否则会生成
         # 一个覆盖全画板的巨 Box。
-        kids = [extent(c) for c in n["children"] if c.get("visible", True)]
+        kids = [extent(c) for c in n["children"] if c.get("visible", True) and not _degenerate(c)]
         if kids:
             cb = [min(k[0] for k in kids), min(k[1] for k in kids),
                   max(k[2] for k in kids), max(k[3] for k in kids)]
@@ -463,6 +472,14 @@ def find_groups(nodes):
         med = cnts[len(cnts) // 2]
         tol = max(3, int(med * 0.25))
         if any(abs(len(m.get("children", [])) - med) > tol for m in mem):
+            continue
+        # 同组容器必须同尺寸（宽高各自在 ±10% 内）：同名归并会把「组 11」这种整块灰槽(233x103)和
+        # 单个加成格「组 288」(104x107) 算成一组，不卡尺寸会生成错位的 gridList 并把灰槽吞掉
+        ews = sorted(extent(m)[2] - extent(m)[0] for m in mem)
+        ehs = sorted(extent(m)[3] - extent(m)[1] for m in mem)
+        mw, mh = ews[len(ews) // 2], ehs[len(ehs) // 2]
+        if any(abs((extent(m)[2] - extent(m)[0]) - mw) > max(6, 0.1 * mw) or
+               abs((extent(m)[3] - extent(m)[1]) - mh) > max(6, 0.1 * mh) for m in mem):
             continue
         ms = sorted(mem, key=lambda n: (n.get("y", 0), n.get("x", 0)))
         rows = []
@@ -635,16 +652,19 @@ def _parent_info(parent):
     return d
 
 
-def find_flat_rows(nodes):
+def find_flat_rows(nodes, exclude_ids=None):
     """识别「平铺散层」构成的等距列表：设计稿常把每行压成一张 550x153 位图（组 1 拷贝 9~12），
     而按钮/次数/价格等是同层散落的小图层，没有包在每行 container 里。find_groups 只认 container，
-    这里按「同基名 + 同尺寸 + 同 x + 等距 y」找行锚点，再把第 1 行覆盖范围内的散层收进模板。"""
+    这里按「同基名 + 同尺寸 + 同 x + 等距 y」找行锚点，再把每行覆盖范围内的散层收进该行。
+    伴生层必须整个落在行带内（不能把整屏背景/弹窗底图这些中心恰好靠近行中心的大图层吞进来）。
+    同几行既被行背景容器、又被行内容容器命中时只保留覆盖更全的那组（面积大的 = 带底框的那组）。"""
+    exclude_ids = exclude_ids or set()
     cands = [n for n in nodes if n.get("type") in ("unknown", "image", "container")
-             and (n.get("width") or 0) >= 200 and (n.get("height") or 0) >= 80]
+             and (n.get("width") or 0) >= 200 and (n.get("height") or 0) >= 80 and id(n) not in exclude_ids]
     by = defaultdict(list)
     for n in cands:
         by[(norm_base(n.get("name", "")), num(n.get("width", 0)), num(n.get("height", 0)))].append(n)
-    out = []
+    cand_out = []
     for (base, w, h), mem in by.items():
         if len(mem) < 3:
             continue
@@ -658,22 +678,31 @@ def find_flat_rows(nodes):
         if pitch <= h + 2 or any(abs(d - pitch) > max(3, pitch * 0.08) for d in diffs):
             continue
         x0, y0 = xs[0], ys[0]
-        centers = [y + h / 2.0 for y in ys]
+        mid = {id(m) for m in ms}
         companions = [[] for _ in ms]
         for n in nodes:
-            if id(n) in {id(m) for m in ms}:
+            if id(n) in mid or id(n) in exclude_ids:
                 continue
-            cx = (n.get("x", 0) or 0) + (n.get("width", 0) or 0) / 2.0
-            cy = (n.get("y", 0) or 0) + (n.get("height", 0) or 0) / 2.0
-            if not (x0 - 40 <= cx <= x0 + w + 40):
+            ex = extent(n)
+            # 整层必须落在某一行带内（左右 ±10、上下 ±6），大底盘/整屏图不会被误收
+            if ex[2] < x0 - 10 or ex[0] > x0 + w + 10:
                 continue
-            i = min(range(len(centers)), key=lambda z: abs(cy - centers[z]))
-            if abs(cy - centers[i]) <= h / 2.0 + 12:
+            i = min(range(len(ms)), key=lambda z: abs((ex[1] + ex[3]) / 2.0 - (ys[z] + h / 2.0)))
+            if ys[i] - 6 <= ex[1] and ex[3] <= ys[i] + h + 6:
                 companions[i].append(n)
         members = list(ms) + [n for cs in companions for n in cs]
-        out.append({"base": base, "rows": ms, "template": ms[0],
-                    "template_companions": companions[0], "members": members,
-                    "w": w, "h": h, "pitch": pitch, "done": False})
+        cand_out.append({"base": base, "rows": ms, "template": ms[0],
+                         "template_companions": companions[0], "members": members,
+                         "w": w, "h": h, "pitch": pitch, "done": False})
+    # 去重：面积大的组优先（带底框的整行），它的成员集合已覆盖的面积小的那组丢弃
+    cand_out.sort(key=lambda g: -(g["w"] * g["h"]))
+    out, taken = [], set()
+    for g in cand_out:
+        if any(id(r) in taken for r in g["rows"]):
+            continue
+        out.append(g)
+        for m in g["members"]:
+            taken.add(id(m))
     return out
 
 
@@ -1160,7 +1189,8 @@ def find_prefab_binds(nodes, ctx):
         absorbed = []
         for n in nodes:
             raw = str(n.get("name") or "")
-            if not any(_name_eq(raw, an) for an in anames):
+            rn = clean_name(raw)
+            if not any(_name_eq(raw, an) or re.fullmatch(re.escape(clean_name(an)) + r"\d*", rn) for an in anames):
                 continue
             # detect 重名的层只吸收真正命中的那个，避免误伤
             if re.sub(r"\s+", "", raw) in detnames and id(n) not in ids:
@@ -1182,7 +1212,7 @@ def find_prefab_binds(nodes, ctx):
         if any(id(m) in claimed for m in absorbed + matched):
             continue
         b = {"rule": rule, "uuid": uuid, "rel": rel, "name": _prefab_name(rule),
-             "x": x, "y": y, "absorbed": absorbed, "overrides": [], "done": False}
+             "x": x, "y": y, "absorbed": absorbed, "matched": matched, "overrides": [], "done": False}
         if rule.get("size_from_detect"):
             ex = extent(matched[0])
             b["width"], b["height"] = num(ex[2] - ex[0]), num(ex[3] - ex[1])
@@ -1253,7 +1283,7 @@ def list_item_rule(base, w, h, tol=3, raw_name=None):
 
 
 def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
-    nodes = [n for n in raw_nodes if n.get("visible", True)]
+    nodes = [n for n in raw_nodes if n.get("visible", True) and not _degenerate(n)]
     # 递归进子容器时保留外层 absorption 状态，返回后恢复
     prev_siblings, prev_absorbed = getattr(ctx, "siblings", None), getattr(ctx, "absorbed", set())
     ctx.siblings = nodes
@@ -1262,7 +1292,9 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     pbinds = find_prefab_binds(nodes, ctx)
     by_abs = {}
     for b in pbinds:
-        for m in b["absorbed"]:
+        # 触发层（matched）也算在内：prefab 实例落在「它所有组成层里 z 序最低的那层」的位置，
+        # 否则触发层在底层、被吸收层在上层时整个 prefab 会被画到上层内容之上（盖住行列表等）
+        for m in b["absorbed"] + list(b.get("matched") or []):
             by_abs[id(m)] = b
     ctx.prefab_absorbed = set(by_abs)   # 已被 prefab 吸收的层不再作为 Button.label 候选
     rest = [n for n in nodes if id(n) not in by_abs]
@@ -1274,15 +1306,22 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
             gid[id(m)] = g
             consumed.add(id(m))
     # 平铺散层列表：在常规 container 分组之外再识别一轮
-    flat = find_flat_rows([n for n in rest if id(n) not in consumed])
+    flat = find_flat_rows([n for n in rest if id(n) not in consumed], exclude_ids=set(by_abs))
     fid = {}
+    flat_extra = set()
     for f in flat:
+        # 只有行锚点 + 模板行伴生层参与「List 落位」；其它行的伴生层（第 2..N 行内容）整行收进 List 后不再单独生成，
+        # 否则它们里 z 序最低的那个会把整个 List 拽到底层（被弹窗底图盖住）
+        anchors = set(id(m) for m in f["rows"]) | set(id(m) for m in f["template_companions"])
         for m in f["members"]:
-            fid[id(m)] = f
+            if id(m) in anchors:
+                fid[id(m)] = f
+            else:
+                flat_extra.add(id(m))
     used = set()
     out = []
     for n in reversed(nodes):
-        if id(n) in ctx.absorbed:
+        if id(n) in ctx.absorbed or id(n) in flat_extra:
             continue
         b = by_abs.get(id(n))
         if b is not None:

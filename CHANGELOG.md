@@ -2,6 +2,32 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.4.1] - 2026-12-23
+
+「过关斩将2」设计稿实战演练（6 画板→7 屏，生成到工程 `assets/pages/breakThroughAI/`）暴露的画板识别/列表分组/渲染问题修复。用户口径：项目默认 720×1280，宽度超过 720 的必是两个独立 UI，需要拆分。
+
+### Fixed
+
+- **`lanhu_api.py` 画板识别**：
+  - 被撑大的画板组（`组 7` 2921×1607，内含邻屏 `组 10` 整组副本）中心落在邻屏范围内时不再被当作「已在屏内」并进邻屏：判定为 stretched group（bbox 覆盖邻屏且同位置尚无屏）后仍按自身 left/top 单独建 720×1280 屏。修复前 `BreakThroughBuffPresetView` 顶层多出一个 `box_7 (-763,0 2921×1607)`。
+  - 跨屏嵌套副本剔除：某屏图层树里与另一屏顶层屏组/整屏图层同 bbox（±12px）的成组图层（`layerSection/groupLayer/group` 且 `layers` 非空）直接剔除。修复 `组 10` 混进 `组 7` 主界面整组（子节点 106→31）；只认出成组图层，不误剔屏内整屏背景位图。
+- **`to_specs.py` 零尺寸容器**：`_degenerate(n)`（容器无子节点或宽/高≤0，如 `组 277` 里的 `组 291 拷贝` 0×0）不参与 extent、不进节点树，避免在 `collect(cx,cy)` 落成孤儿节点污染外层坐标。
+- **`to_specs.py` 弹窗吸收**：`bind` 类 prefab 吸收层名允许尾随数字（`img_com_djkbqygb1/2/3` → `CommonDialogView`）。
+- **`to_specs.py` prefab 落位 z 序**：按该组全部成员（触发 + matched + absorbed）中 z 序最低者落位；此前只看 absorbed，触发层在底层时整个弹窗被画到列表之上把 rowList 盖住（排名奖励 MAE 32.64→13.12）。
+- **`to_specs.py` 平铺行（`find_flat_rows`）**：伴生层必须整层落在行带内（左右 ±10、上下 ±6），不再用中心点 ±h/2 把整屏背景/弹窗周围图层吸进模板；候选组按面积大到小去重（带底框的整行优先，行锚点被占则丢弃另一组）；非 anchors 的 `flat_extra` 不再单独生成节点（否则第 2..N 行 z 序最低的成员会把整个 List 拽到底层）。
+- **`to_specs.py` `find_groups` 同尺寸校验**：同名兄弟容器宽高须各自在 ±max(6px,10%) 内，否则不成 List。`组 11`（整块双格槽 233×103）与 `组 288`（单格 104×107）不再并成错位 gridList 吞掉灰槽，增益选择 BUFF 加成格对齐（MAE 16.2→14.17）。
+- **`render_check.py` 约束布局**：新增 `_fit_constraints(node,pw,ph)`，prefab 实例尺寸 ≠ prefab 根尺寸时按子节点 `left/right/top/bottom/centerX/centerY` 递归重算（`CommonDialogView.imgBg` 四边 0 拉伸、`imgClose` bottom 贴底、标题居中）。
+
+### Added
+
+- 离线单测 2 例（共 45 例）：`test_nested_foreign_screen_group_dropped`、`test_same_name_mixed_size_containers_not_grouped`。
+- `SKILL.md` 底稿规则补：stretched 画板组建屏 / 跨屏嵌套副本剔除 / 零尺寸容器 / 弹窗吸收数字后缀 / prefab 落位 z 序 / 平铺行伴生层限界与 flat_extra / `find_groups` 同尺寸 / 渲染约束布局；已知限制补「业务 prefab（SkinItem、BreakThroughBuffItem 等）不自动装配」。
+
+### Verified
+
+- 过关斩将2 稿（`jun02/skilltest/bt_cc03/`）：7 个 `.lh` 全 `VALID`，`TOTAL artboards=7 img=131 label=129(折行12) box=38 list=2 button=6 prefab=16 grid=47 fuzzy=35 found=0 alias=0 color=5 skip=22`。
+- MAE：BreakThroughRankAwardView 13.12、BreakThroughRewardView 12.77、BreakThroughBuffRelpaceView 14.53、BreakThroughBuffPresetOpenView 14.95、BreakThroughBuffPresetView 14.79、BreakThroughBuffSelectView 14.17、BreakThroughView 38.57（主界面立绘 `SkinItem` 等业务 prefab 未装配，画面缺三个角色）。
+
 ## [1.4.0] - 2026-12-23
 
 对照「公平竞技场2」10 画板设计稿在工程 `assets/pages/fairnessarena` 的人类手写 `.lh`，补齐 `assets/pages/common/` 公共组件的自动装配。
