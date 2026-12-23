@@ -25,7 +25,10 @@
 - **重复行/网格 → `List`**：① 规则排列的兄弟容器；② 平铺散层等距行（每行压成一张 ~550×153 位图、按钮/次数/价格散在同层）——同基名+同尺寸+同 x+等距 y ≥3 行即生成 `List`，以第 1 行（含 ±12px 内按钮/文本）作 `itemRender`，`spaceY = 行距-行高`（`scrollType:2`、挂 `ItemListRenderHandler.ts`）；行模板命中 `rules/prefab_rules.json` 的 `list_items` 时 `itemRender` 直接用工程 prefab 实例（如 `组 1` 550×153 → `LimitGiftItem.lh`），否则内联在当前 `.lh`；不规则布局保持静态。
 - **按钮生成 `Button`**：切图名 `btn_` 开头且 ≥40×30 → `Button`，`stateNum` 按切图自然高 ÷ 节点高推断（两态合并图如 `btn_com_mzmy` 190×124 放 176×62 → 2）；竖排两态页签（整图 `120×204` 或局部露出 `120×94`）统一规范到单态 `120×102` 底对齐 + `stateNum=2`；多态按钮上的设计稿文字吸收进 `Button.label` + `labelColors`，不另叠 Label。
 - **公共 prefab 自动装配**：`rules/prefab_rules.json` 登记「设计稿特征 → 工程 prefab」（uuid 从 `<项目>/assets/<prefab>.meta` 读）——`顶部` 693×124 → `HomeHeadResourceView.lh`（放 0,0）；`元宝资源`+`铜钱资源` 顶层散件 → `CommonTopResItem.lh`（放 176,26，连同 `微信关闭` 一起吸收）；`组 1` 550×153 平铺行 → List.itemRender 用 `LimitGiftItem.lh`。`build_lh.py` 走 IDE `scene.instantiatePrefab` 落盘，结果与工程里手工摆的 prefab 实例同构（`_$prefab`+`name`+`x/y`+`active/visible`）。
-- **文本折行**：含换行或文本框明显高于一行 → `wordWrap + fitContent=height`；单行 `fitContent=yes` + 中心锚点。
+- **自动视觉分组（`to_specs.py` 末尾 `auto_group`，`--no-group` 关闭）**：把视觉上同属一体的兄弟层自动收进 `Box` 组——底板（Image ≤ 画布 15%）吸收压在其上的文字/小图/小角标成「格/卡/气泡」；设计稿用一个托盘容器装多格的（`组 11` 233×103）拆回独立格组；相交 Box 合并（带面积比下限防小卡被大容器吞）；含按钮/预制体的操作行带成组（底栏）；浮层组（气泡）按 z 序垫后。`specs.decisions.md` 有「自动分组」节、控制台 `group=N`。
+- **模型视觉重分组（`scripts/regroup.py`）**：1:1 落盘渲染后，`outline` 打印每屏大纲（类型/名/绝对 bbox/文本/切图）给模型对着渲染图看；模型写 `regroup_plan.json`（`rename` 语义命名 / `group` 合并松散兄弟 / `ungroup` 拆壳 / `to_list` 把同规格规则排列的多个兄弟组转成 `List`+itemRender），`apply` 改 `specs.json` 后重建。plan 落盘可重放。
+- **文本折行**：设计稿已给显式换行 → 硬换行（不设 `wordWrap`、`fitContent=yes`，与工程既有 `.lh` 写法一致）；无换行但框高明显大于一行 → `wordWrap + fitContent=height`；单行 `fitContent=yes` + 中心锚点。`leading` 按引擎语义写**额外行间距**（= 设计稿行距 − 字号，≤0 不写）。
+- **离线渲染按引擎语义**：用工程默认字体（`PlayerSettings.defaultFont` → `assets/subset.TTF`），文本框 + `align/valign` + `wordWrap` 折行 + leading 行推进与运行时同口径，并统计 `label_overflow`（放不下文本框的 Label，应为 0）。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、重算 Box/List 宽高、半像素取整——`build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 - **环境自举**：`bootstrap.py` 检查 Python 依赖、自动安装 `lanhu-mcp` fork（仓库自带 `vendor/lanhu-mcp` 源码）、登记 `mcp.json`（改前备份）、提醒登录蓝湖与打开 LayaAir IDE 的 AI/MCP 服务。
 
@@ -105,7 +108,8 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ```
 
 `fetch_raw.py` 可选 `--image-id <id>`（链接里没有设计稿 id 时）、`--no-preview`、`--list`。  
-`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）、`--reddot`（模型复核后指定挂 `Reddot.ts` 的按钮）、`--refresh-facts`。  
+`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）、`--reddot`（模型复核后指定挂 `Reddot.ts` 的按钮）、`--refresh-facts`、`--no-group`（不让脚本自动分组）。  
+`regroup.py outline --specs work/specs.json [--only XxxView] --out work/outline.md` 出大纲；模型写 `regroup_plan.json` 后 `regroup.py apply --specs work/specs.json --plan work/regroup_plan.json`，再重跑 `build_lh` + `render_check`。
 `build_lh.py` 依赖 IDE MCP；先跑 `bootstrap.py` 确认在线。`render_check.py` 只读 `.lh` 与 `preview.png`，不需要 IDE。
 
 ### 在 WorkBuddy / 智能体里用
@@ -151,10 +155,11 @@ scripts/
   user_config.py             用户配置：项目路径、UI 导出目录名、缺失图片搜索路径（~/.laya-ui-from-lanhu/config.json）
   lanhu_api.py               蓝湖 API 客户端 + Sketch JSON → raw-tree（raw.ts 的 Python 移植 + 平铺/散件屏/浮层归属）
   fetch_raw.py               链接 → raw-tree.json / meta.json / preview.png
-  to_specs.py                raw → specs.json（+ 模糊切图名 / 九宫格 / 折行 / 素材目录搜图补图 / 缺图清单与提醒）
+  to_specs.py                raw → specs.json（+ 模糊切图名 / 九宫格 / 折行 / 自动视觉分组 / 素材目录搜图补图 / 缺图清单与提醒）
+  regroup.py                 模型视觉重分组工具：outline 出大纲 / apply 执行 plan（rename/group/ungroup/to_list）
   laya_mcp.py                LayaAir IDE MCP 最小客户端
   build_lh.py                specs → .lh（IDE 建树落盘 + 落盘校正 + VALID 校验 + 清理临时 Root）
-  render_check.py            .lh 离线渲染 vs design preview
+  render_check.py            .lh 离线渲染 vs design preview（工程默认字体 + 引擎文本排版语义 + label_overflow 告警）
 rules/
   grid_db.json               301 种切图九宫格经验值
   name_alias.json            乱名/占位层 ↔ 工程已有切图/预制体/动态资源（底/返回按钮/组 266/全服奖励/顶部/组 29=IconItem/元宝资源等顶部散件/道具头像 id/拼合截图位图登记等）

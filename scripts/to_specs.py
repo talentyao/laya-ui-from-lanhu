@@ -446,17 +446,313 @@ def extent(n):
         # 容器尺寸/原点取「子节点递归包围盒」（与工程惯例一致）。raw 里 Sketch 编组的 bounds 偶尔是整块画板
         # （如 5198x2584 的 天赋详情/队伍调整 组，子层才是真实绝坐标），此时不能用自身矩形兜底，否则会生成
         # 一个覆盖全画板的巨 Box。
-        kids = [extent(c) for c in n["children"] if c.get("visible", True) and not _degenerate(c)]
+        kids = [extent(c) for c in n["children"] if c.get("visible", True) and not _degenerate(c) and not _off_canvas(c)]
         if kids:
             cb = [min(k[0] for k in kids), min(k[1] for k in kids),
                   max(k[2] for k in kids), max(k[3] for k in kids)]
-            own_ok = (w > 0 and h > 0 and cb[2] > cb[0] and cb[3] > cb[1]
+            cbw, cbh = cb[2] - cb[0], cb[3] - cb[1]
+            # 「紧贴子层」= 自身矩形不比子层包围盒多出 max(16px, 15%)：编组 bounds 被撑大（组 277 720×1572 屏底堆了
+            # 画板外的多余图层、或整板 bounds）时退回子层包围盒
+            tight = (w <= cbw + max(24, 0.15 * cbw)) and (h <= cbh + max(24, 0.15 * cbh))
+            own_ok = (w > 0 and h > 0 and cbw > 0 and cbh > 0
                       and x - 2 <= cb[0] and y - 2 <= cb[1] and cb[2] <= x + w + 2 and cb[3] <= y + h + 2
-                      and (w * h) <= (cb[2] - cb[0]) * (cb[3] - cb[1]) * 2.5)
+                      and (w * h) <= cbw * cbh * 2.5 and tight)
             # 容器自身矩形正常（紧贴子层）就用它；矩形明显畸大（整板 bounds）或子层越界时退回子节点包围盒
             if not own_ok:
                 box = cb
     return box
+
+
+def _off_canvas(n):
+    """整层落在画板竖向范围之外（y≥1280 或 y+h≤0）：设计稿里常把多余状态/重复图层堆在屏下方，渲染不到也不该进 .lh。"""
+    e = extent(n)
+    return e[1] >= CANVAS_H or e[3] <= 0
+
+
+# ============ 自动分组：把「视觉上在一起」的兄弟层收进 Box 组 ============
+CANVAS_W, CANVAS_H = 720.0, 1280.0
+SURFACE_MAX_FRAC = 0.15   # 底板面积 ≤ 画布 15% 才当「小底板」吸收（加成格/卡片/气泡）；整块面板（img_com_kls 等）不吸
+AUTO_GROUP = True         # main 里 --no-group 可关
+AUTO_NODE_IDS = set()     # auto_group 造出来的 Box 组（按 id 记）：跨层级识别「散装托盘」用
+
+
+def _node_wh(n, ctx=None):
+    p = n.get("props") or {}
+    w, h = p.get("width"), p.get("height")
+    if (w is None or h is None) and n.get("type") == "Prefab":
+        if ctx is not None and n.get("prefab_path"):
+            pd = ctx.prefab_def(n.get("prefab_path"))
+            r = (pd or {}).get("root") or {}
+            if w is None:
+                w = r.get("width", 0)
+            if h is None:
+                h = r.get("height", 0)
+    return num(w or 0), num(h or 0)
+
+
+def _rect(n, ctx=None):
+    """节点在父坐标系里的包围盒 [x0,y0,x1,y1]（Label/Prefab 的 x,y 是锚点不是左上角，要换算）。"""
+    p = n.get("props") or {}
+    w, h = _node_wh(n, ctx)
+    x, y = num(p.get("x", 0) or 0), num(p.get("y", 0) or 0)
+    ax, ay = num(p.get("anchorX", 0) or 0), num(p.get("anchorY", 0) or 0)
+    x0, y0 = x - w * ax, y - h * ay
+    return [x0, y0, x0 + w, y0 + h]
+
+
+def _rarea(r):
+    return max(0.0, r[2] - r[0]) * max(0.0, r[3] - r[1])
+
+
+def _rinter(a, b):
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    return w * h if w > 0 and h > 0 else 0.0
+
+
+def _runion(rs):
+    return [min(r[0] for r in rs), min(r[1] for r in rs), max(r[2] for r in rs), max(r[3] for r in rs)]
+
+
+def _shift_node(n, dx, dy):
+    """节点整体平移 (dx,dy)：x/y 是锚点/左上角，平移量相同直接减；children 是相对坐标不动。"""
+    m = dict(n)
+    p = dict(n.get("props") or {})
+    p["x"] = num(num(p.get("x", 0) or 0) - dx)
+    p["y"] = num(num(p.get("y", 0) or 0) - dy)
+    m["props"] = p
+    if id(n) in AUTO_NODE_IDS:
+        AUTO_NODE_IDS.add(id(m))
+    return m
+
+
+def _group_stem(nm):
+    s = clean_name(nm or "")
+    for pre in ("img_", "bg_", "icon_", "pic_"):
+        if s.lower().startswith(pre):
+            s = s[len(pre):]
+            break
+    return s or "grp"
+
+
+def auto_group(kids, ctx=None, stats=None):
+    """视觉上在一起的兄弟层自动收进 Box 组（输出仍是同层兄弟，只多一层 Box；层级语义留给模型复核改名）：
+      A 底板吸收：小底板（Image，面积 ≤ 画布 15%）把压在它上面的零散层（文字/角标/图标/内层容器，向内 ≥70%）收成一组。
+        加成格 = 槽底图 + 图标字 + 角标（角标底板先吸它的 "3"，再一起被槽底图吸收）；卡片 = 卡底图 + 内容；气泡 = 气泡底 + 两行字。
+      B 整并：只有一个孩子且尺寸贴合的 Box 壳 → 用孩子替换；全是同规格底板小组的「散装托盘」Box（组 11 = 两格并排）拆开、孩子提级。
+      C 合并：同层两 Box 相交 ≥ 较小者 60% → 并成一个 Box（标题+分割线与格子区本就是一块）；
+        剩余散层按「行带相邻」（上下间隙 ≤12 且左右间隙 ≤12）聚成一行 Box（底栏文字+取消/确认）。
+    """
+    if not AUTO_GROUP or len(kids) < 2:
+        return kids
+    C = CANVAS_W * CANVAS_H
+    ents = [{"n": k, "r": _rect(k, ctx), "kind": None} for k in kids]
+    used = set((k.get("props") or {}).get("name") for k in kids)
+    glog = stats.setdefault("groups", []) if stats is not None else None
+
+    def log(s):
+        if glog is not None:
+            glog.append(s)
+
+    def make_group(members, nm, kind):
+        r = _runion([e["r"] for e in members])
+        gx, gy = r[0], r[1]
+        children = [_shift_node(e["n"], gx, gy) for e in members]
+        node = {"type": "Box", "props": {"name": nm, "x": num(gx), "y": num(gy),
+                                          "width": num(r[2] - gx), "height": num(r[3] - gy)}, "children": children}
+        AUTO_NODE_IDS.add(id(node))
+        return {"n": node, "r": r, "kind": kind}
+
+    def inset(ents_list, idxs, g):
+        """删除 idxs（升序）对应项，在最小下标处插入 g。"""
+        lead = idxs[0]
+        keep = [e for k, e in enumerate(ents_list) if k not in set(idxs)]
+        return keep[:lead] + [g] + keep[lead:]
+
+    # ---- A 底板吸收（从小到大处理底板，角标/小底板先成组再被更大的底板吸收）----
+    while True:
+        cand = sorted((_rarea(ents[i]["r"]), i) for i, e in enumerate(ents)
+                      if e["kind"] is None and e["n"].get("type") == "Image" and 0 < _rarea(ents[i]["r"]) <= C * SURFACE_MAX_FRAC)
+        done = False
+        surfs = [(i, _rarea(e["r"]), e["r"]) for i, e in enumerate(ents)
+                 if e["kind"] is None and e["n"].get("type") == "Image" and 0 < _rarea(e["r"]) <= C * SURFACE_MAX_FRAC]
+        for sa, i in cand:
+            s = ents[i]
+            sr = s["r"]
+            mem = []
+            for j, e in enumerate(ents):
+                if j == i:
+                    continue
+                if e["n"].get("type") in ("Prefab", "List"):
+                    continue
+                ea = _rarea(e["r"])
+                if ea <= 0 or ea >= sa:
+                    continue
+                if _rinter(e["r"], sr) / ea < 0.7:
+                    continue
+                # 只归「最上层盖住它的那块底板」：提示气泡的气泡底画在加成格之上，压住格子的那行字属于气泡，
+                # 不能被格子底图吸走（否则气泡只剩半截）
+                top = max((si for si, ar, rr in surfs if ar > ea and _rinter(e["r"], rr) / ea >= 0.7), default=i)
+                if top != i:
+                    continue
+                mem.append(j)
+            if not mem:
+                continue
+            # 只认「底板在成员下面」（draw 序在前）或成员完全被包住；底板若在上层盖住内容（如高亮框）也允许：框是底板之一
+            idxs = sorted([i] + mem)
+            mem_ents = [ents[k] for k in idxs]
+            sname = (s["n"].get("props") or {}).get("name") or "img"
+            nm = dedup(used, "grp_" + _group_stem(sname))
+            g = make_group(mem_ents, nm, "surface")
+            log("%s %sx%s ← 底板 %s + %d 层" % (nm, num(g["r"][2] - g["r"][0]), num(g["r"][3] - g["r"][1]), sname, len(mem)))
+            ents = inset(ents, idxs, g)
+            done = True
+            break
+        if not done:
+            break
+
+    # ---- B1 单孩子 Box 壳（孩子和盒子一样大且贴 0,0）→ 用孩子替换 ----
+    def collapse(ents):
+        out = []
+        for e in ents:
+            n, r = e["n"], e["r"]
+            ch = n.get("children") or []
+            if n.get("type") == "Box" and len(ch) == 1:
+                c = ch[0]
+                cr = _rect(c, ctx)
+                if abs(cr[0]) <= 3 and abs(cr[1]) <= 3 and abs(cr[2] - (r[2] - r[0])) <= 3 and abs(cr[3] - (r[3] - r[1])) <= 3:
+                    c2 = _shift_node(c, -r[0], -r[1])
+                    c2["props"]["name"] = dedup(used, (c2.get("props") or {}).get("name") or "box")
+                    out.append({"n": c2, "r": r, "kind": e["kind"] or ("surface" if id(c) in AUTO_NODE_IDS else None)})
+                    continue
+            out.append(e)
+        return out
+
+    # ---- B2 散装托盘：Box 的孩子全是同规格、互不相交的底板小组（组 11 = 并排两格）→ 提级为独立小组 ----
+    def dissolve(ents):
+        out = []
+        for e in ents:
+            n, r = e["n"], e["r"]
+            ch = n.get("children") or []
+            if n.get("type") == "Box" and len(ch) >= 2 and all(c.get("type") == "Box" and (c.get("children") or []) and id(c) in AUTO_NODE_IDS for c in ch):
+                crs = [_rect(c, ctx) for c in ch]
+                disj = all(_rinter(crs[a], crs[b]) <= 0.02 * max(1.0, min(_rarea(crs[a]), _rarea(crs[b])))
+                           for a in range(len(ch)) for b in range(a + 1, len(ch)))
+                areas = [_rarea(x) for x in crs]
+                if disj and areas and max(areas) <= min(areas) * 1.6:
+                    log("%s(托盘) 拆成 %d 个独立小组" % ((n.get("props") or {}).get("name"), len(ch)))
+                    for c, cr in zip(ch, crs):
+                        c2 = _shift_node(c, -r[0], -r[1])
+                        c2["props"]["name"] = dedup(used, (c2.get("props") or {}).get("name") or "box")
+                        out.append({"n": c2, "r": [cr[0] + r[0], cr[1] + r[1], cr[2] + r[0], cr[3] + r[1]], "kind": "surface"})
+                    continue
+            out.append(e)
+        return out
+
+    # ---- C1 相交 Box 合并 ----
+    def merge_overlap(ents):
+        while True:
+            hit = None
+            boxes = [i for i, e in enumerate(ents) if e["n"].get("type") == "Box" and (e["n"].get("children") or [])]
+            for a in range(len(boxes)):
+                for b in range(a + 1, len(boxes)):
+                    i, j = boxes[a], boxes[b]
+                    ra, rb = _rarea(ents[i]["r"]), _rarea(ents[j]["r"])
+                    if min(ra, rb) <= 0:
+                        continue
+                    inter = _rinter(ents[i]["r"], ents[j]["r"])
+                    # 两块大小相当（min/max ≥ 0.5）且相交 ≥ 较小者 60% 才算同一块（标题+分割线 与 格子区）；
+                    # 小卡片整个落在大容器里(面积差几个量级)不算——那是从属关系，不能并进外层
+                    if inter >= 0.6 * min(ra, rb) and min(ra, rb) >= 0.5 * max(ra, rb):
+                        hit = (i, j, inter / min(ra, rb))
+                        break
+                if hit:
+                    break
+            if not hit:
+                return ents
+            i, j = hit[0], hit[1]
+            mem = [ents[k] for k in sorted((i, j))]
+            na = (mem[0]["n"].get("props") or {}).get("name") or "box"
+            nb = (mem[1]["n"].get("props") or {}).get("name") or "box"
+            nm = dedup(used, "grp_" + _group_stem(na))
+            g = make_group(mem, nm, "merged")
+            log("%s = %s + %s（相交 %d%%）" % (nm, na, nb, int(100 * hit[2])))
+            ents = inset(ents, sorted((i, j)), g)
+
+    # ---- C2 行带：散层（文字/小图/小 prefab/Button）上下间隙 ≤12 且左右间隙 ≤12 的连通块 → 一行 Box ----
+    def band_leaves(ents):
+        def ok(e):
+            t = e["n"].get("type")
+            a = _rarea(e["r"])
+            if a <= 0 or a > C * SURFACE_MAX_FRAC or e["kind"] is not None or t in ("Box", "List"):
+                return False
+            return t in ("Label", "Image", "Button", "Prefab") and (t != "Prefab" or a <= C * 0.05)
+        idx = [i for i, e in enumerate(ents) if ok(e)]
+        par = {i: i for i in idx}
+        def find(x):
+            while par[x] != x:
+                par[x] = par[par[x]]
+                x = par[x]
+            return x
+        for a in range(len(idx)):
+            for b in range(a + 1, len(idx)):
+                i, j = idx[a], idx[b]
+                ri, rj = ents[i]["r"], ents[j]["r"]
+                if max(ri[1], rj[1]) - min(ri[3], rj[3]) <= 12 and max(ri[0], rj[0]) - min(ri[2], rj[2]) <= 12:
+                    par[find(i)] = find(j)
+        comp = defaultdict(list)
+        for i in idx:
+            comp[find(i)].append(i)
+        kill, repl = set(), {}
+        for _, ms in comp.items():
+            if len(ms) < 2:
+                continue
+            ms.sort()
+            mem = [ents[k] for k in ms]
+            if not any(m["n"].get("type") in ("Button", "Prefab") for m in mem):
+                continue   # 只收「操作行」（带按钮/预制体，如底栏 文字+取消/确认）；标题+分割线之类不收
+            nm = dedup(used, "grp_" + _group_stem((mem[0]["n"].get("props") or {}).get("name") or "row"))
+            g = make_group(mem, nm, "band")
+            log("%s 行带 = %s" % (nm, " + ".join(((m["n"].get("props") or {}).get("name") or "?") for m in mem)))
+            kill.update(ms)
+            repl[ms[0]] = g
+        if not kill:
+            return ents
+        out = []
+        for k, e in enumerate(ents):
+            if k in kill:
+                if k in repl:
+                    out.append(repl[k])
+                continue
+            out.append(e)
+        return out
+
+    ents = collapse(ents)
+    ents = dissolve(ents)
+    ents = collapse(ents)
+    ents = merge_overlap(ents)
+    ents = band_leaves(ents)
+    ents = collapse(ents)
+    return [e["n"] for e in tidy(ents)]
+
+
+def tidy(ents):
+    """同层自动小组按阅读顺序（先行后列）排一下，.lh 的 children 顺序更像人写的。
+    与别的兄弟有交叠的小组（悬浮气泡盖住格子）算 overlay：不参与排序、保持原有相对顺序垫到最后（仍在最上层）。
+    互不相交的小组调换顺序不影响渲染。"""
+    n = len(ents)
+    auto = [i for i, e in enumerate(ents) if id(e["n"]) in AUTO_NODE_IDS]
+    # overlay = 压在别的兄弟之上的自动小组（如提示气泡盖住格子）：保持相对顺序垫到最后；被盖的格子照常参与排序
+    overlay = [i for i in auto if any(j < i and _rinter(ents[i]["r"], ents[j]["r"]) > 0.5 for j in range(n))]
+    mov = [i for i in auto if i not in overlay]
+    if len(mov) + len(overlay) < 2:
+        return ents
+    slots = sorted(mov + overlay)
+    new = sorted((ents[i] for i in mov), key=lambda e: (round(e["r"][1] / 8.0), e["r"][0])) + [ents[i] for i in sorted(overlay)]
+    out = list(ents)
+    for pos, e in zip(slots, new):
+        out[pos] = e
+    return out
 
 
 def find_groups(nodes):
@@ -1283,7 +1579,7 @@ def list_item_rule(base, w, h, tol=3, raw_name=None):
 
 
 def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
-    nodes = [n for n in raw_nodes if n.get("visible", True) and not _degenerate(n)]
+    nodes = [n for n in raw_nodes if n.get("visible", True) and not _degenerate(n) and not _off_canvas(n)]
     # 递归进子容器时保留外层 absorption 状态，返回后恢复
     prev_siblings, prev_absorbed = getattr(ctx, "siblings", None), getattr(ctx, "absorbed", set())
     ctx.siblings = nodes
@@ -1355,7 +1651,8 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     # 文本层可能先于所属 Button 被遍历；统一在遍历结束后剔除被吸收的层
     res = [s for rid, s in out if rid is None or rid not in ctx.absorbed]
     ctx.siblings, ctx.absorbed = prev_siblings, prev_absorbed
-    return res
+    # 视觉上在一起的兄弟层自动收进 Box 组（底板吸收 / 托盘拆分 / 相交合并 / 行带）
+    return auto_group(res, ctx, stats)
 
 
 def make_list(g, ox, oy, used, stats, ctx, parent=None):
@@ -1541,12 +1838,23 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                  "color": (ts.get("color") or "#ffffff").lower(),
                  "fitContent": "yes", "align": "center", "valign": "middle"}
         # 多行段落（含换行符，或文本框明显高于一行字）: 项目现有写法是 wordWrap + fitContent=height（按宽度折行，高度自适应）
-        if "\n" in txt or n.get("height", 0) > size * 1.75:
+        # 行距（leading）引擎语义 = 额外行间距（行推进 = 字号 + leading；见引擎 Label 排版 n += height + leading）。
+        # 设计稿/PSD 的 leading 是行距/行高，换算：额外间距 = round(psd_leading) - 字号（≤0 不写）。
+        laya_lead = (int(round(ts["leading"])) - size) if ts.get("leading") else 0
+        t_align = "left" if (ts.get("align") or "left") == "left" else "center"
+        if "\n" in txt:
+            # 设计稿已给出显式分行：硬换行，不再 wordWrap（否则引擎按文本框宽度二次折行，"20-10" 被拆行撑高溢出）。
+            # 工程既有写法同此：无 wordWrap + fitContent=yes + align=center + anchor 0.5（如 lockLb「开服00天\n解锁」）。
             props.update({"text": "\n".join(ln.strip() for ln in txt.split("\n")).strip(),
-                          "wordWrap": True, "fitContent": "height",
-                          "align": "left" if (ts.get("align") or "left") == "left" else "center"})
-            if ts.get("leading"):
-                props["leading"] = int(round(ts["leading"]))
+                          "fitContent": "yes", "align": t_align})
+            if laya_lead > 0:
+                props["leading"] = laya_lead
+            stats["wrap"] += 1
+        elif n.get("height", 0) > size * 1.75:
+            # 无换行符但文本框明显高于一行字：按宽度自动折行，高度自适应（工程既有写法 wordWrap + fitContent=height）
+            props.update({"wordWrap": True, "fitContent": "height", "align": t_align})
+            if laya_lead > 0:
+                props["leading"] = laya_lead
             stats["wrap"] += 1
         if ts.get("bold"):
             props["bold"] = True
@@ -1785,8 +2093,10 @@ def main():
     ap.add_argument("--reddot", default=None,
                     help="模型决定：要挂 Reddot.ts 的按钮，逗号分隔的层名或切图基名，如 btn_djxp,btn_com_mzmy（不给则不挂；工程先例只作提示）")
     ap.add_argument("--refresh-facts", action="store_true", help="重新扫描工程 .lh 更新项目事实缓存")
+    ap.add_argument("--no-group", action="store_true", help="不做自动分组（默认把视觉上在一起的兄弟层自动收进 Box 组；模型可用 regroup.py 再分组）")
     args = ap.parse_args()
-    global ALIAS_CFG, PREFAB_CFG
+    global ALIAS_CFG, PREFAB_CFG, AUTO_GROUP
+    AUTO_GROUP = not args.no_group
     ALIAS_CFG = load_alias(args.rules)
     PREFAB_CFG = load_prefab_rules(args.rules)
 
@@ -1835,13 +2145,13 @@ def main():
 
     out, missing, decs = [], [], []
     ren_all = []
-    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0, "groups": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
             print("!! no nodes for artboard %r" % a["name"])
             continue
-        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "decisions": [], "grid": 0, "wrap": 0}
+        stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "decisions": [], "grid": 0, "wrap": 0, "groups": []}
         ctx.origin = (a.get("left", 0), a.get("top", 0))
         # 画板外残留：设计稿里常有其它屏/弹窗的编组被塞进本画板的图层树（raw 坐标落在画板矩形之外，渲染不到），
         # 丢弃它们（整组 bbox 与画板 [0,0,w,h] 无交集）；若多数节点都在画板外则判定坐标方言不同、不做过滤。
@@ -1873,10 +2183,11 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        decs.append((unit["file"], stats.get("decisions") or []))
+        decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or []))
         for k in ("image", "label", "box", "list", "button", "prefab", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
             total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors", "prefab") else stats[k]
         total["skip"] += len(stats["skip"])
+        total["groups"] += len(stats.get("groups") or [])
         for s in stats["skip"]:
             s2 = dict(s)
             s2.update({"artboard": a["name"], "file": unit["file"]})
@@ -1886,7 +2197,7 @@ def main():
         print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%2d  %s" % (
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
             stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["alias"]), len(stats["colors"]),
-            len(stats["skip"]), "; ".join(stats["lists"])[:60]))
+            len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + "; ".join(stats["lists"])[:60]))
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     # ---- 决策记录：脚本自动做了什么、依据是什么、哪些留给模型确认 ----
@@ -1894,7 +2205,7 @@ def main():
     dl = ["# 自动装配决策记录（供模型复核，可推翻）", "",
           "> 脚本只负责按项目事实/几何特征给出**默认装配**并如实记账；判断类的东西（红点、选中态、整图页签、占位文本）都在下表里列明依据。",
           "> 复核方式：看 `check_sheet.png` / `check_1..N_side.png`；要改就直接改 `specs.json`（它就是 build_lh 的输入）后重跑 `build_lh.py` + `render_check.py`。", ""]
-    for fn, ds in decs:
+    for fn, ds, gs in decs:
         dl += ["## %s" % fn, ""]
         pf = [d for d in ds if d["kind"] == "prefab"]
         bt = [d for d in ds if d["kind"] == "button"]
@@ -1913,6 +2224,10 @@ def main():
             dl.append("")
         if not pf and not bt:
             dl += ["（无自动装配决策）", ""]
+        if gs:
+            dl += ["**自动分组（%d）**（视觉上在一起的兄弟层收进 Box；可改 `specs.json` 或 `regroup.py` 重分组）" % len(gs), ""]
+            dl += ["- %s" % g for g in gs]
+            dl += [""]
     if ren_all:
         dl += ["## 节点名 ASCII 化（脚本自动，占位名，建议模型改成贴切的英文语义名后重跑 build）", "",
                "> 规则：组件名只保留 `[A-Za-z0-9_]`，中文/全角符号去掉后若为空或以数字开头，用类型兜底前缀（txt/box/img/btn/list/node）；同级重名加 `_2`。`text` 属性仍是设计稿原文，只是 `name` 不动中文。", ""]
@@ -2000,8 +2315,8 @@ def main():
         if conf:
             print("   （其中 %d 个是设计稿导出的整屏/拼合截图位图，不是切图，向美术确认底图即可：%s）" % (len(conf), "、".join(conf)))
 
-    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
-        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["fuzzy"],
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d group=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["groups"], total["fuzzy"],
         total["found"], total["alias"], total["colors"], total["skip"]))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)

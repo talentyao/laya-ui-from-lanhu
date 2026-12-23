@@ -36,6 +36,19 @@ def _img(name, x, y, w, h):
     return {"type": "layer", "name": name, "left": x, "top": y, "width": w, "height": h}
 
 
+def _index(node):
+    """递归按 name 建索引（自动分组会给节点套 Box，节点不一定在顶层）。"""
+    out = {}
+    def walk(n):
+        nm = (n.get("props") or {}).get("name")
+        if nm and nm not in out:
+            out[nm] = n
+        for c in n.get("children") or []:
+            walk(c)
+    walk(node)
+    return out
+
+
 def _artboard(name, left, top, layers, w=720, h=1280):
     return {"type": "layerSection", "name": name, "bounds": {"left": left, "top": top, "right": left + w, "bottom": top + h},
             "layers": layers}
@@ -271,8 +284,10 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(title["props"]["fontSize"], 30)
         self.assertEqual(title["props"]["color"], "#f7faff")
         seg = [k for k in kids if k.get("type") == "Label" and k["props"]["text"].startswith("第一行")][0]
-        self.assertTrue(seg["props"].get("wordWrap"))
-        self.assertEqual(seg["props"]["fitContent"], "height")
+        # 设计稿已给显式换行（\r）：硬换行不设 wordWrap（否则引擎按框宽二次折行 → 文本被拆行撑高溢出），
+        # 与工程既有写法一致：fitContent=yes + align=center + anchor 0.5（如 lockLb「开服00天\n解锁」）
+        self.assertNotIn("wordWrap", seg["props"])
+        self.assertEqual(seg["props"]["fitContent"], "yes")
         self.assertEqual(seg["props"]["text"], "第一行\n第二行，很长的段落文本")
         # 简单 List 检测：两个等高同宽、等距的兄弟图片不是 container，所以仍是 Image —— 这里只验证不崩
         miss = json.load(open(os.path.join(self.work, "specs.missing.json"), encoding="utf-8"))
@@ -351,7 +366,7 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(r.returncode, 0, out)
         specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
         kids = specs[0]["tree"]["children"]
-        by = {k["props"]["name"]: k for k in kids}
+        by = _index(specs[0]["tree"])   # 自动分组可能把同在底栏的层收进 Box，递归找
         # 中文层名命中别名后节点名取切图的 ASCII 名（底->img_com_yqqhd）
         self.assertEqual(by["img_com_yqqhd"]["type"], "Image")
         self.assertIn(by["img_com_yqqhd"]["props"]["skin"], ("atlas/common/img_com_yqqhd.png",))
@@ -617,6 +632,23 @@ class TestToSpecs(unittest.TestCase):
         self.assertIn("PanelProgressBar.lh", dec)
         self.assertIn("pbPl", dec)
 
+    def test_render_label_engine_layout_and_overflow(self):
+        # 离线渲染按引擎语义排文本：leading=额外行间距、wordWrap=true 才按框宽折行、align/valign 默认 left/top；
+        # 折后放不下（超框）要报 label_overflow，别再出现"引擎里已溢出、离线图还显示正常"的假阳性
+        import render_check as RC
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280, "_$child": [
+            {"_$id": "a", "_$type": "Label", "name": "ok", "x": 50, "y": 50, "width": 70, "height": 80,
+             "anchorX": 0.5, "anchorY": 0.5, "text": "20-10\n解锁", "fontSize": 26, "color": "#436797",
+             "fitContent": "yes", "align": "center", "valign": "middle", "leading": 2},
+            {"_$id": "b", "_$type": "Label", "name": "bad", "x": 200, "y": 50, "width": 41, "height": 52,
+             "text": "20-10解锁", "fontSize": 26, "color": "#ffffff", "wordWrap": True,
+             "fitContent": "none", "align": "center", "valign": "middle", "leading": 2},
+        ]}
+        im, stat, missing = RC.render_lh(lh, os.path.join(self.proj, "assets"))
+        self.assertFalse(missing)
+        self.assertEqual(stat["label"], 2)
+        self.assertEqual(stat["label_overflow"], 1)   # 只有 bad：41 宽折不下 3 个字宽的内容
+
     def test_render_prefab_overrides_and_panel_clip(self):
         # 离线渲染：prefab 实例展开时 overrides 要传到 Panel 的子节点（pbImg）并按 pbPl 宽度裁剪
         import render_check as RC
@@ -632,7 +664,8 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(stat["prefab"], 1)
         self.assertFalse(missing)
         # 填充区（0<dx<84）：金色 bar 压过深色底；裁剪区外（dx>84）：露出的仍是深色底图
-        r1, g1, b1 = im.getpixel((11 + 40, 115 + 8))
+        # 取填充区左侧未被文字覆盖的点（文本 x=40 默认左对齐，旧版渲染把它当居中画会盖住 dx=40）
+        r1, g1, b1 = im.getpixel((11 + 20, 115 + 8))
         self.assertGreater(g1, 120, (r1, g1, b1))      # 金 220,170,40
         r2, g2, b2 = im.getpixel((11 + 95, 115 + 8))
         self.assertLess(g2, 80, (r2, g2, b2))          # 底 30,30,34
@@ -667,7 +700,7 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(r.returncode, 0, out)
         kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
         self.assertFalse(any(k["type"] == "Label" for k in kids), out)  # 文本已吸收，不重复画
-        by = {k["props"]["name"]: k for k in kids}
+        by = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
         self.assertEqual((by["btn_com_qh01"]["props"]["label"], by["btn_com_qh01"]["props"]["selected"]), ("装备", True))
         self.assertEqual(by["btn_com_qh01"]["props"]["labelColors"], "#676989,#676989,#ffffff")
         self.assertEqual(by["btn_com_qh01"]["props"]["labelSize"], 26)
@@ -1008,6 +1041,128 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("--names", r.stdout.decode("utf-8", "replace"))
         self.assertFalse(os.path.exists(os.path.join(self.work, "specs.json")))
+
+
+    def test_label_linebreak_and_leading(self):
+        # 文本两条规则：① 设计稿显式换行 → 硬换行（不 wordWrap）+ fitContent=yes；② 无换行但框高 > 字号×1.75 → wordWrap + fitContent=height
+        # leading 引擎语义 = 额外行间距（行推进 = 字号 + leading），设计稿 leading 是行距 → 换算 leading-round(fs)，≤0 不写
+        def lab(nm, w, h, txt, size, leading=None, align=None):
+            ts = {"text": txt, "size": size, "color": "#436797"}
+            if leading is not None:
+                ts["leading"] = leading
+            if align:
+                ts["align"] = align
+            return {"name": nm, "type": "text", "x": 100, "y": 100, "width": w, "height": h, "visible": True, "textStyle": ts}
+        self._write_raw([
+            lab("a", 69, 51, "20-10\r解锁", 26, leading=28, align="center"),
+            lab("b", 400, 90, "一段没有换行符但文本框很高的说明文字", 22, leading=30, align="left"),
+            lab("c", 20, 79, "首\n通\n奖\n励", 20, leading=20, align="left"),
+        ])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+
+        def labels(n, acc):
+            if isinstance(n, dict):
+                if n.get("type") == "Label":
+                    acc.append(n["props"])
+                for c in n.get("children") or []:
+                    labels(c, acc)
+            return acc
+        ps = {p["text"]: p for p in labels(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"], [])}
+        a = ps["20-10\n解锁"]
+        self.assertNotIn("wordWrap", a)
+        self.assertEqual(a["fitContent"], "yes")
+        self.assertEqual(a["leading"], 2)                  # 28 - 26
+        self.assertEqual(a["align"], "center")
+        b = [p for t, p in ps.items() if t.startswith("一段没有")][0]
+        self.assertTrue(b.get("wordWrap"))
+        self.assertEqual(b["fitContent"], "height")
+        self.assertEqual(b["leading"], 8)                  # 30 - 22
+        c = ps["首\n通\n奖\n励"]
+        self.assertNotIn("wordWrap", c)
+        self.assertEqual(c["fitContent"], "yes")
+        self.assertNotIn("leading", c)                     # 20 - 20 = 0 不写
+        self.assertEqual(c["align"], "left")
+
+    def test_auto_group_cells_and_tray_split(self):
+        # 视觉上在一起的层自动收进 Box：散层格（槽底图+文字+角标）→ 一个组；相邻两格被设计稿编成一个托盘容器(组 11 233x103)
+        # → 拆成 2 个独立格组（每格 = 槽底图+文字），顶层只剩自动分组的 Box
+        self._atlas_img("img_slot.png", (102, 103))
+        self._atlas_img("img_lock.png", (102, 103))
+        self._atlas_img("img_badge.png", (24, 24))
+        # raw 是「上层在前」：角标在上、槽底图在最下
+        nodes = [
+            _rnode(_text("3", 208, 387, 10, 16, "3", 18, {"r": 255, "g": 255, "b": 255})),
+            {"name": "img_badge", "type": "unknown", "x": 201, "y": 383, "width": 24, "height": 24, "visible": True},
+            _rnode(_text("暴击率", 134, 425, 77, 26, "暴击率", 24, {"r": 255, "g": 255, "b": 255})),
+            {"name": "img_slot", "type": "unknown", "x": 122, "y": 387, "width": 102, "height": 103, "visible": True},
+        ]
+        for gx, gy, nm in ((384, 387, "组 11"), (122, 507, "组 11 拷贝")):
+            nodes.append({"name": nm, "type": "container", "x": gx, "y": gy, "width": 233, "height": 103, "visible": True, "children": [
+                _rnode(_text("20-10 解锁 拷贝", gx + 147, gy + 26, 69, 51, "20-10\n解锁", 22, {"r": 43, "g": 85, "b": 151})),
+                {"name": "img_lock", "type": "unknown", "x": gx + 131, "y": gy, "width": 102, "height": 103, "visible": True},
+                _rnode(_text("20-10 解锁", gx + 16, gy + 26, 69, 51, "20-10\n解锁", 22, {"r": 43, "g": 85, "b": 151})),
+                {"name": "img_lock", "type": "unknown", "x": gx, "y": gy, "width": 102, "height": 103, "visible": True},
+            ]})
+        self._write_raw(nodes)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 5, out + json.dumps([k["props"]["name"] for k in kids]))
+        self.assertTrue(all(k["type"] == "Box" and k["props"]["name"].startswith("grp_") for k in kids), [k["props"]["name"] for k in kids])
+        self.assertFalse(any(k["props"]["name"] in ("box_11", "box_11_2") for k in kids))
+        cell = [k for k in kids if any(c["props"]["name"] == "img_slot" for c in k["children"])][0]
+        # 槽底图 + 文字 + 角标组（角标组 = img_badge + 数字 3）
+        self.assertIn("img_slot", [c["props"]["name"] for c in cell["children"]])
+        self.assertTrue(any(c["type"] == "Label" for c in cell["children"]))
+        badge = [c for c in cell["children"] if c["type"] == "Box"][0]
+        self.assertEqual([c["props"]["name"] for c in badge["children"]], ["img_badge", "txt_3"])
+        # 实际成形的自动组 = 5 个格组 + 1 个嵌套角标组；stdout 的 group= 是统计口径（含被拆解/塌缩的中间壳）
+        ngrp = 0
+        stack = list(kids)
+        while stack:
+            n = stack.pop()
+            if n["type"] == "Box" and n["props"]["name"].startswith("grp_"):
+                ngrp += 1
+            stack.extend(n.get("children") or [])
+        self.assertEqual(ngrp, 6)
+        self.assertRegex(out, r"group=\d+")
+
+    def test_regroup_apply_plan(self):
+        # 模型按视觉重新分组：group(合并松散兄弟成 Box) / rename / ungroup / to_list(同规格规则排列 → List + itemRender)
+        specs = [{"index": 1, "file": "DemoView.lh", "tree": {"type": "Box", "props": {"name": "Root", "x": 0, "y": 0, "width": 720, "height": 1280}, "children": [
+            {"type": "Image", "props": {"name": "slotA", "x": 10, "y": 10, "width": 100, "height": 100, "skin": "atlas/common/a.png"}},
+            {"type": "Label", "props": {"name": "txtA", "x": 60, "y": 60, "width": 40, "height": 20, "anchorX": 0.5, "anchorY": 0.5, "text": "A"}},
+            {"type": "Box", "props": {"name": "wrap", "x": 200, "y": 100, "width": 100, "height": 100},
+             "children": [{"type": "Image", "props": {"name": "k", "x": 0, "y": 0, "width": 100, "height": 100}}]},
+            {"type": "Box", "props": {"name": "c1", "x": 10, "y": 300, "width": 102, "height": 103}, "children": [{"type": "Label", "props": {"name": "t1", "x": 50, "y": 50, "width": 20, "height": 20}}]},
+            {"type": "Box", "props": {"name": "c2", "x": 120, "y": 300, "width": 102, "height": 103}, "children": [{"type": "Label", "props": {"name": "t2", "x": 50, "y": 50, "width": 20, "height": 20}}]},
+        ]}}]
+        sp = os.path.join(self.work, "regroup_specs.json")
+        pl = os.path.join(self.work, "plan.json")
+        json.dump(specs, open(sp, "w", encoding="utf-8"), ensure_ascii=False)
+        json.dump({"views": [{"file": "DemoView.lh", "ops": [
+            {"op": "group", "name": "grpA", "members": ["slotA", "txtA"]},
+            {"op": "rename", "target": "grpA", "name": "cellA"},
+            {"op": "ungroup", "target": "wrap"},
+            {"op": "to_list", "name": "rowList", "members": ["c1", "c2"]},
+        ]}]}, open(pl, "w", encoding="utf-8"), ensure_ascii=False)
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "regroup.py"), "apply", "--specs", sp, "--plan", pl],
+                           capture_output=True)
+        out = (r.stdout + r.stderr).decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(sp, encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual([k["props"]["name"] for k in kids], ["cellA", "k", "rowList"], out)
+        cell = kids[0]
+        self.assertEqual((cell["type"], cell["props"]["x"], cell["props"]["y"], cell["props"]["width"], cell["props"]["height"]), ("Box", 10, 10, 100, 100))
+        self.assertEqual([c["props"]["name"] for c in cell["children"]], ["slotA", "txtA"])
+        self.assertEqual(kids[1]["props"]["x"], 200)           # ungroup: wrap 的孩子提级并叠上 wrap 坐标
+        lp = kids[2]
+        self.assertEqual((lp["type"], lp["props"]["repeatX"], lp["props"]["repeatY"], lp["props"]["spaceX"], lp["props"]["width"]), ("List", 2, 1, 8, 212))
+        self.assertEqual(lp["children"][0]["props"]["name"], "itemRender")
+        self.assertEqual(lp["props"]["_comp"][0]["_$type"], "8880cee8-37d5-453a-97d6-63294b3faec4")
 
 
 class TestConfig(unittest.TestCase):

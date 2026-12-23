@@ -164,12 +164,49 @@ def _fit_constraints(node, pw, ph):
     return c
 
 
+_FONT_CACHE = {}
+
+
+def _project_font(assets):
+    """工程 settings/PlayerSettings.json 的 2D.defaultFont（uuid）→ 字体文件；找不到退回 msyh。"""
+    key = os.path.abspath(assets)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    fp = FONT
+    try:
+        pj = os.path.join(os.path.dirname(key), "settings", "PlayerSettings.json")
+        with open(pj, encoding="utf-8") as f:
+            uuid = ((json.load(f).get("2D") or {}).get("defaultFont") or "").replace("res://", "").strip()
+        if uuid:
+            for root, _d, files in os.walk(key):
+                for fn in files:
+                    if not fn.endswith(".meta"):
+                        continue
+                    try:
+                        with open(os.path.join(root, fn), encoding="utf-8") as f:
+                            if (json.load(f).get("uuid") or "") != uuid:
+                                continue
+                    except Exception:
+                        continue
+                    cand = os.path.join(root, fn[:-5])
+                    if os.path.exists(cand) and cand.lower().endswith((".ttf", ".otf", ".ttc")):
+                        fp = cand
+                        break
+                if fp != FONT:
+                    break
+    except Exception:
+        pass
+    _FONT_CACHE[key] = fp
+    return fp
+
+
 def render_lh(d_lh, assets):
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
-    stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0}
+    stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "label_overflow": 0}
     missing = []
     index = AssetIndex(assets)
     pf_cache = {}
+    font_path = _project_font(assets)
 
     def paste(im, left, top):
         left, top = int(round(left)), int(round(top))
@@ -194,14 +231,58 @@ def render_lh(d_lh, assets):
         pf_cache[uuid] = d
         return d
 
-    def draw_label(text, cx, cy, font_size, color, stroke=0, stroke_color="#000000"):
+    def draw_label(text, left, top, bw, bh, font_size, color, stroke=0, stroke_color="#000000",
+                   align="left", valign="top", leading=0, word_wrap=False):
+        """按 LayaAir Label 的排版语义画文本（与 IDE 预览同口径）：
+        - 文本框 = 锚点换算后的 (left, top, bw, bh)；fitContent=yes 落盘时宽高已是引擎量出的贴合尺寸
+        - 每行推进 = 字体行高(asc+desc) + leading（leading 是额外行间距；省略 = 0）
+        - wordWrap=true 才按框宽折行（逐字贪心）；align 水平对齐 / valign 垂直对齐（引擎默认 left/top）
+        - 字体用工程默认字体（PlayerSettings.defaultFont），与运行时同一字形；找不到退回 msyh
+        返回是否溢出（固定尺寸框放不下文本），累计到 stat["label_overflow"]"""
         dr = ImageDraw.Draw(canvas)
         try:
-            fnt = ImageFont.truetype(FONT, max(6, int(round(font_size))))
+            fnt = ImageFont.truetype(font_path, max(6, int(round(font_size))))
         except Exception:
-            return
-        dr.text((cx, cy), text, font=fnt, fill=_color(color), anchor="mm",
-                stroke_width=int(stroke or 0), stroke_fill=_color(stroke_color, (0, 0, 0, 255)))
+            return False
+        t = str(text).replace("\r\n", "\n").replace("\r", "\n")
+        asc, desc = fnt.getmetrics()
+        line_h = asc + desc
+        lead = leading or 0
+        pitch = line_h + lead
+        bw = float(bw or 0)
+        bh = float(bh or 0)
+        paras = t.split("\n")
+        lines = []
+        if word_wrap and bw > 0:
+            for para in paras:
+                cur = ""
+                for ch in para:
+                    if cur and fnt.getlength(cur + ch) > bw + 0.5:
+                        lines.append(cur)
+                        cur = ch
+                    else:
+                        cur += ch
+                lines.append(cur)
+        else:
+            lines = paras
+        n = max(1, len(lines))
+        block_h = n * line_h + (n - 1) * lead
+        block_w = max([fnt.getlength(ln) for ln in lines] + [0])
+        va = valign if valign in ("top", "middle", "bottom") else "top"
+        y0 = 0.0 if va == "top" else ((bh - block_h) / 2.0 if va == "middle" else bh - block_h)
+        al = align if align in ("left", "center", "right") else "left"
+        sw = int(stroke or 0)
+        fill = _color(color)
+        for i, ln in enumerate(lines):
+            if not ln:
+                continue
+            lw = fnt.getlength(ln)
+            lx = 0.0 if al == "left" else ((bw - lw) / 2.0 if al == "center" else bw - lw)
+            dr.text((left + lx, top + y0 + i * pitch), ln, font=fnt, fill=fill, anchor="la",
+                    stroke_width=sw, stroke_fill=_color(stroke_color, (0, 0, 0, 255)))
+        # 溢出：横向超框（未折行时）或纵向超框（固定高、非自适应）
+        over = (not word_wrap and block_w > bw + 3) or block_h > bh + 3
+        return bool(over and bw > 0 and bh > 0)
 
     def draw(node, ox, oy, pdepth=0, count=True, ovr=None, xf=None):
         nonlocal canvas
@@ -355,9 +436,10 @@ def render_lh(d_lh, assets):
                 # Laya.Button 选中态 state=2（down），两态按钮的 labelColors 也是 up,over,down 三值
                 li = 2 if (sn > 1 and node.get("selected")) else 0
                 col = cols[li] if li < len(cols) else cols[0]
-                draw_label(str(label), left + (w or 0) / 2.0, top + (h or 0) / 2.0,
-                           node.get("labelSize", 24), col, node.get("labelStroke", 0) or 0,
-                           node.get("labelStrokeColor", "#000000"))
+                if draw_label(str(label), left, top, w or 0, h or 0, node.get("labelSize", 24), col,
+                              node.get("labelStroke", 0) or 0, node.get("labelStrokeColor", "#000000"),
+                              "center", "middle"):
+                    stat["label_overflow"] += 1
         elif typ == "Label":
             stat["label"] += 1
             text = node.get("text", "")
@@ -366,10 +448,12 @@ def render_lh(d_lh, assets):
             # prefab 内部（运行时才填数据的模板）的默认占位文案不画，避免 "Label/label" 干扰对比
             if pdepth > 0 and text in ("Label", "label", "Title", "title"):
                 return
-            cx = x - (w or 0) * ax + (w or 0) / 2.0
-            cy = y - (h or 0) * ay + (h or 0) / 2.0
-            draw_label(text, cx, cy, node.get("fontSize", 20) * sy1, node.get("color", "#ffffff"),
-                       node.get("stroke", 0) or 0, node.get("strokeColor", "#000000"))
+            left, top = x - (w or 0) * ax, y - (h or 0) * ay
+            if draw_label(text, left, top, w or 0, h or 0, node.get("fontSize", 20) * sy1, node.get("color", "#ffffff"),
+                          node.get("stroke", 0) or 0, node.get("strokeColor", "#000000"),
+                          node.get("align") or "left", node.get("valign") or "top",
+                          (node.get("leading", 0) or 0) * sy1, bool(node.get("wordWrap"))):
+                stat["label_overflow"] += 1
         elif typ == "Box":
             stat["box"] += 1
             for c in node.get("_$child") or []:

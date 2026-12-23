@@ -2,6 +2,47 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.0] - 2026-12-23
+
+「过关斩将2 / 增益选择」实战暴露的三件事一起收口：① 视觉上在一起的层没有组（格/卡/气泡散着）；② 模型需要在 1:1 还原之后从视觉上重新分组、语义命名并决定哪些转 List item；③ 离线渲染和 IDE 预览不一致（IDE 里「20-10 解锁」溢出，离线图却显示正常）。核心思路仍是「脚本出事实，模型做判断」：脚本做确定性几何分组并出大纲，**视觉重分组归模型**，分组结果落在 `specs.json` 再重编译 `.lh`。
+
+### Added
+
+- **`to_specs.py` 自动视觉分组 `auto_group()`（`--no-group` 关闭）**：转换末尾把同属一体的兄弟层收进 `Box`（`grp_<基名>`，计入 `decisions.md`「自动分组」节、控制台 `grp=N` / `TOTAL ... group=N`）：
+  - A 底板吸收：`Image`（面积 ≤ 画布 15%）吸收压在其上的散层（文本/小图/小 Box）；只允许最上层盖住它的底板吸收（气泡底 `img_com_tipsak` 压住格子的文字归气泡）。
+  - B1 单孩子同尺寸 Box 壳塌缩；B2 散装托盘（孩子全是自动小组、互不相交、面积比 ≤1.6）拆开提级——`组 11` 233×103 装两格 → 两个独立格组（跨层用全局 `AUTO_NODE_IDS` + `_shift_node` 传播）。
+  - C1 相交 Box 合并（相交 ≥ 较小者 60% 且 `min(面积比) ≥ 0.5`，小卡片不被大容器吞）；C2 操作行带（间隙 ≤12 连块、块内含 Button/Prefab 才成组，底栏「剩余次数+取消+确认」）。
+  - `tidy()`：自动小组按阅读顺序排，压在别的兄弟之上的浮层组（气泡 `tipBox`）垫后。
+  - `_off_canvas()`：`extent` 越出屏底（下沿 ≥1280 或在屏上方）的残层丢弃（`组 277` 720×1572 → 720×1280）；`extent` 容差 `max(24, 15%)` 兼容 IconItem 类容器。
+- **`scripts/regroup.py`（模型复核工具：视觉重分组 / 语义命名 / item 化）**：
+  - `outline --specs specs.json [--only 视图] [--out outline.md]`：每屏大纲（类型 / 名 / 相对父坐标 / 绝对 bbox / 文本 / 切图）。
+  - `apply --specs specs.json --plan plan.json`：`{"views":[{"file":"X.lh","ops":[...]}]}`，op 支持 `rename{target,name,in?}`（`in`=父作用域）、`group{name,members}`、`ungroup{target}`、`to_list{name,members,item_name?}`（校验同尺寸 ±6px + 规则排列 → `List{repeatX/Y,spaceX/Y,scrollType:2,_comp:ItemListRenderHandler.ts}` + `itemRender` 模板）。
+  - plan 落盘可重放：重跑 `to_specs` 后再 `apply` 一次即恢复全部语义命名与结构（增益选择实战：`footerBar / buffBonusBox / buffGridBox / cellCritUp / cellCritOwn / cellPlus / cellLock01..05 / tipBox / selectBonusBox / card01..03`）。
+- **`render_check.py` 溢出告警**：`stat["label_overflow"]` 统计固定框放不下的 Label（`label_overflow` 全 0 才算通过验收）。
+
+### Fixed
+
+- **文本：显式换行不再 `wordWrap`**（IDE 预览「20-10 解锁」溢出的根因之一）：设计稿已给 `\r`/`\n` 的文本硬换行——`fitContent=yes`、不设 `wordWrap`、`align` 取设计稿（与工程 `lockLb「开服00天\n解锁」` 等 11 处人类 `.lh` 写法一致）。原先写成 `wordWrap + fitContent=height`，引擎按框宽 69 二次折行（`20-10` 在工程字体 `subset.TTF` 26px 下宽 71px，被拆行撑高溢出格子）。无换行但框高 > 字号×1.75 的段落仍 `wordWrap + fitContent=height`。
+- **文本：`leading` 按引擎语义换算**（溢出根因之二）：引擎行推进 = 行高 + `leading`（CSS `lineHeight = leading + fontSize`），`leading` 是**额外**行间距；设计稿/PSD 的 leading 是行距 → 写 `round(psd_leading) − 字号`（26 号字行距 28 → `leading:2`），≤0 不写。原先直接写 28 等于每行多 28px。
+- **`render_check.py` 与 IDE 预览不一致的三处根因**：
+  - 字体：改用工程 `settings/PlayerSettings.json` 的 `2D.defaultFont`（uuid → `assets/subset.TTF`），找不到才退回 `msyh.ttc`（同 26px 行高 27 vs 35px）。
+  - `draw_label` 重写为引擎排版语义：文本框 = 锚点换算后的框；`align`/`valign` 按真实值（默认 left/top，旧版一律按墨迹居中）；仅 `wordWrap:true` 才按框宽逐字贪心折行；行推进 = 字体行高 + leading。旧版不模拟 `wordWrap` → 引擎里已溢出、离线图仍显示正常（假阳性）。
+  - 离线渲染定位说明：同字体、同排版规则，但不模拟滤镜/mask/粗斜体/抗锯齿与 prefab 运行时数据，最终以 IDE 预览为准。
+
+### Changed
+
+- `SKILL.md`：工作方式表新增「自动分组底稿（脚本）」「视觉重分组（模型）」两行；复核清单新增第 8 条（1:1 之后 `regroup.py outline → plan → apply` 的完整流程与取舍）；流水线表新增第 6 步；底稿规则补自动分组 A/B/C/tidy/off-canvas 与文本新规；已知限制补离线渲染边界与自动分组只懂几何。
+- `README.md`：特性补「自动视觉分组」「模型视觉重分组」「文本折行/leading」「离线渲染按引擎语义」；CLI 段补 `regroup.py` 用法与 `--no-group`。
+- 单测 45 → 49 例：新增 `test_auto_group_cells_and_tray_split`、`test_regroup_apply_plan`、`test_label_linebreak_and_leading`、`test_render_label_engine_layout_and_overflow`；旧断言按新语义更新（`test_end_to_end_specs` 显式换行不 wordWrap；渲染进度条用例取未覆盖点）。
+
+### Verified
+
+- 过关斩将2 / 增益选择重建：7 个 `.lh` 全 `VALID`；`TOTAL artboards=7 img=131 label=121(折行12) box=38 list=2 button=6 prefab=16 grid=47 fuzzy=35 found=0 alias=0 color=5 skip=22 group=92`；`label_overflow=0`。
+- 离线渲染 MAE（v1.4.1 → 字体/排版修正后）：RankAward 13.12→11.39、Reward 12.80→12.10、BuffRelpace 14.53→13.53、BuffPresetOpen 14.95→13.78、BuffPreset 14.79→13.75、BuffSelect 13.99→12.65、BreakThrough 38.47→37.19。
+- 格子文本墨迹盒（增益选择）：设计稿 x[17..84] y[6..55]，离线渲染 x[16..84] y[7..57]。
+- 增益选择模型重分组后节点数：`BreakThroughBuffSelectView.lh` nodes=85，顶层 `img_bj_ptm / CommonDialogView / footerBar / img_panelBg / buffBonusBox / selectBonusBox`。
+- 「解锁」文本落盘：`width:70 height:62 anchorX/Y:0.5 fitContent:"yes" align:"center" valign:"middle" leading:2`（`len → 0`，引擎实测尺寸已收进 102×103 格内）。
+
 ## [1.4.1] - 2026-12-23
 
 「过关斩将2」设计稿实战演练（6 画板→7 屏，生成到工程 `assets/pages/breakThroughAI/`）暴露的画板识别/列表分组/渲染问题修复。用户口径：项目默认 720×1280，宽度超过 720 的必是两个独立 UI，需要拆分。

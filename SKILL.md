@@ -1,6 +1,6 @@
 ---
 name: laya-ui-from-lanhu
-description: 把蓝湖（lanhuapp.com）设计稿链接转成 LayaAir 3.x 的 .lh 皮肤并落盘到工程。分工：脚本只做确定性的活——拉取设计稿原始数据、解析 720×1280 画板、查工程 atlas/素材库、九宫格、缺图清单、扫工程现有 .lh 自动生成「项目事实」（公共 prefab 用法、脚本组件、真实 overrides 样例）、通过 LayaAir IDE MCP 落盘校验、离线渲染并排对比；**组件选型与装配判断由模型来做**（哪些层该换成公共 prefab、哪些按钮挂 Reddot.ts、两态页签的选中态、占位文本填不填），脚本给出默认建议并逐条记账（specs.decisions.md）供模型复核推翻，模型可直接改 specs.json 后重建。当用户贴出蓝湖链接要求"帮我转成 lh / 生成 UI / 还原这个界面"，或问某个 .lh 里的按钮/进度条/头像/prefab 是不是没用对时使用；需要 Node（lanhu-mcp 登录用）和已打开并启用 AI/MCP 的 LayaAir IDE 3.3+。
+description: 把蓝湖（lanhuapp.com）设计稿链接转成 LayaAir 3.x 的 .lh 皮肤并落盘到工程。分工：脚本只做确定性的活——拉取设计稿原始数据、解析 720×1280 画板、查工程 atlas/素材库、九宫格、缺图清单、扫工程现有 .lh 自动生成「项目事实」（公共 prefab 用法、脚本组件、真实 overrides 样例）、通过 LayaAir IDE MCP 落盘校验、离线渲染并排对比；**组件选型与装配判断由模型来做**（哪些层该换成公共 prefab、哪些按钮挂 Reddot.ts、两态页签的选中态、占位文本填不填），脚本给出默认建议并逐条记账（specs.decisions.md）供模型复核推翻，模型可直接改 specs.json 后重建。当用户贴出蓝湖链接要求"帮我转成 lh / 生成 UI / 还原这个界面"，或问某个 .lh 里的按钮/进度条/头像/prefab 是不是没用对时使用；转换时脚本按几何规则把视觉上同属一体的层自动收进 Box 组（格/卡/气泡/底栏），1:1 还原落盘后由模型用 `regroup.py` 对着渲染大纲从视觉上重新分组、语义命名，并把同规格规则排列的组转成 `List`。需要 Node（lanhu-mcp 登录用）和已打开并启用 AI/MCP 的 LayaAir IDE 3.3+。
 agent_created: true
 ---
 
@@ -22,6 +22,8 @@ agent_created: true
 | 确定性事实 | 脚本 | raw-tree 解析、atlas/素材库查图、九宫格（`grid_db.json` + 切图 `.meta` 的 `sizeGrid`）、缺图分类、补图导入 |
 | 项目通用做法 | 脚本现扫工程 | `project_facts.py` 扫 `assets/pages/**/*.lh`：脚本组件 `_$comp` 的 uuid/scriptPath、Button 挂 Button.ts/Reddot.ts 的真实皮肤清单、各公共 prefab 的 uuid / 内部子节点 id / 使用次数 / **真实实例 overrides 样例**。写进 `<work>/project_facts.md`（摘要）+ `project_facts.json` |
 | 默认底稿 | 脚本 | `to_specs.py` 把设计稿转成 `specs.json`（Image/Label/Box/List/Button + 明确的装配：如顶部条→`HomeHeadResourceView`、`<底图>`+`<底图>$bar` 成对→`PanelProgressBar`），并在 **`specs.decisions.md`** 里逐条写明「装了什么、依据是什么、哪些是推断（选中态/整图页签/红点先例）」 |
+| 自动分组底稿 | 脚本 | `to_specs.py` 末尾 `auto_group`：底板吸收散层 → 格/卡组、整块托盘拆成独立格、相交 Box 合并、操作行带成组；`tidy` 按阅读顺序排组、浮层（气泡等）垫后。`--no-group` 关闭 |
+| **视觉重分组** | **模型** | 1:1 落盘渲染后：`regroup.py outline` 看大纲 + 对 `check_NN_side.png` 判断视觉分组 → 写 plan（`rename/group/ungroup/to_list`）→ `regroup.py apply` 改 `specs.json` → 重跑 3–4 |
 | **装配判断 / 复核** | **模型** | 读 `preview.png` / `project_facts.md` / `specs.decisions.md`，对照设计稿检查并**直接改 `specs.json`**（或加 `--reddot` 等参数重跑），再 `build_lh` + `render_check` 看并排图，直到与设计稿一致且符合工程习惯 |
 
 模型必须真正复核的几件事（脚本只给默认值/提示，不替你做主）：
@@ -45,6 +47,10 @@ agent_created: true
 5. **多颗星星统一用 `HeroStarListItem`**：工程 30+ 处星条（`project_facts.md` 可查）都用 `pages/hero/item/HeroStarListItem.lh`（内部 `listStar` 是 `List`，`_$id=dcze8sc4`，`img_com_star` 48×48），而不是散排多张星图或把不等星数合并成重复 List。做法是实例带 `anchorX/Y=0.5`、`width/height`（星数总宽/48）、`scaleX/Y`（单星设计尺寸÷48），并用 `_$child` override `dcze8sc4` 设 `repeatX`（星数）、`spaceX`（步长/scale−48）、`width`；升星弹窗惯用名 `curStarList`/`nextStarList`，其余 `starList`。设计稿不等星数的两组（如 4 星 / 5 星）必须是两个独立实例，不能合并成一个 List 重复。
 6. **复杂列表项抽成独立 `.lh` + `List`**：底框+星级+多行描述这类复杂行（如天赋/技能效果说明，参考 `pages/lingqi/item/LingqiSkillItem.lh`、`LingqiSkillEffItem.lh` 与 `pages/lingqi/view/LingqiSkillView.lh`）不要逐行静态铺开：先建独立 item `.lh`（运行时字段标 `_$var:true`，底框用九宫格，星条用 `HeroStarListItem`，描述用 `wordWrap+fitContent=height`），再在视图里用 `List`（`repeatX/Y`、`spaceY`、`scrollType:2`、挂 `ItemListRenderHandler.ts`）且 `itemTemplate._$ref` 指向该 item 的 prefab 实例（带 `width/height`）。固定行高取能容纳最多文本行的折中值，逐行不同文本/星数由运行时 `array` 填。
 7. **组件名只用 ASCII 标识符**（`^[A-Za-z_][A-Za-z0-9_]*$`，Laya 代码里直接 `view.xxx` 取节点，中文/全角符号没法当属性名）：`to_specs.py` 会先清洗——中文名的 Image/Button 用切图的 ASCII 基名（如 `底`→`img_com_yqqhd`），Label 用 `txt`、容器用 `box` 等兜底占位名、同级重名 `_2`，改名明细写在 `specs.decisions.md`「节点名 ASCII 化」。**模型复核时把这些占位名改成贴切的英文语义名**（参考工程习惯：`card01`、`titleBox`、`skillBox`、`bottomBox`、`txt_name`、`txt_default`、`txt_atk/hp/pdef`、`txt_skillName`、`txt_bonusTitle`、`cardLeft/cardRight`、`skinBonusBox`、`bonusContent`），保留设计稿文本在 `props.text` 里、`name` 不动中文。
+8. **从视觉上重新分组、语义命名与 item 化（1:1 还原之后做）**：`auto_group` 只按几何给出第一版分组，名字是 `grp_*`/`box_*` 占位。落盘并看过 `check_NN_side.png` 之后，模型做一次语义重分组：
+   - `python scripts/regroup.py outline --specs <work>/specs.json --only XxxView --out <work>/outline.md`：每屏大纲（类型/名/相对父坐标/绝对 bbox/文本/切图），对照渲染图看哪些层视觉上是一体；
+   - 写 `<work>/regroup_plan.json`：`{"views":[{"file":"XxxView.lh","ops":[...]}]}`。op：`rename{target,name,in?}`（语义名，如 `cellCritUp`/`card01`/`footerBar`/`tipBox`/`buffGridBox`；`in`=父作用域，解决同级同名）；`group{name,members}`（松散兄弟收进新 Box，按原 z 序）；`ungroup{target}`（拆 Box 孩子提级）；`to_list{name,members,item_name?}`（同规格 ±6px 且规则排列的多个兄弟 → `List` + itemRender 模板，挂 `ItemListRenderHandler.ts`）；
+   - `python scripts/regroup.py apply --specs <work>/specs.json --plan <work>/regroup_plan.json` → 重跑 3–4。**分组只改树与命名、不改坐标**；`regroup_plan.json` 落盘保存、可重放（重跑 `to_specs` 后再 apply 一次即可，差异应只剩你改的东西）；拿不准的同类组只 `group` 不 `to_list`（转 List 前确认成员同尺寸、同子结构，如 4×2 的格组、三张选项卡）。
 
 ### 改 `specs.json` 的格式速查
 
@@ -93,10 +99,11 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 |---|---|---|
 | 0 项目事实 | `project_facts.py --project <P> --out <work> [--refresh] [--only 关键字] [--detail N]` | `<work>/project_facts.md`（项目惯例摘要）、`project_facts.json`。扫一次缓存于 `~/.laya-ui-from-lanhu/cache/`；改了工程后可 `--refresh` |
 | 1 取数 | `fetch_raw.py "<URL>" --out <work>` | `raw-tree.json`、`meta.json`、`preview.png` |
-| 2 底稿 | `to_specs.py --raw <work> --names "..." [--reddot a,b] [--refresh-facts]` | `specs.json`、`specs.decisions.md`、`specs.missing.json/.md` |
+| 2 底稿 | `to_specs.py --raw <work> --names "..." [--reddot a,b] [--refresh-facts] [--no-group]` | `specs.json`（含自动几何分组）、`specs.decisions.md`（含「自动分组」节）、`specs.missing.json/.md` |
 | 3 落盘 | `build_lh.py --specs <work>/specs.json --out-dir pages/...` | `<项目>/assets/pages/.../<View>.lh`（VALID 校验） |
 | 4 自检 | `render_check.py --specs <work>/specs.json --out-dir pages/...` | `<work>/check_NN_side.png`（左设计稿 右 .lh 渲染）、`check_sheet.png` |
-| 5 复核 | **模型**：读 `project_facts.md` + `specs.decisions.md` + 看 `check_sheet.png`，改 `specs.json`（或 `--reddot` 重跑 2），重复 3–4 | 决策落实、并排图对齐 |
+| 5 复核 | **模型**：读 `project_facts.md` + `specs.decisions.md` + 看 `check_sheet.png`，改 `specs.json`（或 `--reddot` 重跑 2），重复 3–4 | 决策落实、并排图对齐、`label_overflow=0` |
+| 6 视觉重分组 | **模型**：`regroup.py outline` → 写 `regroup_plan.json` → `regroup.py apply` → 重跑 3–4 | 语义化命名、按视觉重新分组、同类组 `to_list`；plan 落盘可重放 |
 
 `pipeline.py "<URL>"` 是 1→4 的一条命令快捷方式（可选 `--project --out-dir --asset-search --copy-found/--no-copy-found --work --bg-color --no-grid --suffix --stop-after fetch|specs`），适合常规稿先跑通再复核；**交付前仍要做第 5 步**。
 
@@ -110,7 +117,12 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - **类型**：`text`→Label；`container`→Box；`image/unknown/shape`→名字清洗查 `assets/atlas/**`→Image；**`btn_` 开头且 ≥40×30 → Button**（`stateNum` 按切图自然高÷节点高推断，±0.25 内取 2/3；竖排两态页签整图/局部露出均规范到单态尺寸贴底、官方 `stateNum=2`；多态按钮选中态由 preview 像素比判定，按钮范围内文本吸收为 `Button.label`+`labelColors`）；否则查素材目录→命中可 `--copy-found` 导入；都没有进缺图清单。
 - **顺序**：Sketch 从上到下 → `.lh` children 逆序（下层在前）。
 - **List**：① 兄弟容器（同名去尾数字）≥2 且排列规则（纵/横向等高等距对齐，或网格）→ List + `ItemListRenderHandler.ts`；② **平铺散层等距行**（每行压成 ~550×153 位图、按钮/次数/价格散落同层）：同基名同尺寸同 x 等距 y ≥3 行 → 以第 1 行建 `itemRender`（±12px 内的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`；行模板命中 `list_items`（`组 1` 550×153 → `LimitGiftItem.lh`）时 `itemRender` 直接用该 prefab 实例并填文本 overrides。不规则布局保持静态 Box。平铺行细节：伴生层（同行按钮/文本/底框）必须**整层落在行带内**（左右 ±10、上下 ±6）才收进模板，组去重按面积大到小（带底框的整行优先，行锚点被占用则丢弃另一组）；非 anchors 的 `flat_extra`（其它行的伴生层）不生成独立节点，只留第 1 行模板 + 列表。①的兄弟容器同组还要求**同尺寸**（宽高各自 ±max(6px,10%)）：同名归并会把 `组 288`（单格 104×107）和 `组 11`（整块双格槽 233×103）算成一组生成错位网格并吞掉灰槽，不同尺寸不成 List。
-- **文本**：字号/颜色取 raw `textStyle`（缺省 24 / `#ffffff`）；单行 `fitContent=yes` 中心锚点；含换行或框高 > 字号×1.75 → `wordWrap + fitContent:height + align:left`。
+- **文本**：字号/颜色取 raw `textStyle`（缺省 24 / `#ffffff`）。单行：`fitContent=yes` + `align=center` + `valign=middle` + 中心锚点。**设计稿已给显式换行（`\r`/`\n`）→ 硬换行**：不设 `wordWrap`，`fitContent=yes`、`align` 取设计稿（与工程 `lockLb「开服00天\n解锁」` 等 11 处人类写法一致）——设了 `wordWrap` 引擎会按框宽二次折行（`20-10` 在工程字体 `subset.TTF` 下宽 71px > 框宽 69px，会被拆行撑高溢出格子）。无换行但框高 > 字号×1.75 → `wordWrap + fitContent=height + align:left/center`。**`leading` 是额外行间距**（引擎行推进 = 行高 + leading；CSS `lineHeight = leading + fontSize`），设计稿/PSD 的 leading 是行距 → 换算 `round(psd_leading) - 字号`，>0 才写（26 号字 + 行距 28 → `leading:2`）。
+- **自动分组（`auto_group`，`--no-group` 关闭）**：转换末尾把视觉上同属一体的兄弟层收进 `Box`（名 `grp_<基名>`），记在 `specs.decisions.md`「自动分组」节、控制台 `group=N`：
+  - A 底板吸收：`Image`（面积 ≤ 画布 15%）吸收压在其上的散层（文本/小图/小 Box，与其相交且自身面积更小）；只允许**最上层**盖住它的底板吸收（被气泡底压住的格子文字归气泡，不被格子吸走）；
+  - B1 单孩子 Box 壳塌缩（孩子贴 0,0 且同尺寸）用孩子替换；B2 散装托盘（Box 孩子全是自动小组、互不相交、面积比 ≤1.6）拆开提级——设计稿用一个容器装了多格（`组 11` 233×103 装两格）时还原成独立格组（跨层靠全局 `AUTO_NODE_IDS` 追踪）；
+  - C1 相交 Box 合并（相交 ≥ 较小者 60% 且 `min(面积比) ≥ 0.5`，防小卡片被大容器吞并）；C2 操作行带：散层上下/左右间隙 ≤12 连成块、块内含 Button/Prefab 才成组（底栏「剩余次数+取消+确认」；标题+分割线不收）；
+  - `tidy`：自动小组按阅读顺序（`round(y/8), x`）排列，压在别的兄弟之上的浮层组（气泡等）垫最后；屏外残层先裁（`extent` 下沿 ≥1280 或整体在屏上方 → 丢，`组 277` 720×1572 → 720×1280）。
 - **切图名规范化**：去尾空格、` 拷贝 N`、`*NN%`、括号缩放描述；模糊兜底去 `缩放NN/透明度到NN%/选中/改色`、尾数字（`img_mp_huang1→img_mp_huang`、`btn_zjm_zc选中→btn_zjm_zc`）；不误配不同款式（`img_llbk_dz1` 不配 `dz4`）。
 - **缺失图片搜索与补图**：atlas 找不到时按名（精确→模糊）在 `asset_search`（递归 `.png/.jpg/.jpeg/.webp`，同名优先 切片库 > 通用 > 按钮 > 图标）找；命中且 `copy_found` 开 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名>/<文件名>`；`specs.missing.md` 分类：缺素材/位图、疑似漏切图、整屏拼合位图/拼合截图位图、预制体占位、动态/预制体、动态/非规范、空图层、空容器；顶部「⚠️ 需要补图」两组：① 要美术补切图 ② 设计稿给的是整屏/拼合截图需向美术确认底图。
 - **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
@@ -123,6 +135,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - `build_lh.py` 输出 `VALID`/`INVALID`；**必须打开 `check_sheet.png` / `check_NN_side.png` 亲眼核对**错位、缺图、折行、选中态、九宫格，不要只看数字。
 - 读 `specs.decisions.md` 在汇报里交代模型复核结论：哪些自动装配确认无误、哪些被改过（如手工改了 `specs.json` 或 `--reddot` 补挂）、哪些留作运行时处理。
 - 缺切图：`to_specs` 控制台 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录都找不到…` 必须转告用户（含哪些是整屏/拼合截图位图）；汇报表格给 文件、节点数、VALID、缺图 top、已知差异（如 raw 没导出的动态层、整屏位图）。
+- `render_check.py` 按引擎语义画文本、用工程默认字体（`settings/PlayerSettings.json` 的 `2D.defaultFont` → 如 `assets/subset.TTF`，找不到才退回 msyh）：文本框 = 锚点换算后的框，`align`/`valign` 取真实值（默认 left/top），仅 `wordWrap:true` 才按框宽逐字折行，行推进 = 字体行高 + leading；`stat["label_overflow"]` 是放不下文本框的 Label 数，**应当为 0**，不为 0 先修文本属性（多数是误设 `wordWrap` 或 `leading`）。
 - 渲染里 prefab 内部留给运行时的默认占位（`Label`/`label`/`Title`）不画；但被 overrides 填了设计值的会画出来。prefab 实例尺寸 ≠ prefab 根尺寸时（如 `CommonDialogView` 实例被拉高），渲染按子节点自身 `left/right/top/bottom/centerX/centerY` 约束重算位置（`imgBg` 四边 0 拉伸、`imgClose` bottom 贴底、标题 centerX 居中），再递归到子层。
 
 ## 已知限制（遇到如实说）
@@ -133,6 +146,8 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - 散件平铺且整板宽 >820 的稿（疑多屏并排无画板组）按一块会右溢出：先 `--stop-after fetch` 看 `boardSize`，让设计在蓝湖里单独导出。
 - 业务 prefab（`SkinItem` 立绘、`BreakThroughBuffItem` 行、`BreakThroughComboBox` 下拉等，非 `assets/pages/common`）不在自动装配规则里：脚本会把它们展开成通用切图静态节点（画面大致对，但人类版是轻量 prefab 实例）；要按工程习惯装配，由模型读 `project_facts.md` 后在 `specs.json` 里改成 `Prefab` 节点。
 - 离线渲染里 List 预览行是模板重复（真实内容运行时填）；列表项是 prefab 时看到的是模板空壳，MAE 会偏高，结构以 `.lh` 与标准答案比对为准。
+- 离线渲染是近似（同字体、同排版规则，不模拟滤镜/mask/粗斜体/抗锯齿，prefab 运行时内容不画）：**与 IDE 预览会有像素级差异，最终以 IDE 预览为准**；它的定位是秒级草稿、结构/分组对比和溢出、缺图告警。
+- 自动分组只按几何（相交/相邻/尺寸），不懂语义：拼合截图位图与真实多件的取舍、同类组要不要转 List、语义命名，留给第 6 步模型视觉重分组。
 
 ## 分享给同事
 
@@ -159,8 +174,8 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 ```
 laya-ui-from-lanhu/
   SKILL.md
-  scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py laya_mcp.py build_lh.py render_check.py pipeline.py
+  scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py regroup.py laya_mcp.py build_lh.py render_check.py pipeline.py
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（45 例离线单测）
+  tests/    test_offline.py（49 例离线单测）
 ```
