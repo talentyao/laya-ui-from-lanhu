@@ -466,6 +466,9 @@ class Ctx:
         self._preview = None
         self.facts = None          # project_facts.load()：工程真实用法统计（脚本/prefab/红点皮肤）
         self.reddot_names = set()  # 模型通过 --reddot 指定要挂 Reddot.ts 的按钮（层名或切图基名）
+        self.siblings = []         # 当前兄弟 raw 节点（供 Button 吸收同区域的文本层）
+        self.absorbed = set()      # 已被 Button 吸收的 raw 文本节点 id
+        self.origin = (0, 0)       # 当前画板在拼接 preview.png 中的偏移 (left, top)
 
     def preview(self):
         """设计稿整板预览图（用于判断双态按钮当前是选中/未选中态）。"""
@@ -998,12 +1001,17 @@ def list_item_rule(base, w, h, tol=3, raw_name=None):
 
 def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     nodes = [n for n in raw_nodes if n.get("visible", True)]
+    # 递归进子容器时保留外层 absorption 状态，返回后恢复
+    prev_siblings, prev_absorbed = getattr(ctx, "siblings", None), getattr(ctx, "absorbed", set())
+    ctx.siblings = nodes
+    ctx.absorbed = set()
     # 公共 prefab 自动装配：命中特征（如 顶部 693x124 / 元宝资源+铜钱资源 散件）的层换成 prefab 实例
     pbinds = find_prefab_binds(nodes, ctx)
     by_abs = {}
     for b in pbinds:
         for m in b["absorbed"]:
             by_abs[id(m)] = b
+    ctx.prefab_absorbed = set(by_abs)   # 已被 prefab 吸收的层不再作为 Button.label 候选
     rest = [n for n in nodes if id(n) not in by_abs]
     groups = find_groups(rest)
     gid = {}
@@ -1021,13 +1029,15 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     used = set()
     out = []
     for n in reversed(nodes):
+        if id(n) in ctx.absorbed:
+            continue
         b = by_abs.get(id(n))
         if b is not None:
             if not b["done"]:
                 b["done"] = True
                 node = make_prefab_node(b, ox, oy, used, stats, ctx)
                 if node:
-                    out.append(node)
+                    out.append((None, node))
             continue
         g = gid.get(id(n))
         if g is not None:
@@ -1036,7 +1046,7 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
             g["done"] = True
             node = make_list(g, ox, oy, used, stats, ctx, parent)
             if node:
-                out.append(node)
+                out.append((None, node))
             continue
         f = fid.get(id(n))
         if f is not None:
@@ -1045,12 +1055,15 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
             f["done"] = True
             node = make_flat_list(f, ox, oy, used, stats, ctx, parent)
             if node:
-                out.append(node)
+                out.append((None, node))
             continue
         node = make_node(n, ox, oy, used, stats, ctx, parent)
         if node:
-            out.append(node)
-    return out
+            out.append((id(n), node))
+    # 文本层可能先于所属 Button 被遍历；统一在遍历结束后剔除被吸收的层
+    res = [s for rid, s in out if rid is None or rid not in ctx.absorbed]
+    ctx.siblings, ctx.absorbed = prev_siblings, prev_absorbed
+    return res
 
 
 def make_list(g, ox, oy, used, stats, ctx, parent=None):
@@ -1138,7 +1151,8 @@ def detect_button_selected(ctx, n, skin, nat, states, w, h):
         return False
     nw, nh = int(nat[0]), int(nat[1])
     sh = nh // states
-    x, y = int(round(n.get("x", 0))), int(round(n.get("y", 0)))
+    ox, oy = getattr(ctx, "origin", (0, 0))
+    x, y = int(round(n.get("x", 0) + ox)), int(round(n.get("y", 0) + oy))
     w, h = int(round(w)), int(round(h))
     if w <= 0 or h <= 0 or sh <= 0:
         return False
@@ -1166,6 +1180,24 @@ def detect_button_selected(ctx, n, skin, nat, states, w, h):
         return False
     others = [e for i, e in enumerate(errs) if i != best]
     return bool(errs[best] < min(others) * 0.9 and (min(others) - errs[best]) > 3.0)
+
+
+def find_button_label(ctx, n, w, h):
+    """多态按钮内的设计稿文本层 → Button.label（工程标准 BagEquipView.barEquip/barHeroEquip 写法）。
+    返回 (text_node, txt, size, color)；中心在按钮矩形 ±12 内、非进度数字、未被吸收。"""
+    bx, by = n.get("x", 0), n.get("y", 0)
+    for t in getattr(ctx, "siblings", None) or []:
+        if id(t) in ctx.absorbed or id(t) in (getattr(ctx, "prefab_absorbed", None) or set()) or t.get("type") != "text":
+            continue
+        ts = t.get("textStyle") or {}
+        txt = (ts.get("text") or "").strip()
+        if not txt or re.match(r"^\d+\s*/\s*\d+\s*%?$", txt):
+            continue
+        cx = t.get("x", 0) + t.get("width", 0) / 2.0
+        cy = t.get("y", 0) + t.get("height", 0) / 2.0
+        if bx - 12 <= cx <= bx + w + 12 and by - 12 <= cy <= by + h + 12:
+            return t, txt, int(round(ts.get("size") or 24)), (ts.get("color") or "#ffffff").lower()
+    return None
 
 
 def make_node(n, ox, oy, used, stats, ctx, parent=None):
@@ -1279,27 +1311,53 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                     sn = 2
                 elif abs(ratio - 3) < 0.25:
                     sn = 3
-                # 设计稿把「两态竖排」的页签切图整张(120x204)当作一层导出：实际按钮是单态 120x102，
-                # 工程写法 Button{width:120,height:102,stateNum:2}（见 RankAloneView/TrainShieldGameView）；
-                # 预览里可见的是下半部分（选中亮态），所以贴底摆放并标 selected。
-                if sn == 1 and abs(nat[1] - h) <= 2 and nat[1] >= 1.55 * nat[0] and h >= 1.55 * nat[0]:
-                    sh = int(nat[1] // 2)
+                # 竖排两态整图页签（如 120x204，上暗态/下亮态，文字烤在切图里）：官方 Button.stateNum=2
+                # 按竖直等比切分，节点尺寸必须等于单态 120x102，否则引擎会把单态压扁。
+                # 两种设计稿导出形态：
+                #   a) 整张两层当一层导出（h≈204）：单态贴底（y += h - sh），可见下半亮态 → selected=true；
+                #   b) 只露出局部高度（如 道具 120x94，底边与亮态齐平）：同规范到单态高并底对齐，
+                #      再用 preview 像素比判定当前态（暗态=未选，亮态=选中）。
+                vertical_sheet = nat[1] >= 1.55 * nat[0] and w >= 0.8 * nat[0] and abs(w - nat[0]) <= 4
+                sh = int(nat[1] // 2)
+                whole_sheet = sn == 1 and vertical_sheet and abs(nat[1] - h) <= 2 and h >= 1.55 * nat[0]
+                short_tab = sn == 2 and vertical_sheet and abs(h - sh) <= max(12, sh * 0.15)
+                if whole_sheet or short_tab:
                     nw = num(nat[0])
                     props["x"] = num(n.get("x", 0) - ox + (w - nat[0]) / 2.0)
-                    props["y"] = num(n.get("y", 0) - oy + h - sh)
+                    props["y"] = num(n.get("y", 0) - oy + h - sh)   # 底边对齐，两页签顶边齐平
                     props["width"] = nw
                     props["height"] = num(sh)
                     sn = 2
-                    selected = True
+                    if whole_sheet:
+                        selected = True
                     whole = True
-                    stats.setdefault("tabs", []).append("%s -> %sx%s stateNum=2 selected" % (base, nw, sh))
+                    stats.setdefault("tabs", []).append("%s -> %sx%s stateNum=2%s" % (
+                        base, nw, sh, " selected" if selected else ""))
             if sn >= 2 and not whole:
+                selected = detect_button_selected(ctx, n, skin, nat, sn, n.get("width", 0), n.get("height", 0))
+            if sn >= 2 and whole and props["height"] != n.get("height", 0):
+                # short_tab：按规范后的单态尺寸与 preview 比态（原节点局部高度对应 state0/state1）
                 selected = detect_button_selected(ctx, n, skin, nat, sn, n.get("width", 0), n.get("height", 0))
             props.update({"stateNum": sn, "label": "", "labelSize": 24,
                           "labelColors": "#56596b,#56596b,#56596b",
                           "labelAlign": "center", "labelVAlign": "middle"})
             if sn >= 2 and selected:
                 props["selected"] = True
+            # 多态按钮内设计稿文本 → Button.label + labelColors（up,over,down；selected 按下标 2 取色）
+            label_from = None
+            if sn >= 2:
+                hit = find_button_label(ctx, n, n.get("width", 0), n.get("height", 0))
+                if hit:
+                    tnode, txt, fsize, col = hit
+                    ctx.absorbed.add(id(tnode))
+                    label_from = txt
+                    props["label"] = txt
+                    props["labelSize"] = fsize
+                    # 工程标准写法：未选 #676989，选中 #fffdfa；selected 时设计稿字色即 down(选中)色，反之即 up 色
+                    if selected:
+                        props["labelColors"] = "#676989,#676989," + col
+                    else:
+                        props["labelColors"] = col + "," + col + ",#fffdfa"
             props["_comp"] = _button_comps(base, ctx)
             stats["button"] = stats.get("button", 0) + 1
             # ---- 决策记录（给模型复核用）：脚本/态/选中态都是可被模型推翻的判断 ----
@@ -1307,13 +1365,18 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
             fac = (ctx.facts or {}).get("buttons", {}).get("reddot_skins", {}) if ctx.facts else {}
             dec = {"kind": "button", "node": props["name"], "skin": base, "stateNum": sn,
                    "selected": bool(props.get("selected")), "wholeTab": bool(whole),
-                   "buttonTs": True, "reddot": base in rd_names}
-            if whole:
-                dec["how"] = "切图是竖排两态整图(高≈2×宽)，按工程 RankAloneView 写法取单态尺寸并标 selected"
+                   "buttonTs": True, "reddot": base in rd_names, "label": label_from or ""}
+            if whole and props["height"] != n.get("height", 0):
+                dec["how"] = "竖排两态页签：按官方 stateNum=2 规范成单态尺寸 %sx%s 并底对齐（%s）" % (
+                    props["width"], props["height"], "下半亮态 selected" if selected else "上半暗态未选")
+            elif whole:
+                dec["how"] = "切图是竖排两态整图(高≈2×宽)，按官方 stateNum=2 取单态尺寸贴底并标 selected"
             elif selected:
                 dec["how"] = "多态按钮：用 preview.png 裁剪区域与各 state 切图比像素，判定为选中态"
             else:
                 dec["how"] = "按切图自然高/节点高推断 stateNum"
+            if label_from:
+                dec["how"] += "；吸收设计稿文本「%s」→ Button.label/labelColors" % label_from
             dec["note"] = ""
             if base in rd_names:
                 dec["note"] = "红点：模型通过 --reddot 指定挂 Reddot.ts"
@@ -1471,6 +1534,7 @@ def main():
             print("!! no nodes for artboard %r" % a["name"])
             continue
         stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "decisions": [], "grid": 0, "wrap": 0}
+        ctx.origin = (a.get("left", 0), a.get("top", 0))
         kids = convert_children(nodes, 0, 0, stats, ctx)
         stats["list"] = len(stats["lists"])
         aw, ah = a.get("width") or 720, a.get("height") or 1280
@@ -1514,11 +1578,11 @@ def main():
                                                          "、".join(str(x) for x in d["absorbed"])[:40], "；".join(d["overrides"])[:80]))
             dl.append("")
         if bt:
-            dl += ["**Button（%d）**" % len(bt), "", "| 节点 | 皮肤 | stateNum | selected | Button.ts | Reddot.ts | 依据 / 备注 |", "|---|---|---|---|---|---|---|"]
+            dl += ["**Button（%d）**" % len(bt), "", "| 节点 | 皮肤 | stateNum | selected | label | Button.ts | Reddot.ts | 依据 / 备注 |", "|---|---|---|---|---|---|---|---|"]
             for d in bt:
-                dl.append("| %s | %s | %s | %s | %s | %s | %s |" % (d["node"], d["skin"], d["stateNum"], "是" if d["selected"] else "",
-                                                              "是" if d["buttonTs"] else "", "是" if d["reddot"] else "",
-                                                              (d.get("how", "") + ("　**" + d["note"] + "**" if d.get("note") else ""))))
+                dl.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (d["node"], d["skin"], d["stateNum"], "是" if d["selected"] else "",
+                                                                   d.get("label") or "", "是" if d["buttonTs"] else "", "是" if d["reddot"] else "",
+                                                                   (d.get("how", "") + ("　**" + d["note"] + "**" if d.get("note") else ""))))
             dl.append("")
         if not pf and not bt:
             dl += ["（无自动装配决策）", ""]

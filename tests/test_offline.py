@@ -621,6 +621,89 @@ class TestToSpecs(unittest.TestCase):
         r2, g2, b2 = im.getpixel((11 + 95, 115 + 8))
         self.assertLess(g2, 80, (r2, g2, b2))          # 底 30,30,34
 
+    # ---------------- v1.3.1：官方 Button 规范（两态单态尺寸 + 吸收按钮文本） ----------------
+    def test_two_state_button_absorbs_label(self):
+        # 两态按钮按官方 up/over/down 承载设计稿文本，设计稿文本层被吸收（不再另起 Label）
+        from PIL import Image
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        for nm in ("btn_com_qh01.png", "btn_com_qh03.png"):
+            im = Image.new("RGBA", (140, 120), (80, 80, 80, 255))
+            im.paste(Image.new("RGBA", (140, 60), (40, 60, 90, 255)), (0, 60))
+            im.save(os.path.join(d, nm))
+        prev = Image.new("RGB", (720, 1280), (255, 255, 255))
+        sk = Image.open(os.path.join(d, "btn_com_qh01.png")).convert("RGB")
+        prev.paste(sk.crop((0, 60, 140, 120)).resize((162, 57)), (196, 1095))   # 选中态
+        prev.paste(sk.crop((0, 0, 140, 60)).resize((162, 57)), (362, 1095))     # 未选态
+        prev.save(os.path.join(self.work, "preview.png"))
+        raw = {"boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+               "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 4}],
+               "nodes": {"主界面": [
+                   {"name": "btn_com_qh01", "type": "unknown", "x": 196, "y": 1095, "width": 162, "height": 57, "visible": True},
+                   {"name": "btn_com_qh03", "type": "unknown", "x": 362, "y": 1095, "width": 162, "height": 57, "visible": True},
+                   {"name": "装备", "type": "text", "x": 251, "y": 1110, "width": 51, "height": 25, "visible": True,
+                    "textStyle": {"text": "装备", "size": 26, "color": "#FFFFFF"}},
+                   {"name": "专武", "type": "text", "x": 418, "y": 1110, "width": 51, "height": 25, "visible": True,
+                    "textStyle": {"text": "专武", "size": 26, "color": "#676989"}}]}}
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertFalse(any(k["type"] == "Label" for k in kids), out)  # 文本已吸收，不重复画
+        by = {k["props"]["name"]: k for k in kids}
+        self.assertEqual((by["btn_com_qh01"]["props"]["label"], by["btn_com_qh01"]["props"]["selected"]), ("装备", True))
+        self.assertEqual(by["btn_com_qh01"]["props"]["labelColors"], "#676989,#676989,#ffffff")
+        self.assertEqual(by["btn_com_qh01"]["props"]["labelSize"], 26)
+        self.assertFalse(by["btn_com_qh03"]["props"].get("selected"))
+        self.assertEqual(by["btn_com_qh03"]["props"]["label"], "专武")
+        self.assertEqual(by["btn_com_qh03"]["props"]["labelColors"], "#676989,#676989,#fffdfa")
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("吸收设计稿文本", dec)
+
+    def test_vertical_tab_short_row_normalized(self):
+        # 两态竖排页签切图 120x204，设计稿只露出 120x94（道具未选）：按官方规范成单态 120x102 底对齐
+        from PIL import Image
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        im = Image.new("RGBA", (120, 204), (60, 60, 70, 255))
+        im.paste(Image.new("RGBA", (120, 102), (40, 60, 90, 255)), (0, 102))
+        im.save(os.path.join(d, "btn_djtub.png"))
+        prev = Image.new("RGB", (720, 1280), (255, 255, 255))
+        prev.paste(im.convert("RGB").crop((0, 0, 120, 102)).resize((120, 94)), (600, 1186))
+        prev.save(os.path.join(self.work, "preview.png"))
+        raw = {"boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+               "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 1}],
+               "nodes": {"主界面": [
+                   {"name": "btn_djtub", "type": "unknown", "x": 600, "y": 1186, "width": 120, "height": 94, "visible": True}]}}
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        p = kids[0]["props"]
+        self.assertEqual(kids[0]["type"], "Button")
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"], p["stateNum"]), (600, 1178, 120, 102, 2))
+        self.assertFalse(p.get("selected"))
+
+    def test_render_button_selected_label_color(self):
+        # 离线渲染：两态按钮 selected 时 labelColors 取下标 2（down/选中），未选取下标 0（up）
+        import render_check as RC
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280, "_$child": [
+            {"_$id": "b1", "_$type": "Button", "name": "sel", "x": 20, "y": 20, "width": 160, "height": 50,
+             "stateNum": 2, "selected": True, "label": "装备", "labelSize": 26,
+             "labelColors": "#101010,#101010,#ffffff"},
+            {"_$id": "b2", "_$type": "Button", "name": "unsel", "x": 20, "y": 100, "width": 160, "height": 50,
+             "stateNum": 2, "label": "专武", "labelSize": 26,
+             "labelColors": "#202020,#202020,#ffffff"}]}
+        im, _, _ = RC.render_lh(lh, os.path.join(self.proj, "assets"))
+        # 选中按钮有白色文字像素；未选按钮没有（它是深灰字）
+        sel = im.crop((60, 25, 140, 65))
+        unsel = im.crop((60, 105, 140, 145))
+        self.assertGreater(sum(1 for px in sel.getdata() if px[0] > 235 and px[1] > 235 and px[2] > 235), 20)
+        self.assertEqual(sum(1 for px in unsel.getdata() if px[0] > 235 and px[1] > 235 and px[2] > 235), 0)
+
     def test_view_names_trailing_space(self):
         # 画板名带尾空格（蓝湖常见）：--names 映射仍能命中
         arts = [{"name": "每月限购 "}, {"name": "每周限购"}]

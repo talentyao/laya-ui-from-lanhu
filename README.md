@@ -23,7 +23,7 @@
 - **切图名模糊归一化**：`img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；只去描述后缀/尾数字且 atlas 必须真有该文件（不同款式 `dz1` 不会误配到 `dz4`）。
 - **九宫格经验库**：`rules/grid_db.json` 收录 301 种切图的真实 `sizeGrid`（从 1000+ 已实现 `.lh` 统计），仅当切图被拉伸/压缩时自动套用。
 - **重复行/网格 → `List`**：① 规则排列的兄弟容器；② 平铺散层等距行（每行压成一张 ~550×153 位图、按钮/次数/价格散在同层）——同基名+同尺寸+同 x+等距 y ≥3 行即生成 `List`，以第 1 行（含 ±12px 内按钮/文本）作 `itemRender`，`spaceY = 行距-行高`（`scrollType:2`、挂 `ItemListRenderHandler.ts`）；行模板命中 `rules/prefab_rules.json` 的 `list_items` 时 `itemRender` 直接用工程 prefab 实例（如 `组 1` 550×153 → `LimitGiftItem.lh`），否则内联在当前 `.lh`；不规则布局保持静态。
-- **按钮生成 `Button`**：切图名 `btn_` 开头且 ≥40×30 → `Button`，`stateNum` 按切图自然高 ÷ 节点高推断（两态合并图如 `btn_com_mzmy` 190×124 放 176×62 → 2），视觉与工程按钮一致。
+- **按钮生成 `Button`**：切图名 `btn_` 开头且 ≥40×30 → `Button`，`stateNum` 按切图自然高 ÷ 节点高推断（两态合并图如 `btn_com_mzmy` 190×124 放 176×62 → 2）；竖排两态页签（整图 `120×204` 或局部露出 `120×94`）统一规范到单态 `120×102` 底对齐 + `stateNum=2`；多态按钮上的设计稿文字吸收进 `Button.label` + `labelColors`，不另叠 Label。
 - **公共 prefab 自动装配**：`rules/prefab_rules.json` 登记「设计稿特征 → 工程 prefab」（uuid 从 `<项目>/assets/<prefab>.meta` 读）——`顶部` 693×124 → `HomeHeadResourceView.lh`（放 0,0）；`元宝资源`+`铜钱资源` 顶层散件 → `CommonTopResItem.lh`（放 176,26，连同 `微信关闭` 一起吸收）；`组 1` 550×153 平铺行 → List.itemRender 用 `LimitGiftItem.lh`。`build_lh.py` 走 IDE `scene.instantiatePrefab` 落盘，结果与工程里手工摆的 prefab 实例同构（`_$prefab`+`name`+`x/y`+`active/visible`）。
 - **文本折行**：含换行或文本框明显高于一行 → `wordWrap + fitContent=height`；单行 `fitContent=yes` + 中心锚点。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、重算 Box/List 宽高、半像素取整——`build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。

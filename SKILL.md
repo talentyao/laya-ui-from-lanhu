@@ -28,7 +28,7 @@ agent_created: true
 
 1. **公共 prefab 选型**：`project_facts.md` 里列了工程在用的 prefab（`IconItem` 道具格、`SkinItem`、`CommonDialogView`、`CommonHeadItem`、`PanelProgressBar`、`CommonTopResItem`、`HomeHeadResourceView`、`Button1/Button2`、`CostIconText`、`SpineItem`、`HeroHeadItem`…）及真实用法。设计稿里的整格图标/头像/弹窗/进度条/整行礼包，优先按工程惯例换成对应 prefab；`rules/prefab_rules.json` 只是已确认的「设计稿哪几层组合 = 哪个 prefab」分派线索，没覆盖到的由模型看 `facts` 自己决定并写进 `specs.json`。
 2. **脚本组件**：所有 `btn_` 切图生成 `Button` 时自动挂 `Button.ts`（组件 uuid 取自项目事实）。**`Reddot.ts` 不按名字猜**——`specs.decisions.md` 会标出「工程里同皮肤按钮有红点先例 ×n」；由模型决定哪些按钮要红点：重跑时加 `--reddot 层名或切图基名,...`，或直接改 `specs.json` 里对应 Button 的 `props._comp` 追加 `{"_$type":"<Reddot.ts 的 uuid>","scriptPath":"../src/script/prefab/Reddot.ts","text":""}`。红点也可能挂在 Box/Image 上（工程事实 `reddot_on_plain_nodes` 有先例）。
-3. **两态/多态按钮与整图页签**：`stateNum` 有默认推断；设计稿把两态竖排整图（如 120×204）当一层导出时，默认按工程 `RankAloneView` 写法取单态尺寸 `120×102` 贴底并标 `selected:true`（`props.selected`）；普通多态按钮的选中态由 preview 像素比对给出（`how` 列写明），模型看 `check_side.png` 确认。
+3. **两态/多态按钮与整图页签（按官方经典 UI 规范）**：`stateNum` 必须等于皮肤真实态数（1/2/3），两态皮肤竖直等比切分，上半 up、下半 down，选中态对应 `labelColors` 下标 2（down）。设计稿把两态竖排整图（如 120×204）当一层导出、或只露出局部高度（如 120×94）时，一律规范到**单态尺寸 `120×102` 并底对齐**，`stateNum=2`；整张两层导出标 `selected:true`，局部露出则由 preview 像素比判定当前态。多态按钮上的设计稿文字应吸收进 `Button.label` + `labelColors`/`labelSize`（未选 `#676989`，选中 `#fffdfa` 或设计稿字色），不再叠独立 Label；普通多态按钮的选中态由 preview 像素比对给出（`how` 列写明），模型看 `check_side.png` 确认。
 4. **prefab 里的设计值**：静态 `.lh` 里 prefab 实例的运行时内容（进度条 skin/已完成宽度、文本 `15/20`、标题、头像贴图）默认按设计稿填进 `overrides` 方便开发时预览；这靠实例节点的 `_$child: [{"_$override": <prefab 子节点 id>, ...props}]` 表达。想清空某处（让运行时自己填）就删掉对应 override。
 
 ### 改 `specs.json` 的格式速查
@@ -91,7 +91,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 
 - **画板识别**（`lanhu_api.py`）：设计稿常见三种组织（可混用）——① 多画板：`board.visible` 下若干 ~720×1280 的 `layerSection/groupLayer/group` 各是一屏（宽 650~920）；② 散件平铺：整块 board 即一屏；没有画板组、或画板组之外还有 ≥6 个且超过画板组数 2 倍的可见顶层图层 → 按整板 1 个画板；③ 多屏里某屏无画板组而是散件：顶层出现 ≥650×1200 且中心不在任何画板组内的位图 → 补「散件屏@<x>(<位图名>)」。顶层浮层（弹窗/按钮/整屏位图）按「中心点到画板矩形的曼哈顿距离 ≤160px」归属最近一屏，保持 z 序叠在画板组上方。坐标方言 `bounds > flat > _orgBounds`；PS 位图层打 `pixel` 标记。
 - **坐标**：raw 是画板内绝对坐标；Image/Box/List 取左上角，Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 取子节点递归包围盒；子节点相对父。
-- **类型**：`text`→Label；`container`→Box；`image/unknown/shape`→名字清洗查 `assets/atlas/**`→Image；**`btn_` 开头且 ≥40×30 → Button**（`stateNum` 按切图自然高÷节点高推断，±0.25 内取 2/3；整张竖排两态页签取单态尺寸贴底 `selected`；多态按钮选中态由 preview 像素比判定）；否则查素材目录→命中可 `--copy-found` 导入；都没有进缺图清单。
+- **类型**：`text`→Label；`container`→Box；`image/unknown/shape`→名字清洗查 `assets/atlas/**`→Image；**`btn_` 开头且 ≥40×30 → Button**（`stateNum` 按切图自然高÷节点高推断，±0.25 内取 2/3；竖排两态页签整图/局部露出均规范到单态尺寸贴底、官方 `stateNum=2`；多态按钮选中态由 preview 像素比判定，按钮范围内文本吸收为 `Button.label`+`labelColors`）；否则查素材目录→命中可 `--copy-found` 导入；都没有进缺图清单。
 - **顺序**：Sketch 从上到下 → `.lh` children 逆序（下层在前）。
 - **List**：① 兄弟容器（同名去尾数字）≥2 且排列规则（纵/横向等高等距对齐，或网格）→ List + `ItemListRenderHandler.ts`；② **平铺散层等距行**（每行压成 ~550×153 位图、按钮/次数/价格散落同层）：同基名同尺寸同 x 等距 y ≥3 行 → 以第 1 行建 `itemRender`（±12px 内的按钮/文本收进模板），`repeatY=行数`、`spaceY=行距-行高`；行模板命中 `list_items`（`组 1` 550×153 → `LimitGiftItem.lh`）时 `itemRender` 直接用该 prefab 实例并填文本 overrides。不规则布局保持静态 Box。
 - **文本**：字号/颜色取 raw `textStyle`（缺省 24 / `#ffffff`）；单行 `fitContent=yes` 中心锚点；含换行或框高 > 字号×1.75 → `wordWrap + fitContent:height + align:left`。

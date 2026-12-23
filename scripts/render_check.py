@@ -296,7 +296,9 @@ def render_lh(d_lh, assets):
             label = node.get("label")
             if label and str(label).strip():
                 cols = str(node.get("labelColors") or "#ffffff").split(",")
-                col = cols[si] if si < len(cols) else cols[0]
+                # Laya.Button 选中态 state=2（down），两态按钮的 labelColors 也是 up,over,down 三值
+                li = 2 if (sn > 1 and node.get("selected")) else 0
+                col = cols[li] if li < len(cols) else cols[0]
                 draw_label(str(label), left + (w or 0) / 2.0, top + (h or 0) / 2.0,
                            node.get("labelSize", 24), col, node.get("labelStroke", 0) or 0,
                            node.get("labelStrokeColor", "#000000"))
