@@ -122,6 +122,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
   - A 底板吸收：`Image`（面积 ≤ 画布 15%）吸收压在其上的散层（文本/小图/小 Box，与其相交且自身面积更小）；只允许**最上层**盖住它的底板吸收（被气泡底压住的格子文字归气泡，不被格子吸走）；
   - B1 单孩子 Box 壳塌缩（孩子贴 0,0 且同尺寸）用孩子替换；B2 散装托盘（Box 孩子全是自动小组、互不相交、面积比 ≤1.6）拆开提级——设计稿用一个容器装了多格（`组 11` 233×103 装两格）时还原成独立格组（跨层靠全局 `AUTO_NODE_IDS` 追踪）；
   - C1 相交 Box 合并（相交 ≥ 较小者 60% 且 `min(面积比) ≥ 0.5`，防小卡片被大容器吞并）；C2 操作行带：散层上下/左右间隙 ≤12 连成块、块内含 Button/Prefab 才成组（底栏「剩余次数+取消+确认」；标题+分割线不收）；
+  - D 单行 List 合成网格：同一父容器里同规格的单行 List（同 x、同宽、同列数、同列距、同 itemRender 模板）上下等距排列 → 合成一个网格 List（`repeatY`=行数、`spaceY`=行距−格高）；行间夹着别的兄弟（标题/按钮等）不合并，包含整体的底框不算夹。设计稿把每行单独编组（`组 11217`）或一行散一层时会拆成 `listAward` + `listAward_2`，此步合成工程惯例的一个 `4×2` 面板（`激活战令` `rowList→itemRender→listAward r4x2 spaceY=7`）；
   - `tidy`：自动小组按阅读顺序（`round(y/8), x`）排列，压在别的兄弟之上的浮层组（气泡等）垫最后；屏外残层先裁（`extent` 下沿 ≥1280 或整体在屏上方 → 丢，`组 277` 720×1572 → 720×1280）。
 - **切图名规范化**：去尾空格、` 拷贝 N`、`*NN%`、括号缩放描述；模糊兜底去 `缩放NN/透明度到NN%/选中/改色`、尾数字（`img_mp_huang1→img_mp_huang`、`btn_zjm_zc选中→btn_zjm_zc`）；不误配不同款式（`img_llbk_dz1` 不配 `dz4`）。
 - **缺失图片搜索与补图**：atlas 找不到时按名（精确→模糊）在 `asset_search`（递归 `.png/.jpg/.jpeg/.webp`，同名优先 切片库 > 通用 > 按钮 > 图标）找；命中且 `copy_found` 开 → 拷到 `<项目>/assets/atlas/<导出目录同名>/`，skin 写 `atlas/<同名>/<文件名>`；`specs.missing.md` 分类：缺素材/位图、疑似漏切图、整屏拼合位图/拼合截图位图、预制体占位、动态/预制体、动态/非规范、空图层、空容器；顶部「⚠️ 需要补图」两组：① 要美术补切图 ② 设计稿给的是整屏/拼合截图需向美术确认底图。**`--cover-missing`（默认关）**：atlas 和素材目录都没有的位图（整屏拼合图、PSD 像素层 `图层 1266`/`白色块`/`bg_*` 等）不跳过，改从整板 `preview.png` 按 (画板原点+节点坐标) 裁出、存 `<项目>/assets/<found-dir>/_pv/_pv_<名>_<W>x<H>_<md5前8>.png` 并生成 Image（裁剪限制在画板矩形内；`covered` 写进 `missing.json`，`missing.md` 单列「已用 preview 裁切兜底」，`decisions.md` 记「preview 裁切占位」）。**裁出来的是设计稿最终画面（字/头像/按钮都烤在图里），只用于视觉对照/占位，不可直接上线**；这是设计稿资源新旧/扁平化不齐时让并排图可读的兜底，正式交付要美术补切图后去掉开关重跑。
@@ -180,5 +181,5 @@ laya-ui-from-lanhu/
   scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py regroup.py laya_mcp.py build_lh.py render_check.py pipeline.py
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（53 例离线单测）
+  tests/    test_offline.py（54 例离线单测）
 ```

@@ -728,9 +728,88 @@ def auto_group(kids, ctx=None, stats=None):
             out.append(e)
         return out
 
+    # ---- D 单行 List 合成网格：同一父容器里「同规格的单行 List」上下等距排列 → 一个网格 List ----
+    # 设计稿常把每行单独编组（组 11217）或一行散一层，逐层识别会拆成 listAward / listAward_2；
+    # 合成后 repeatX=列数、repeatY=行数、spaceY=行距-格高（工程人类版一个奖励面板就是一个 4×2 的 List）。
+    def tmpl_sig(n):
+        ch = n.get("children") or []
+        if not ch:
+            return None
+        c = ch[0]
+        cp = c.get("props") or {}
+        if c.get("type") == "Prefab":
+            return ("Prefab", c.get("prefab_path") or c.get("prefab"), cp.get("width"), cp.get("height"))
+        return ("Box", cp.get("width"), cp.get("height"),
+                tuple((k.get("type"), (k.get("props") or {}).get("skin"), (k.get("props") or {}).get("name"))
+                      for k in (c.get("children") or [])[:8]))
+
+    def blocks(rk, ra, rb):
+        """两行之间夹了别的兄弟（标题/按钮等）就不合并；包含整体区域的底框不算夹东西。"""
+        uni = [ra[0], ra[1], ra[2], rb[3]]
+        if _rinter(rk, uni) <= 0:
+            return False
+        contains = rk[0] <= ra[0] + 2 and rk[1] <= ra[1] + 2 and rk[2] >= ra[2] - 2 and rk[3] >= rb[3] - 2
+        return not contains
+
+    def merge_grid_lists(ents):
+        buckets = defaultdict(list)
+        for i, e in enumerate(ents):
+            n = e["n"]
+            if n.get("type") != "List" or e["kind"] is not None:
+                continue
+            p = n.get("props") or {}
+            if (p.get("repeatY") or 1) != 1 or (p.get("repeatX") or 1) < 2:
+                continue
+            sg = tmpl_sig(n)
+            if sg is None:
+                continue
+            key = (sg, num(p.get("width")), num(p.get("repeatX")), num(p.get("spaceX")), num(p.get("x")))
+            buckets[key].append(i)
+        kill = set()
+        for _, idxs in buckets.items():
+            if len(idxs) < 2:
+                continue
+            idxs.sort(key=lambda i: (ents[i]["r"][1], ents[i]["r"][0]))
+            runs, cur = [], [idxs[0]]
+            for i in idxs[1:]:
+                a, b = ents[cur[-1]], ents[i]
+                pitch = b["r"][1] - a["r"][1]
+                if len(cur) == 1:
+                    ok = pitch >= (a["r"][3] - a["r"][1]) * 0.8
+                else:
+                    p0 = ents[cur[1]]["r"][1] - ents[cur[0]]["r"][1]
+                    ok = abs(pitch - p0) <= max(2.0, p0 * 0.02)
+                if ok and not any(k not in cur and k != i and blocks(ents[k]["r"], ents[cur[0]]["r"], b["r"])
+                                  for k in range(len(ents))):
+                    cur.append(i)
+                else:
+                    runs.append(cur)
+                    cur = [i]
+            runs.append(cur)
+            for run in runs:
+                if len(run) < 2 or any(i in kill for i in run):
+                    continue
+                p = ents[run[0]]["n"]["props"]
+                itemH = num(p.get("height"))
+                ys = [ents[i]["r"][1] for i in run]
+                pitch = (ys[-1] - ys[0]) / float(len(run) - 1)
+                names = [ents[i]["n"]["props"].get("name") for i in run]
+                p["repeatY"] = len(run)
+                p["spaceY"] = num(pitch - itemH)
+                p["height"] = num(itemH + pitch * (len(run) - 1))
+                log("%s 单行 List 合成网格：%s → repeatX=%s repeatY=%d spaceY=%s" % (
+                    p.get("name"), " + ".join(str(x) for x in names), p.get("repeatX"), len(run), num(pitch - itemH)))
+                if stats is not None:
+                    stats["_merged"] = stats.get("_merged", 0) + len(run) - 1   # make_list 已按单行各记 1 条，合并后扣掉
+                kill.update(run[1:])
+        if not kill:
+            return ents
+        return [e for k, e in enumerate(ents) if k not in kill]
+
     ents = collapse(ents)
     ents = dissolve(ents)
     ents = collapse(ents)
+    ents = merge_grid_lists(ents)
     ents = merge_overlap(ents)
     ents = band_leaves(ents)
     ents = collapse(ents)
@@ -2322,7 +2401,7 @@ def main():
         if renames:
             stats["renames"] = renames
             ren_all.append((vn + args.suffix + ".lh", renames))
-        stats["list"] = len(stats["lists"])
+        stats["list"] = len(stats["lists"]) - stats.get("_merged", 0)
         aw, ah = a.get("width") or 720, a.get("height") or 1280
         rw = 720 if 700 <= aw <= 770 else num(aw)
         rh = 1280 if 1240 <= ah <= 1320 else num(ah)

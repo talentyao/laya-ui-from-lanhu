@@ -1273,6 +1273,67 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(stat["prefab"], 1)
         self.assertEqual(stat["label_overflow"], 1)   # 只有 fixed
 
+    # ---------------- v1.5.3：单行 List 合成网格 List ----------------
+    def _cell(self, x, y, i=1, y_of=None):
+        yy = y if y_of is None else y_of
+        return {"name": "道具%02d" % i, "type": "container", "x": x, "y": yy, "width": 102, "height": 103, "visible": True,
+                "children": [{"name": "i10%d" % i, "type": "unknown", "x": x + 10, "y": yy + 7, "width": 83, "height": 86, "visible": True},
+                             {"name": "99", "type": "text", "x": x + 72, "y": yy + 79, "width": 23, "height": 15, "visible": True,
+                              "textStyle": {"text": "99", "size": 20, "color": "#ffffff"}}]}
+
+    def test_single_row_lists_merge_into_grid(self):
+        # 激活战令：一个奖励面板(432×213)里两行 4 格——第一行 4 格散在面板里，第二行 4 格被设计稿编在「组 11217」(432×71) 里。
+        # 逐层识别会拆成 listAward(4×1) + 嵌套的 listAward_2(4×1)；auto_group 应把同规格单行 List 合成一个 4×2 网格：
+        # repeatX=4、repeatY=2、spaceY=行距-格高(110-103=7)、height=213
+        ui = "b81c5e01-1111-4111-8111-111111111111"
+        self._mk_lh("pages/common/IconItem.lh", ui, {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Box", "width": 102, "height": 102, "_$child": []})
+        xs = (156, 266, 376, 486)
+        row2 = [self._cell(x, 0, i, y_of=513) for i, x in enumerate(xs)]
+        panel = {"name": "jl", "type": "container", "x": 156, "y": 403, "width": 432, "height": 213, "visible": True,
+                 "children": [self._cell(x, 0, i, y_of=403) for i, x in enumerate(xs)] + [
+                     {"name": "组 11217", "type": "container", "x": 156, "y": 513, "width": 432, "height": 71, "visible": True, "children": row2}]}
+        self._write_raw([panel])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        tree = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]
+        lists = []
+
+        def walk(n):
+            if isinstance(n, dict):
+                if n.get("type") == "List":
+                    lists.append(n["props"])
+                for c in n.get("children") or []:
+                    walk(c)
+        walk(tree)
+        self.assertEqual(len(lists), 1, out + json.dumps(lists, ensure_ascii=False))
+        p = lists[0]
+        self.assertEqual((p["name"], p["repeatX"], p["repeatY"], p["spaceX"], p["spaceY"]), ("listAward", 4,2, 8, 7))
+        self.assertEqual((p["width"], p["height"]), (432, 213))
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("单行 List 合成网格", dec)
+        # 行间夹着别的兄弟（标题文字）时不合并：第二行下移到 y=550（行距 147），中间放一行字
+        panel2 = {"name": "jl", "type": "container", "x": 156, "y": 403, "width": 432, "height": 250, "visible": True, "children": [
+            {"name": "标题", "type": "text", "x": 170, "y": 510, "width": 90, "height": 26, "visible": True,
+             "textStyle": {"text": "每周", "size": 24, "color": "#ffffff"}}] + [
+            self._cell(x, 0, i, y_of=403) for i, x in enumerate(xs)] + [
+            {"name": "组 11217", "type": "container", "x": 156, "y": 550, "width": 432, "height": 71, "visible": True,
+             "children": [self._cell(x, 0, i, y_of=550) for i, x in enumerate(xs)]}]}
+        self._write_raw([panel2])
+        r2 = self._run()
+        self.assertEqual(r2.returncode, 0, r2.stdout.decode("utf-8", "replace"))
+        lists2 = []
+
+        def walk2(n):
+            if isinstance(n, dict):
+                if n.get("type") == "List":
+                    lists2.append(n["props"])
+                for c in n.get("children") or []:
+                    walk2(c)
+        walk2(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
+        self.assertEqual(len(lists2), 2, json.dumps(lists2, ensure_ascii=False))
+        self.assertTrue(all(p["repeatY"] == 1 for p in lists2))
+
 
 class TestConfig(unittest.TestCase):
     def setUp(self):

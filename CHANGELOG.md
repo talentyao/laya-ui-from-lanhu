@@ -2,6 +2,22 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.3] - 2026-12-23
+
+官职稿 `OfficesPassActView` 反馈：`rowList → itemRender` 里出现 `listAward` + `listAward_2` 两个 4×1 的 List，应合成一个 4×2 的。
+
+### Fixed
+
+- **`to_specs.py` `auto_group` 新增 D 步「单行 List 合成网格」**：同一父容器里同规格的单行 List（同 x、同宽、同列数、同列距、同 itemRender 模板）上下等距排列 → 合成一个网格 List（`repeatY`=行数、`spaceY`=行距−格高、`height` 相应加长）。根因：设计稿一个奖励面板 `jl`(432×213) 里第一行 4 格散在面板里、第二行 4 格被编在 `组 11217`(432×71) 里，`find_groups` 逐层各识别出一个 4×1 List，B1 塌缩后成为并排的 `listAward` / `listAward_2`。合成条件：同模板/同列数/同列距/同宽/同 x；行距一致（±2px）且 ≥ 格高×0.8；两行之间没有别的兄弟挡着（包含整体区域的底框不算夹，标题/按钮算）；只在相邻连续段内合并。记录进 `decisions.md`「自动分组」节 `listAward 单行 List 合成网格：listAward + listAward_2 → repeatX=4 repeatY=2 spaceY=7`。
+
+### Tests
+
+- 离线单测 53 → 54 例：`test_single_row_lists_merge_into_grid`（正例：两行各 4 格含 `组 11217` 托盘 → 1 个 `listAward 4×2 spaceY=7`；反例：行间夹标题文字 → 保持两个单行 List）。
+
+### Verified
+
+- `OfficesPassActView.lh` 重建 `VALID`（nodes=13）：`List rowList r1×2 432×493 spaceY=67 → Box itemRender 432×213 → List listAward r4×2 spaceY=7 432×213 → Prefab IconItem`（两行面板共用同一模板）；其余 11 屏 specs 无差异（diff 为空），MAE 不变（PassAct 18.86）；全套 54 例通过。
+
 ## [1.5.2] - 2026-12-23
 
 「官职_cut」12 屏（`assets/pages/officesAI/` 演练，对照人类版 `assets/pages/offices/`）暴露的三件事。
