@@ -2,6 +2,21 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.3.3] - 2026-12-23
+
+组件命名只用 ASCII 标识符（代码里直接 `view.xxx` 用节点，中文/全角符号不行）。
+
+### Added
+
+- **`to_specs.py` 命名清洗**：输出前对每个节点的 `props.name` 做 `sanitize_names`——已是 ASCII 标识符的原样保留；中文名的 `Image`/`Button` 优先用切图 ASCII 基名（`底`→`img_com_yqqhd`、`返回按钮`→`btn_com_fh`、`全服奖励`→`btn_phb_qfujl`）；其余把非 `[A-Za-z0-9_]` 折叠成 `_`（`txt_皮肤加成(7星)`→`txt_7`、`txt_攻击：5%`→`txt_5`），为空或以数字开头用类型兜底前缀（`txt`/`box`/`img`/`btn`/`list`/`node`，`卡牌01`→`box_01`、`组 225`→`box_225`、`激活`→`box`），同级重名 `_2`。文本原文仍保留在 `props.text`。
+- **`specs.decisions.md` 新增「节点名 ASCII 化」节**：逐文件列出 `原层名→占位名`，供模型复核改成贴切的英文语义名。
+- **`SKILL.md` 复核清单第 7 条**：命名只用 ASCII 标识符，并给出工程语义命名参考（`card01`/`titleBox`/`txt_atk`/`cardLeft` 等）。
+
+### Verified
+
+- 离线单测 36 例全过（新增 `test_ascii_ident_names`：命名函数、同级去重、端到端无中文节点名 + decisions 记录；更新 3 个旧断言）。
+- 时装稿 3 个视图（`FashionMainView`/`FashionMain02View`/`FashionStarUpView`）19 个中文名改为语义英文名后 IDE 校验全 `VALID`。
+
 ## [1.3.2] - 2026-12-23
 
 蓝湖「时装」稿实战演练反哺的项目通用惯例与离线渲染修正：

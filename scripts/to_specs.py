@@ -382,6 +382,50 @@ def dedup(used, name):
     return nm
 
 
+# 组件命名只用 ASCII 标识符（代码里直接点出属性，中文/全角符号没法当标识符用）
+ASCII_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+NON_IDENT = re.compile(r"[^A-Za-z0-9_]+")
+NAME_FALLBACK = {"Label": "txt", "Button": "btn", "Image": "img", "Box": "box", "Panel": "panel",
+                 "List": "list", "ListRender": "list", "Prefab": "node"}
+
+
+def ascii_ident(name, typ=None):
+    """把设计稿层名/文本名转成合法 ASCII 标识符：非 [A-Za-z0-9_] 折叠成 _；
+    结果为空或以数字开头时用类型前缀兜底（txt/box/img/btn/list/node）。已是 ASCII 标识符的原样返回。"""
+    if ASCII_IDENT.match(name or ""):
+        return name
+    s = re.sub(r"_+", "_", NON_IDENT.sub("_", name or "")).strip("_")
+    fb = NAME_FALLBACK.get(typ or "", "node")
+    if not s:
+        return fb
+    if s[0].isdigit():
+        return fb + "_" + s
+    return s
+
+
+def sanitize_names(kids, renames):
+    """就地清洗一组兄弟节点（递归）的 props.name：保证 ASCII 标识符且同级不重名；记录 (原名, 新名)。
+    中文名的 Image/Button 若切图名本身是 ASCII 标识符（如 底→img_com_yqqhd），直接用切图名当节点名。"""
+    used = set()
+    for n in kids:
+        p = n.get("props") or {}
+        old = p.get("name")
+        if old is not None:
+            src = old
+            sk = p.get("skin")
+            if not ASCII_IDENT.match(old or "") and sk and n.get("type") in ("Image", "Button"):
+                stem = os.path.splitext(os.path.basename(str(sk)))[0]
+                if ASCII_IDENT.match(stem):
+                    src = stem
+            new = ascii_ident(src, n.get("type"))
+            new = dedup(used, new)
+            if new != old:
+                p["name"] = new
+                renames.append((old, new))
+        if n.get("children"):
+            sanitize_names(n["children"], renames)
+
+
 def extent(n):
     x, y, w, h = n.get("x", 0), n.get("y", 0), n.get("width", 0), n.get("height", 0)
     box = [x, y, x + w, y + h]
@@ -1527,6 +1571,7 @@ def main():
             print("  ! 画板 %r -> 文件名 %r 非纯英文，建议用 --names 指定" % (a["name"], v))
 
     out, missing, decs = [], [], []
+    ren_all = []
     total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
@@ -1536,6 +1581,11 @@ def main():
         stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "decisions": [], "grid": 0, "wrap": 0}
         ctx.origin = (a.get("left", 0), a.get("top", 0))
         kids = convert_children(nodes, 0, 0, stats, ctx)
+        renames = []
+        sanitize_names(kids, renames)
+        if renames:
+            stats["renames"] = renames
+            ren_all.append((vn + args.suffix + ".lh", renames))
         stats["list"] = len(stats["lists"])
         aw, ah = a.get("width") or 720, a.get("height") or 1280
         rw = 720 if 700 <= aw <= 770 else num(aw)
@@ -1586,6 +1636,12 @@ def main():
             dl.append("")
         if not pf and not bt:
             dl += ["（无自动装配决策）", ""]
+    if ren_all:
+        dl += ["## 节点名 ASCII 化（脚本自动，占位名，建议模型改成贴切的英文语义名后重跑 build）", "",
+               "> 规则：组件名只保留 `[A-Za-z0-9_]`，中文/全角符号去掉后若为空或以数字开头，用类型兜底前缀（txt/box/img/btn/list/node）；同级重名加 `_2`。`text` 属性仍是设计稿原文，只是 `name` 不动中文。", ""]
+        for fn2, rs in ren_all:
+            dl.append("- `%s`: %s" % (fn2, "、".join("`%s`→`%s`" % (a, b) for a, b in rs)[:900]))
+        dl.append("")
     open(dec_path, "w", encoding="utf-8").write("\n".join(dl) + "\n")
     print("decisions:", dec_path)
     mp = os.path.splitext(out_path)[0] + ".missing.json"

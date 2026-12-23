@@ -252,9 +252,11 @@ class TestToSpecs(unittest.TestCase):
         self.assertIn("sizeGrid", by["img_com_kls"]["props"])            # grid_db: 100x100 切图拉到 680x500
         self.assertEqual(by["img_com_kls"]["props"]["skin"], "atlas/common/img_com_kls.png")
         self.assertEqual(by["img_mp_huang1"]["props"]["skin"], "atlas/common/img_mp_huang.png")  # 模糊命中
-        self.assertIn("txt_排行榜", by)
-        self.assertEqual(by["txt_排行榜"]["props"]["fontSize"], 30)
-        self.assertEqual(by["txt_排行榜"]["props"]["color"], "#f7faff")
+        # 中文文本名 -> ASCII 兜底占位名 txt / txt_2（text 属性保留原文）
+        title = [k for k in kids if k.get("type") == "Label" and k["props"]["text"] == "排行榜"][0]
+        self.assertRegex(title["props"]["name"], r"^txt(_\d+)?$")
+        self.assertEqual(title["props"]["fontSize"], 30)
+        self.assertEqual(title["props"]["color"], "#f7faff")
         seg = [k for k in kids if k.get("type") == "Label" and k["props"]["text"].startswith("第一行")][0]
         self.assertTrue(seg["props"].get("wordWrap"))
         self.assertEqual(seg["props"]["fitContent"], "height")
@@ -337,10 +339,11 @@ class TestToSpecs(unittest.TestCase):
         specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
         kids = specs[0]["tree"]["children"]
         by = {k["props"]["name"]: k for k in kids}
-        self.assertEqual(by["底"]["type"], "Image")
-        self.assertIn(by["底"]["props"]["skin"], ("atlas/common/img_com_yqqhd.png",))
-        self.assertEqual(by["返回按钮"]["props"]["skin"], "atlas/common/btn_com_fh.png")
-        self.assertEqual(by["组_266"]["props"]["skin"], "atlas/rank/img_phb_mq01b.png")
+        # 中文层名命中别名后节点名取切图的 ASCII 名（底->img_com_yqqhd）
+        self.assertEqual(by["img_com_yqqhd"]["type"], "Image")
+        self.assertIn(by["img_com_yqqhd"]["props"]["skin"], ("atlas/common/img_com_yqqhd.png",))
+        self.assertEqual(by["btn_com_fh"]["props"]["skin"], "atlas/common/btn_com_fh.png")
+        self.assertEqual(by["img_phb_mq01b"]["props"]["skin"], "atlas/rank/img_phb_mq01b.png")
         colbox = [k for k in kids if k["type"] == "Box" and k["props"].get("bgColor") == "#e1eef5"]
         self.assertEqual(len(colbox), 1)
         self.assertEqual((colbox[0]["props"]["width"], colbox[0]["props"]["height"]), (720, 520))
@@ -372,7 +375,7 @@ class TestToSpecs(unittest.TestCase):
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         by = {k["props"]["name"]: k for k in json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]}
-        self.assertEqual(by["全服奖励"]["props"]["skin"], "atlas/rank/btn_phb_qfujl.png")
+        self.assertEqual(by["btn_phb_qfujl"]["props"]["skin"], "atlas/rank/btn_phb_qfujl.png")
         self.assertEqual(by["img_jbxt__xbt3"]["props"]["skin"], "atlas/rank/img_jbxt_xbt3.png")
         self.assertIn("alias=1", out)
         self.assertIn("fuzzy=1", out)
@@ -743,6 +746,47 @@ class TestToSpecs(unittest.TestCase):
         m = to_specs.parse_names("每月限购=LimitActivityMonthlyView,每周限购=LimitActivityWeeklyView")
         self.assertEqual(to_specs.resolve_view_names(arts, None, m, None),
                          ["LimitActivityMonthlyView", "LimitActivityWeeklyView"])
+
+    def test_ascii_ident_names(self):
+        # 组件名只允许 ASCII 标识符：中文名按类型兜底/保留 ASCII 片段，同级重名自动 _2，原 ASCII 名不动
+        ai = to_specs.ascii_ident
+        self.assertEqual(ai("starList", "Box"), "starList")
+        self.assertEqual(ai("txt_皮肤加成(7星)", "Label"), "txt_7")
+        self.assertEqual(ai("txt_攻击：5%", "Label"), "txt_5")
+        self.assertEqual(ai("txt_时装名字", "Label"), "txt")
+        self.assertEqual(ai("卡牌01", "Box"), "box_01")
+        self.assertEqual(ai("卡牌_左", "Box"), "box")
+        self.assertEqual(ai("激活", "Box"), "box")
+        self.assertEqual(ai("组 225", "Box"), "box_225")
+        self.assertEqual(ai("按钮", "Button"), "btn")
+        self.assertEqual(ai("图片", "Image"), "img")
+        kids = [{"type": "Label", "props": {"name": "txt_默认"}},
+                {"type": "Label", "props": {"name": "txt_时装名字"}},
+                {"type": "Box", "props": {"name": "卡牌01"}, "children": [
+                    {"type": "Label", "props": {"name": "txt_时装名字"}}, {"type": "Label", "props": {"name": "txt_名字"}}]}]
+        renames = []
+        to_specs.sanitize_names(kids, renames)
+        self.assertEqual([k["props"]["name"] for k in kids], ["txt", "txt_2", "box_01"])
+        self.assertEqual([c["props"]["name"] for c in kids[2]["children"]], ["txt", "txt_2"])
+        self.assertEqual(len(renames), 5)  # 每个改名节点一条映射（旧名->最终名）
+        # 端到端：specs.json 里不再有中文节点名，且 decisions.md 列出改名
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace"))
+        import re as _re
+        specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
+        bad = []
+
+        def walk(n):
+            if _re.search(r"[^\x00-\x7f]", n["props"]["name"]):
+                bad.append(n["props"]["name"])
+            for c in n.get("children", []) or []:
+                walk(c)
+
+        for k in specs[0]["tree"]["children"]:
+            walk(k)
+        self.assertEqual(bad, [])
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("节点名 ASCII 化", dec)
 
     def test_multi_artboard_name_rejected(self):
         raw = dict(self.raw)
