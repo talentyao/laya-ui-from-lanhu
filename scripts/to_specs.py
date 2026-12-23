@@ -1804,6 +1804,72 @@ def find_button_label(ctx, n, w, h):
     return None
 
 
+def pixel_natural_fit(ctx, n, skin, w, h):
+    """pixel:true 像素层：raw bbox 偶尔不可信（设计稿实际把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个盒子，
+    如过关斩将2 主界面 img_ggzj_bjtu02 raw 720×535@y745，切图自然 720×392 贴底 y=888）。
+    用 preview.png 实测裁决：拉伸到 raw bbox vs 自然尺寸（x/y 各三种贴靠）谁更像设计稿。
+    返回 (abs_x, abs_y, nat_w, nat_h, how, e_nat, e_stretch) 或 None（维持 raw 摆法）。"""
+    if not n.get("pixel"):
+        return None
+    prev = ctx.preview()
+    nat = ctx.atlas.natural_size(skin)
+    if prev is None or not nat:
+        return None
+    nw, nh = int(nat[0]), int(nat[1])
+    if nw < 80 or nh < 80:
+        return None                                    # 小图标 / 进度条秒表之类不参与
+    if abs(nw - w) <= 1 and abs(nh - h) <= 1:
+        return None
+    ax, ay = n.get("x", 0), n.get("y", 0)
+    ox, oy = ctx.origin
+    try:
+        from PIL import Image
+        import numpy as np
+        im = Image.open(os.path.join(ctx.atlas.assets, skin.replace("/", os.sep))).convert("RGBA")
+    except Exception:
+        return None
+    P = getattr(ctx, "_prev_f32", None)
+    if P is None:
+        P = np.asarray(prev, dtype=np.float32)
+        ctx._prev_f32 = P
+
+    def err(rx, ry, tw, th):
+        if rx < 0 or ry < 0 or rx + tw > CANVAS_W or ry + th > CANVAS_H:
+            return None
+        if oy + ry + th > P.shape[0] or ox + rx + tw > P.shape[1]:
+            return None
+        a = np.asarray(im.resize((int(tw), int(th)), Image.LANCZOS), dtype=np.float32)
+        reg = P[oy + ry:oy + ry + int(th), ox + rx:ox + rx + int(tw)]
+        if reg.shape[:2] != a.shape[:2]:
+            return None
+        m = a[..., 3] > 235
+        if int(m.sum()) < 800:
+            return None
+        return float(np.abs(reg - a[..., :3])[m].mean())
+
+    e_s = err(ax, ay, w, h)
+    if e_s is None:
+        return None
+    xs = [ax]
+    if abs(nw - w) > 1:
+        xs += [ax + (w - nw) // 2, ax + w - nw]
+    ys = [ay]
+    if abs(nh - h) > 1:
+        ys += [ay + (h - nh) // 2, ay + h - nh]
+    best = None
+    for cx in xs:
+        for cy in ys:
+            e = err(cx, cy, nw, nh)
+            if e is not None and (best is None or e < best[0]):
+                best = (e, cx, cy)
+    # 自然尺寸必须明显更像（误差 < 拉伸的 80%）才改，避免把真拉伸（整屏底图 / 九宫格框）误判
+    if best and best[0] < e_s * 0.8:
+        how = "x:%s y:%s" % ("同左" if best[1] == ax else ("居中" if best[1] == ax + (w - nw) // 2 else "贴右"),
+                             "同顶" if best[2] == ay else ("居中" if best[2] == ay + (h - nh) // 2 else "贴底"))
+        return (best[1], best[2], nw, nh, how, round(best[0], 1), round(e_s, 1))
+    return None
+
+
 def make_node(n, ox, oy, used, stats, ctx, parent=None):
     t = n.get("type")
     raw_nm = str(n.get("name") or "")
@@ -1903,6 +1969,14 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                  "x": num(n.get("x", 0) - ox), "y": num(n.get("y", 0) - oy),
                  "width": w, "height": h, "skin": skin, "color": "#ffffff"}
         base = os.path.splitext(os.path.basename(skin))[0]
+        if base[:4] != "btn_":
+            fit = pixel_natural_fit(ctx, n, skin, w, h)
+            if fit:
+                fx, fy, fw, fh, fhow, fen, fes = fit
+                props.update({"x": num(fx - ox), "y": num(fy - oy), "width": num(fw), "height": num(fh)})
+                stats.setdefault("pxfit", []).append("%s: raw %sx%s@%s,%s -> 切图自然尺寸 %sx%s@%s,%s（%s；preview 误差 拉伸 %s → 自然 %s）" % (
+                    props["name"], w, h, n.get("x", 0), n.get("y", 0), fw, fh, fx, fy, fhow, fes, fen))
+                w, h = fw, fh
         if base in ctx.bg_rules:
             r = ctx.bg_rules[base]
             props.update({"x": r.get("x", props["x"]), "y": r["y"], "width": r["w"], "height": r["h"], "useSourceSize": True})
@@ -2145,7 +2219,7 @@ def main():
 
     out, missing, decs = [], [], []
     ren_all = []
-    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0, "groups": 0}
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0, "groups": 0, "pxfit": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
@@ -2183,11 +2257,12 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or []))
+        decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or [], stats.get("pxfit") or []))
         for k in ("image", "label", "box", "list", "button", "prefab", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
             total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors", "prefab") else stats[k]
         total["skip"] += len(stats["skip"])
         total["groups"] += len(stats.get("groups") or [])
+        total["pxfit"] += len(stats.get("pxfit") or [])
         for s in stats["skip"]:
             s2 = dict(s)
             s2.update({"artboard": a["name"], "file": unit["file"]})
@@ -2197,7 +2272,7 @@ def main():
         print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%2d  %s" % (
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
             stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["alias"]), len(stats["colors"]),
-            len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + "; ".join(stats["lists"])[:60]))
+            len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + ("pxfit=%d  " % len(stats.get("pxfit") or []) if stats.get("pxfit") else "") + "; ".join(stats["lists"])[:60]))
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     # ---- 决策记录：脚本自动做了什么、依据是什么、哪些留给模型确认 ----
@@ -2205,7 +2280,7 @@ def main():
     dl = ["# 自动装配决策记录（供模型复核，可推翻）", "",
           "> 脚本只负责按项目事实/几何特征给出**默认装配**并如实记账；判断类的东西（红点、选中态、整图页签、占位文本）都在下表里列明依据。",
           "> 复核方式：看 `check_sheet.png` / `check_1..N_side.png`；要改就直接改 `specs.json`（它就是 build_lh 的输入）后重跑 `build_lh.py` + `render_check.py`。", ""]
-    for fn, ds, gs in decs:
+    for fn, ds, gs, pxs in decs:
         dl += ["## %s" % fn, ""]
         pf = [d for d in ds if d["kind"] == "prefab"]
         bt = [d for d in ds if d["kind"] == "button"]
@@ -2227,6 +2302,10 @@ def main():
         if gs:
             dl += ["**自动分组（%d）**（视觉上在一起的兄弟层收进 Box；可改 `specs.json` 或 `regroup.py` 重分组）" % len(gs), ""]
             dl += ["- %s" % g for g in gs]
+            dl += [""]
+        if pxs:
+            dl += ["**像素层摆法校正（%d）**（`pixel:true` 层的 raw bbox 与设计稿预览不符：按切图自然尺寸贴靠后与 preview 像素比对明显更像，已改）" % len(pxs), ""]
+            dl += ["- %s" % x for x in pxs]
             dl += [""]
     if ren_all:
         dl += ["## 节点名 ASCII 化（脚本自动，占位名，建议模型改成贴切的英文语义名后重跑 build）", "",
@@ -2315,8 +2394,8 @@ def main():
         if conf:
             print("   （其中 %d 个是设计稿导出的整屏/拼合截图位图，不是切图，向美术确认底图即可：%s）" % (len(conf), "、".join(conf)))
 
-    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d group=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
-        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["groups"], total["fuzzy"],
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d group=%d pxfit=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["groups"], total["pxfit"], total["fuzzy"],
         total["found"], total["alias"], total["colors"], total["skip"]))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)

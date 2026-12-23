@@ -128,6 +128,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
 - **纯色块** `纯色：e1eef5` → `Box{bgColor:"#e1eef5"}`。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。
+- **像素层（`pixel:true`）摆法校正**：这类层的 raw bbox 偶尔不可信——设计稿把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个（被拉高/压扁的）盒子，如过关斩将2 主界面 `img_ggzj_bjtu02` raw `720×535@0,745`，切图自然 `720×392` 实际贴底 `y=888`（`745+535=1280` 同样是底对齐，拉伸后标题条高出 140px）。`pixel_natural_fit()` 用 `preview.png` 实测裁决：分别算「拉伸到 raw bbox」与「自然尺寸 × x(同左/居中/贴右) × y(同顶/居中/贴底)」九种摆法在切图不透明区的像素误差，自然尺寸误差 < 拉伸的 80% 才改（`btn_` 开头、任一边 <80px 的不参与，避免误判九宫格框/整屏底图）；结果写 `specs.decisions.md`「像素层摆法校正」节、控制台 `pxfit=N`。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、Box/List 宽高重算、半像素取整、根加边距——`build_lh.py` 按 spec 逐节点写回（幂等），prefab 实例走 `instantiatePrefab` 并写回 `_$child` overrides、`_$comp` 脚本、Button `selected`；清残留临时 `Root*`。
 
 ## 验收与汇报（每次生成完必须给）
@@ -146,6 +147,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - 散件平铺且整板宽 >820 的稿（疑多屏并排无画板组）按一块会右溢出：先 `--stop-after fetch` 看 `boardSize`，让设计在蓝湖里单独导出。
 - 业务 prefab（`SkinItem` 立绘、`BreakThroughBuffItem` 行、`BreakThroughComboBox` 下拉等，非 `assets/pages/common`）不在自动装配规则里：脚本会把它们展开成通用切图静态节点（画面大致对，但人类版是轻量 prefab 实例）；要按工程习惯装配，由模型读 `project_facts.md` 后在 `specs.json` 里改成 `Prefab` 节点。
 - 离线渲染里 List 预览行是模板重复（真实内容运行时填）；列表项是 prefab 时看到的是模板空壳，MAE 会偏高，结构以 `.lh` 与标准答案比对为准。
+- raw 坐标里 `pixel:true` 层的 bbox 只能参考：脚本会用 preview 实测校正自然尺寸贴靠；校正后仍与设计稿有差的，以 `check_side.png` 与 IDE 预览为准手工改 `specs.json`。
 - 离线渲染是近似（同字体、同排版规则，不模拟滤镜/mask/粗斜体/抗锯齿，prefab 运行时内容不画）：**与 IDE 预览会有像素级差异，最终以 IDE 预览为准**；它的定位是秒级草稿、结构/分组对比和溢出、缺图告警。
 - 自动分组只按几何（相交/相邻/尺寸），不懂语义：拼合截图位图与真实多件的取舍、同类组要不要转 List、语义命名，留给第 6 步模型视觉重分组。
 
@@ -177,5 +179,5 @@ laya-ui-from-lanhu/
   scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py regroup.py laya_mcp.py build_lh.py render_check.py pipeline.py
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（49 例离线单测）
+  tests/    test_offline.py（50 例离线单测）
 ```

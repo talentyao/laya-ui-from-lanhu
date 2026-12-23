@@ -2,6 +2,24 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.1] - 2026-12-23
+
+过关斩将2 主界面（`BreakThroughView.lh`）实战反馈：`img_ggzj_bjtu02`「高出很多，和效果图有差异」。
+
+### Fixed
+
+- **`to_specs.py` `pixel_natural_fit()`：`pixel:true` 像素层 raw bbox 不可信时按 preview 实测校正摆放**。根因：设计稿里 `img_ggzj_bjtu02` 实际是切图自然尺寸 `720×392` 贴底（`y=888`，与工程人类版 `.lh` 的 `height:392, bottom:0` 一致），但 raw 给的 bbox 是 `720×535@0,745`（底边同为 1280，被纵向拉伸 1.36 倍），标题蓝条因此高出约 140px。做法：算「拉伸到 raw bbox」与「自然尺寸 × x(同左/居中/贴右) × y(同顶/居中/贴底)」在切图不透明区对 `preview.png` 的像素误差，自然尺寸误差 < 拉伸的 80% 才改；`btn_` 开头、任一边 <80px 不参与（避免误判九宫格框/整屏底图/进度条）。记录进 `specs.decisions.md`「像素层摆法校正」节、控制台 `pxfit=N`、`TOTAL ... pxfit=1`。
+
+### Added
+
+- 离线单测 49 → 50 例：`test_pixel_layer_natural_fit_from_preview`。
+- `SKILL.md` 底稿规则补「像素层摆法校正」、已知限制补 raw `pixel` bbox 说明；`README.md` 特性同步。
+
+### Verified
+
+- 增益选择稿重跑：`TOTAL artboards=7 img=131 label=121(折行12) box=38 list=2 button=6 prefab=16 grid=47 group=92 pxfit=1 ...`；`specs.json` 与上一版唯一差异：`BreakThroughView.lh /Root/img_ggzj_bjtu02` `y 745→888`、`height 535→392`。
+- `BreakThroughView.lh` 重建 `VALID`（nodes=122）；离线渲染 MAE **37.19 → 30.52**，`label_overflow=0`；面板蓝条/底边与设计稿齐平。
+
 ## [1.5.0] - 2026-12-23
 
 「过关斩将2 / 增益选择」实战暴露的三件事一起收口：① 视觉上在一起的层没有组（格/卡/气泡散着）；② 模型需要在 1:1 还原之后从视觉上重新分组、语义命名并决定哪些转 List item；③ 离线渲染和 IDE 预览不一致（IDE 里「20-10 解锁」溢出，离线图却显示正常）。核心思路仍是「脚本出事实，模型做判断」：脚本做确定性几何分组并出大纲，**视觉重分组归模型**，分组结果落在 `specs.json` 再重编译 `.lh`。

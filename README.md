@@ -29,6 +29,7 @@
 - **模型视觉重分组（`scripts/regroup.py`）**：1:1 落盘渲染后，`outline` 打印每屏大纲（类型/名/绝对 bbox/文本/切图）给模型对着渲染图看；模型写 `regroup_plan.json`（`rename` 语义命名 / `group` 合并松散兄弟 / `ungroup` 拆壳 / `to_list` 把同规格规则排列的多个兄弟组转成 `List`+itemRender），`apply` 改 `specs.json` 后重建。plan 落盘可重放。
 - **文本折行**：设计稿已给显式换行 → 硬换行（不设 `wordWrap`、`fitContent=yes`，与工程既有 `.lh` 写法一致）；无换行但框高明显大于一行 → `wordWrap + fitContent=height`；单行 `fitContent=yes` + 中心锚点。`leading` 按引擎语义写**额外行间距**（= 设计稿行距 − 字号，≤0 不写）。
 - **离线渲染按引擎语义**：用工程默认字体（`PlayerSettings.defaultFont` → `assets/subset.TTF`），文本框 + `align/valign` + `wordWrap` 折行 + leading 行推进与运行时同口径，并统计 `label_overflow`（放不下文本框的 Label，应为 0）。
+- **像素层摆法校正**：`pixel:true` 层的 raw bbox 与设计稿实绘不符时（例：`img_ggzj_bjtu02` raw 720×535 被拉高，实际切图 720×392 贴底），用 `preview.png` 实测比较「拉伸到 raw bbox」与「自然尺寸九种贴靠」的像素误差，自然尺寸明显更像（< 拉伸的 80%）就改正并记入 `decisions.md`、控制台 `pxfit=N`。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、重算 Box/List 宽高、半像素取整——`build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 - **环境自举**：`bootstrap.py` 检查 Python 依赖、自动安装 `lanhu-mcp` fork（仓库自带 `vendor/lanhu-mcp` 源码）、登记 `mcp.json`（改前备份）、提醒登录蓝湖与打开 LayaAir IDE 的 AI/MCP 服务。
 

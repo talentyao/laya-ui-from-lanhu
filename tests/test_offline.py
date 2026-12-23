@@ -1043,6 +1043,31 @@ class TestToSpecs(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.work, "specs.json")))
 
 
+    def test_pixel_layer_natural_fit_from_preview(self):
+        # pixel:true 层的 raw bbox 不可信时（设计稿实际按切图自然尺寸贴底摆放，raw 却给了被拉高的盒子），
+        # 用 preview 实测校正：拉伸摆放误差 47 vs 自然尺寸贴底 27 → 改成自然尺寸贴底（过关斩将2 img_ggzj_bjtu02 同款）
+        from PIL import Image, ImageDraw
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        tex = Image.new("RGBA", (160, 100), (20, 40, 90, 255))
+        dr = ImageDraw.Draw(tex)
+        for i in range(0, 160, 20):
+            dr.rectangle([i, 0, i + 9, 99], fill=(250, 120 + i // 4, 30, 255))
+        tex.save(os.path.join(d, "px_tex.png"))
+        # 提前算好预览：整屏白底，切图按自然尺寸 160x100 贴底放在 (100, 1180)
+        prev = Image.new("RGB", (720, 1280), (255, 255, 255))
+        prev.paste(Image.open(os.path.join(d, "px_tex.png")).convert("RGB"), (100, 1180))
+        prev.save(os.path.join(self.work, "preview.png"))
+        self._write_raw([{"name": "px_tex", "type": "unknown", "x": 100, "y": 1080, "width": 160, "height": 200,
+                          "visible": True, "pixel": True}])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertIn("pxfit=1", out)
+        idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
+        p = idx["px_tex"]["props"]
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (100, 1180, 160, 100))
+
     def test_label_linebreak_and_leading(self):
         # 文本两条规则：① 设计稿显式换行 → 硬换行（不 wordWrap）+ fitContent=yes；② 无换行但框高 > 字号×1.75 → wordWrap + fitContent=height
         # leading 引擎语义 = 额外行间距（行推进 = 字号 + leading），设计稿 leading 是行距 → 换算 leading-round(fs)，≤0 不写
