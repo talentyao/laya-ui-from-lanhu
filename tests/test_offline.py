@@ -367,7 +367,7 @@ class TestToSpecs(unittest.TestCase):
             "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 2}],
             "nodes": {"主界面": [
                 _rnode(_img("全服奖励", 597, 381, 100, 107)),                 # 中文名 -> 别名 btn_phb_qfujl
-                _rnode(_img("img_jbxt _xbt3", 1577, 586, 586, 39)),           # 名字带空格 -> 规整命中
+                _rnode(_img("img_jbxt _xbt3", 100, 586, 486, 39)),           # 名字带空格 -> 规整命中
             ]},
         }
         json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
@@ -787,6 +787,186 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(bad, [])
         dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
         self.assertIn("节点名 ASCII 化", dec)
+
+    # ---------------- v1.4.0：通用组件（assets/pages/common）装配 ----------------
+    def _write_raw(self, nodes, extra_art=None):
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": len(nodes)}],
+            "nodes": {"主界面": nodes},
+        }
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+
+    def _mk_lh(self, rel, uuid, lh):
+        p = os.path.join(self.proj, "assets", rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        json.dump(lh, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+        json.dump({"uuid": uuid}, open(p + ".meta", "w", encoding="utf-8"))
+
+    def _atlas_img(self, name, size, color=(120, 160, 220, 255)):
+        from PIL import Image
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        Image.new("RGBA", size, color).save(os.path.join(d, name))
+
+    def test_button_skin_to_button1_prefab(self):
+        # 通用按钮皮肤（btn_com_huangs / btn_com_lans）→ Button1/Button2 预制体实例：
+        # x,y 取按钮中心 + anchor 0.5，设计稿文字写进内部 btn.label/labelSize/labelColors；--reddot 点名时挂到实例 _$comp
+        u1 = "00b0bb56-1111-4111-8111-111111111111"
+        pf = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Box", "width": 200, "height": 73, "_$child": [
+            {"_$id": "5wbpev2p", "_$type": "Button", "name": "btn", "x": 100, "y": 37, "width": 200, "height": 73,
+             "anchorX": 0.5, "anchorY": 0.5, "stateNum": 1, "label": "", "labelSize": 28,
+             "labelColors": "#a25e1b,#a25e1b,#a25e1b"}]}
+        self._mk_lh("pages/common/Button1.lh", u1, pf)
+        self._atlas_img("btn_com_huangs.png", (200, 73))
+        self._write_raw([
+            {"name": "btn_com_huangs", "type": "unknown", "x": 260, "y": 1024, "width": 200, "height": 73, "visible": True},
+            {"name": "返回玩法", "type": "text", "x": 305, "y": 1048, "width": 110, "height": 26, "visible": True,
+             "textStyle": {"text": "返回玩法", "size": 28, "color": "#a25e1b"}},
+        ])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)              # 文字被按钮吸收
+        b = kids[0]
+        self.assertEqual((b["type"], b["prefab"], b["prefab_path"]), ("Prefab", u1, "pages/common/Button1.lh"))
+        p = b["props"]
+        self.assertEqual((p["name"], p["x"], p["y"], p["anchorX"], p["anchorY"]), ("btn_com_huangs", 360, 1060.5, 0.5, 0.5))
+        self.assertNotIn("width", p)                      # 与 prefab 根同尺寸时不覆盖宽高（人类写法）
+        self.assertEqual(b["overrides"], [{"_$override": "5wbpev2p", "label": "返回玩法", "labelSize": 28,
+                                           "labelColors": "#a25e1b,#a25e1b,#a25e1b"}])
+        self.assertNotIn("_comp", p)
+        self.assertIn("button_prefab:btn_com_huangs", open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read())
+        r = self._run("--reddot", "btn_com_huangs")
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        b = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"][0]
+        self.assertEqual([c["scriptPath"] for c in b["props"]["_comp"]], ["../src/script/prefab/Reddot.ts"])
+
+    def test_star_row_to_hero_star_list_item(self):
+        # 横排等距同尺寸 img_com_star → HeroStarListItem 实例：anchor 0.5、scale=单星÷48、override listStar 的 repeatX/spaceX/width
+        us = "d33b4a3f-1111-4111-8111-111111111111"
+        pf = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 220, "height": 48, "_$child": [
+            {"_$id": "dcze8sc4", "_$type": "List", "name": "listStar", "width": 220, "height": 48,
+             "repeatX": 5, "repeatY": 1, "spaceX": -5}]}
+        self._mk_lh("pages/hero/item/HeroStarListItem.lh", us, pf)
+        self._atlas_img("img_com_star.png", (48, 48))
+        self._write_raw([
+            {"name": "img_com_star *40%", "type": "unknown", "x": x, "y": 102, "width": 16, "height": 16, "visible": True}
+            for x in (32, 45, 58, 71)])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        s = kids[0]
+        self.assertEqual((s["type"], s["prefab"], s["props"]["name"]), ("Prefab", us, "starList"))
+        p = s["props"]
+        self.assertEqual((p["x"], p["y"], p["anchorX"], p["anchorY"]), (59.5, 110, 0.5, 0.5))
+        self.assertEqual((p["scaleX"], p["scaleY"], p["width"], p["height"]), (0.3333, 0.3333, 165, 48))
+        self.assertEqual(s["overrides"], [{"_$override": "dcze8sc4", "repeatX": 4, "spaceX": -9.0, "width": 165.0}])
+
+    def test_icon_grid_to_icon_item_prefab(self):
+        # 102×102 左右的奖励格（格内 = 道具图 + 数量）→ List listAward，itemRender 直接用公共 IconItem 预制体
+        ui = "b81c5e01-1111-4111-8111-111111111111"
+        self._mk_lh("pages/common/IconItem.lh", ui, {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Box",
+                                                     "width": 102, "height": 102, "_$child": []})
+        nodes = []
+        for i, x in enumerate((129, 249, 369)):
+            nodes.append({"name": "道具0%d" % (i + 1), "type": "container", "x": x, "y": 872, "width": 102, "height": 103,
+                          "visible": True, "children": [
+                              {"name": "i104%d" % i, "type": "unknown", "x": x + 10, "y": 879, "width": 83, "height": 86, "visible": True},
+                              {"name": "99", "type": "text", "x": x + 72, "y": 951, "width": 23, "height": 15, "visible": True,
+                               "textStyle": {"text": "99", "size": 20, "color": "#ffffff"}}]})
+        self._write_raw(nodes)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        lp = kids[0]
+        self.assertEqual(lp["type"], "List")
+        self.assertEqual((lp["props"]["name"], lp["props"]["repeatX"], lp["props"]["spaceX"]), ("listAward", 3, 18))
+        self.assertEqual((lp["props"]["x"], lp["props"]["y"], lp["props"]["width"], lp["props"]["height"]), (129, 872, 342, 103))
+        item = lp["children"][0]
+        self.assertEqual((item["type"], item["prefab"], item["props"]["name"]), ("Prefab", ui, "IconItem"))
+        self.assertIn("prefab=1", out)
+
+    def test_list_item_render_no_default_reddot(self):
+        # 列表模板默认不挂 Reddot.ts（项目事实：Reddot 挂在具体按钮/图标上，不在 itemRender 模板根上）
+        self._atlas_img("img_rowitem.png", (300, 80))
+        nodes = [{"name": "行%d" % i, "type": "container", "x": 50, "y": 100 + i * 90, "width": 300, "height": 80,
+                  "visible": True, "children": [{"name": "img_rowitem", "type": "unknown", "x": 50, "y": 100 + i * 90,
+                                                 "width": 300, "height": 80, "visible": True}]} for i in (1, 2, 3)]
+        self._write_raw(nodes)
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace"))
+        lp = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"][0]
+        self.assertEqual(lp["type"], "List")
+        self.assertNotIn("_comp", lp["children"][0]["props"])
+
+    def test_cost_icon_text_prefab(self):
+        # 小图标 + 紧挨着的数量文本 → CostIconText 预制体（icon + decLb，文本填进 decLb override）
+        uc = "c3e3c0e2-1111-4111-8111-111111111111"
+        pf = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Box", "width": 120, "height": 40, "_$child": [
+            {"_$id": "g4av71p4", "_$type": "Image", "name": "icon", "width": 102, "height": 102, "scaleX": 0.4, "scaleY": 0.4},
+            {"_$id": "xs9cwqka", "_$type": "Label", "name": "decLb", "x": 40, "y": 8, "width": 56, "height": 28,
+             "text": "Label", "fontSize": 24, "color": "#FFFFFF"}]}
+        self._mk_lh("pages/common/CostIconText.lh", uc, pf)
+        self._write_raw([
+            {"name": "金币 拷贝", "type": "unknown", "x": 289, "y": 1039, "width": 42, "height": 43, "visible": True},
+            {"name": "10万/54万", "type": "text", "x": 333, "y": 1051, "width": 98, "height": 19, "visible": True,
+             "textStyle": {"text": "10万/54万", "size": 22, "color": "#069549"}},
+        ])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        c = kids[0]
+        self.assertEqual((c["type"], c["prefab"], c["props"]["name"], c["props"]["x"], c["props"]["y"]),
+                         ("Prefab", uc, "costItem", 289, 1040.5))
+        self.assertEqual(c["overrides"], [{"_$override": "xs9cwqka", "text": "10万/54万", "fontSize": 22, "color": "#069549"}])
+
+    def test_container_bounds_from_children_and_off_artboard_dropped(self):
+        # ① Sketch 编组 bounds 被写成整块画板（5198x2584）时，容器尺寸/原点取子节点包围盒，不生成巨 Box；
+        # ② 与画板矩形完全无交集的顶层编组（其它屏的弹窗被塞进本画板图层树）直接丢弃
+        self._atlas_img("img_com_kls.png", (100, 100))
+        self._write_raw([
+            {"name": "bigGroup", "type": "container", "x": -2206, "y": -1304, "width": 5198, "height": 2584, "visible": True, "children": [
+                {"name": "img_com_kls", "type": "unknown", "x": 100, "y": 200, "width": 300, "height": 100, "visible": True},
+                {"name": "img_com_kls", "type": "unknown", "x": 120, "y": 360, "width": 300, "height": 100, "visible": True}]},
+            {"name": "别屏弹窗", "type": "container", "x": -2206, "y": -1304, "width": 720, "height": 1280, "visible": True, "children": [
+                {"name": "img_com_kls", "type": "unknown", "x": -1500, "y": -1200, "width": 300, "height": 100, "visible": True}]},
+        ])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual([k["props"]["name"] for k in kids], ["bigGroup"], out)
+        b = kids[0]["props"]
+        self.assertEqual((b["x"], b["y"], b["width"], b["height"]), (100, 200, 320, 260))
+        self.assertIn("画板外残留", out)
+
+    def test_render_prefab_anchor_uses_root_size_when_instance_has_no_width(self):
+        # 人类 Button1 写法：实例只有 x/y/anchor 0.5、不写 width/height；渲染按 prefab 根尺寸算锚点偏移
+        import render_check as RC
+        assets = os.path.join(self.proj, "assets")
+        self._atlas_img("img_red.png", (40, 40), (255, 0, 0, 255))
+        u = "77777777-1111-2222-3333-444444444444"
+        pf = {"_$ver": 1, "_$id": "pfr", "_$type": "Box", "name": "Box", "width": 200, "height": 73, "_$child": [
+            {"_$id": "c1", "_$type": "Image", "name": "sq", "x": 100, "y": 36.5, "width": 40, "height": 40,
+             "anchorX": 0.5, "anchorY": 0.5, "skin": "atlas/common/img_red.png", "useSourceSize": True, "color": "#ffffff"}]}
+        self._mk_lh("pages/common/TestBtn.lh", u, pf)
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280, "_$child": [
+            {"_$id": "ins", "_$prefab": u, "name": "btn", "x": 360, "y": 100, "anchorX": 1, "anchorY": 0, "visible": True}]}
+        im, _, _ = RC.render_lh(lh, assets)
+        # 左上角 = 360 - 200 = 160；子节点中心 = (160+100, 100+36.5) → 红色方块中心 ≈ (260, 136)
+        red_at_expected = sum(1 for px in im.crop((250, 126, 270, 146)).getdata() if px[0] > 200 and px[1] < 60)
+        red_shifted = sum(1 for px in im.crop((450, 126, 470, 146)).getdata() if px[0] > 200 and px[1] < 60)
+        self.assertGreater(red_at_expected, 50)
+        self.assertEqual(red_shifted, 0)
 
     def test_multi_artboard_name_rejected(self):
         raw = dict(self.raw)

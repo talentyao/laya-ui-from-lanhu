@@ -47,6 +47,44 @@
    "why": "头像框(img_mp_*/img_zjm_txk*)+框内头像(img_wj_head*/head_*)：工程 95 处用 CommonHeadItem；静态预览用 overrides 把设计稿框/头像贴图填进 img_zjm_txk2/headImg 并隐藏 prefab 自带的等级/VIP/默认框"
   }
  ],
+ "buttons": [
+  {
+   "skin": "btn_com_huangs",
+   "prefab": "pages/common/Button1.lh",
+   "label_child": "btn",
+   "why": "金色主按钮：公平竞技场/武将/招募等界面的人类写法都是 Button1 预制体实例（btnFight/btnBack/btnAct/btnReturn…，x,y 取按钮中心 + anchor 0.5），设计稿上的按钮文字用 overrides 填进 btn.label；同皮肤裸 Button 也存在，但新界面优先预制体"
+  },
+  {
+   "skin": "btn_com_lans",
+   "prefab": "pages/common/Button2.lh",
+   "label_child": "btn",
+   "why": "蓝色次按钮：Button2 预制体实例（btnReturn 等），写法同 Button1"
+  }
+ ],
+ "star_row": {
+  "prefab": "pages/hero/item/HeroStarListItem.lh",
+  "skin": "img_com_star",
+  "list_child": "listStar",
+  "name": "starList",
+  "why": "多颗星统一 HeroStarListItem 预制体（工程 60 处，内部 listStar 叶模板 img_com_star 48×48、默认 repeatX=5 spaceX=-5）：设计稿里横排等距的同尺寸 img_com_star 合成一个实例，anchor 0.5、scale=单星尺寸÷48，用 overrides 把 repeatX/spaceX/width 调成设计稿星数/星距"
+ },
+ "cost": {
+  "prefab": "pages/common/CostIconText.lh",
+  "icon_child": "icon",
+  "text_child": "decLb",
+  "name": "costItem",
+  "icon_max": 56,
+  "text_re": "^\\d[\\d.,]*万?(/\\d[\\d.,]*万?)?$",
+  "why": "消耗/货币显示：小图标 + 紧挨着的数量文本 → CostIconText 预制体（内部 icon Image 102×102 scale 0.4 + decLb Label x=40）；工程 FairnessTalentView/FairnessSummonView/Act10014_1View 等 36 处的写法，icon.skin 与 decLb.text 用 overrides 填设计值"
+ },
+ "icon_item": {
+  "prefab": "pages/common/IconItem.lh",
+  "w": 102,
+  "h": 102,
+  "tol": 4,
+  "list_name": "listAward",
+  "why": "道具/奖励格：工程 281 处用 IconItem（102×102 空壳，运行时按 itemId 填图标与数量），奖励列表惯例 List 名 listAward、repeatX=个数、spaceX=列距-102、itemRender=IconItem 预制体实例（IconTweenItem 是同一格子的入场动画变体，只有 13 处）"
+ },
  "list_items": [
   {
    "name": "组 1",

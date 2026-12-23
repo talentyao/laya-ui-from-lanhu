@@ -198,7 +198,10 @@ def render_lh(d_lh, assets):
                 # 实例自身的 scale/anchor 传给内部子节点（如 HeroStarListItem 的 scale 0.4~0.8）
                 # prefab 实例自带的 overrides 在展开子节点时套用
                 inner = {c["_$override"]: c for c in (node.get("_$child") or []) if c.get("_$override")}
-                px, py = x - (w or 0) * ax, y - (h or 0) * ay
+                # 实例没写 width/height 时（人类写法：Button1 实例只有 x/y/anchor 0.5）用 prefab 根尺寸算锚点偏移
+                ew = w if w is not None else ((pf.get("width") or 0) * sx1)
+                eh = h if h is not None else ((pf.get("height") or 0) * sy1)
+                px, py = x - ew * ax, y - eh * ay
                 for c in pf.get("_$child") or []:
                     draw(c, px, py, pdepth + 1, False, inner or None, (sx1, sy1))
                 return

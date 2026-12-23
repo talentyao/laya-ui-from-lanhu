@@ -130,6 +130,9 @@ class Fixer:
             ovs = spec.get("overrides")
             if ovs:
                 self.setk(actual, "_$child", ovs)
+            # prefab 实例也可挂脚本（人类写法：Button1 实例 btnAct/btnSummon 挂 Reddot.ts）
+            if props.get("_comp") is not None:
+                self.setk(actual, "_$comp", props.get("_comp"))
             return
         typ = spec["type"]
         props = spec["props"]

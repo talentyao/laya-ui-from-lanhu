@@ -2,6 +2,35 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.4.0] - 2026-12-23
+
+对照「公平竞技场2」10 画板设计稿在工程 `assets/pages/fairnessarena` 的人类手写 `.lh`，补齐 `assets/pages/common/` 公共组件的自动装配。
+
+### Added
+
+- **`rules/prefab_rules.json` 新增四节**：`buttons`（`btn_com_huangs`→`pages/common/Button1.lh`、`btn_com_lans`→`pages/common/Button2.lh`，`label_child: btn`）、`star_row`（`pages/hero/item/HeroStarListItem.lh`，`list_child: listStar`）、`cost`（`pages/common/CostIconText.lh`，`icon` + `decLb`）、`icon_item`（`pages/common/IconItem.lh` 102×102，`list_name: listAward`）。
+- **`to_specs.py` 四类自动装配**：
+  - `find_button_binds`：皮肤命中 `buttons` 的按钮 → prefab 实例，`x/y`=中心、`anchorX/Y=0.5`、与 prefab 根同尺寸不写宽高；按钮文字吸收进 `btn` 子节 override（`label/labelSize/labelColors`）；`--reddot` 命中时实例 `props._comp` 挂 `Reddot.ts`。
+  - `find_star_rows`：≥3 颗等距 `img_com_star`（≤64px）按中心 y 分行聚类 → 一个 `HeroStarListItem` 实例（`scale`=单星÷48、`width`=总宽、override `dcze8sc4` 的 `repeatX/spaceX/width`）。
+  - `find_cost_binds`：20~56px 小图标 + 紧邻数量文本 → `CostIconText` 实例，overrides 填 `icon.skin`（命中时）与 `decLb.text/fontSize/color`。
+  - `make_list`：≈102×102 奖励/道具格等距排列 → `List listAward`，`itemRender` 直接是 `IconItem` 预制体实例（x=0,y=0 空壳）。
+  - `itemRender` 模板**不再默认挂 `Reddot.ts`**（工程事实：红点挂在具体按钮/图标上，不在模板根上）。
+- **`build_lh.py`**：prefab 实例写回 `props._comp`（人类写法：`Button1` 实例 `btnAct`/`btnSummon` 挂 `Reddot.ts`）。
+- **`render_check.py`**：prefab 实例未写 `width/height` 时按 prefab 根尺寸计算锚点偏移（人类 `Button1` 实例只写 `x/y/anchor 0.5`）。
+- **`SKILL.md`**：复核清单第 1 条改写为「公共 prefab 选型」表（按钮/奖励格/星条/消耗/头像/顶部资源条/弹窗/进度条/整行礼包 的设计稿特征 → prefab → 人类实例写法），底稿规则补「公共 prefab 自动装配」与容器包围盒口径。
+
+### Fixed
+
+- **`to_specs.py` `extent()`**：容器自身矩形紧贴子层时仍用自身矩形（`IconItem` 格子保持 102×102）；仅当矩形明显畸大（面积 > 子层包围盒 2.5 倍，如 Sketch 编组 bounds 写成整板 5198×2584）或子层越界时退回子节点包围盒。
+- **画板级过滤**：与画板矩形完全无交集的顶层编组（别的屏的弹窗被塞进本画板图层树）直接丢弃，输出注明 `(丢弃画板外残留编组 N 个: …)`；修复 SkipTip 生成覆盖全板的巨 Box、打乱 z 序。
+- `btn_` 切图生成 Button 的最小宽度阈值 40 → 30。
+
+### Verified
+
+- 离线单测 43 例全过（新增 7 例：Button1/Button2 皮肤装配与 `--reddot`、星条实例与 override、IconItem 奖励格、itemRender 不挂默认 Reddot、CostIconText、容器包围盒+画板外过滤、prefab 实例无宽高时的渲染锚点）。
+- 公平竞技场2 稿重跑（`assets/pages/fairness_ai/` 10 个 `.lh` 全 `VALID`）：`TOTAL img=291 label=107 box=94 list=13 button=30 prefab=30 grid=39 skip=80`（v1.3.3 基线 prefab=22）；自动装配 `Button1`×5、`HeroStarListItem`×7、`CommonHeadItem`×5、`IconItem`×2、`CostIconText`×1，另有 `HomeHeadResourceView`/`CommonDialogView`/`PanelProgressBar`×8。
+- MAE（v1.3.3 → v1.4.0）：Fail 14.09→15.51、Succ 15.32→16.77、Card 31.52→31.71（偏大是因为 `IconItem` 空壳/`Button1` 皮肤占位不渲染设计稿的烤死道具图）；SkipTip 29.18、Vs 22.13、Team 27.96、Awaken 38.77、Up 40.52、Info 15.37、PlayerInfo 23.34。
+
 ## [1.3.3] - 2026-12-23
 
 组件命名只用 ASCII 标识符（代码里直接 `view.xxx` 用节点，中文/全角符号不行）。
