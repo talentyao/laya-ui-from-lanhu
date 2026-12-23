@@ -2,6 +2,20 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.6] - 2026-12-23
+
+排查发现 CI 从 v1.3.x 起在 Linux 上一直红（本机 Windows 全过，看不出来）：`render_check.py` 的兜底字体写死 `C:\Windows\Fonts\msyh.ttc`。
+
+### Fixed
+
+- **离线渲染字体跨平台**：`FONT` 改为按平台取第一个存在的字体（Windows msyh/simhei → Linux wqy-zenhei / wqy-microhei / Noto CJK → macOS PingFang）；新增 `_truetype(path, size)`，字体缺失时退回 Pillow 内置字体，不再静默 `return False`（旧行为：字体加载异常被吞 → 文本不画、`label_overflow` 恒 0，`test_render_label_engine_layout_and_overflow` / `test_render_overflow_ignores_fitcontent_and_prefab_defaults` / `test_render_button_selected_label_color` 3 例在 CI 全挂）。
+- `.github/workflows/ci.yml` 增加 `fonts-wqy-zenhei` 安装步骤（Linux 上渲染测试的兜底中文字体）。
+
+### Verified
+
+- Windows 本机 56 例全过；WSL Debian（Linux，wqy-zenhei 兜底）56 例全过（修前复现 3 例 FAIL：`label_overflow` 0≠1 ×2、选中白字像素 0 not > 20）。
+- 工程含 `PlayerSettings.defaultFont` 时仍优先用工程字体，官职 12 屏渲染口径不受影响。
+
 ## [1.5.5] - 2026-12-23
 
 主人发现 `assets/atlas/officesAI/聊天.jpg` 不该出现在工程里——素材搜索按图层名匹配，把 720×1279 的背景层「聊天」配到了素材库同名的 `效果图/L_聊天/聊天.jpg`（4568×2591 聊天界面整屏拼图），拷进 atlas 还生成了 Image。

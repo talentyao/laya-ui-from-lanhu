@@ -30,7 +30,39 @@ def _default_project():
 
 
 DEFAULT_PROJECT = _default_project()
-FONT = r"C:\Windows\Fonts\msyh.ttc"
+# 默认字体（工程没有 PlayerSettings.defaultFont 时的兜底）：按平台找第一个存在的字体，
+# 不能写死 Windows 路径——CI 在 Linux 上跑，找不到字体会让文本排版/溢出检查全部失效。
+_FONT_CANDIDATES = (
+    r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\simhei.ttf",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
+)
+
+
+def _default_font():
+    for p in _FONT_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return _FONT_CANDIDATES[0]
+
+
+FONT = _default_font()
+
+
+def _truetype(path, size):
+    """truetype 加载；字体文件不存在（如 Linux 无中文字体）退回 Pillow 内置字体，至少不崩。"""
+    try:
+        return ImageFont.truetype(path, size)
+    except Exception:
+        try:
+            return ImageFont.load_default(size=size)
+        except Exception:
+            return ImageFont.load_default()
 PF_NAMES = {"89f7bd99": "HomeHeadResourceView", "00b0bb56": "Button1", "4b32ffc4": "Button2", "b81c5e01": "IconItem",
             "e2759059": "HeroHeadItem", "f2ed88a3": "CommonHeadItem", "c3e3c0e2": "CostIconText",
             "a23ca623": "PanelProgressBar", "8c222ffe": "CommonItem", "2a559fea": "CommonDialogView"}
@@ -241,7 +273,7 @@ def render_lh(d_lh, assets):
         返回是否溢出（固定尺寸框放不下文本），累计到 stat["label_overflow"]"""
         dr = ImageDraw.Draw(canvas)
         try:
-            fnt = ImageFont.truetype(font_path, max(6, int(round(font_size))))
+            fnt = _truetype(font_path, max(6, int(round(font_size))))
         except Exception:
             return False
         t = str(text).replace("\r\n", "\n").replace("\r", "\n")
@@ -335,7 +367,7 @@ def render_lh(d_lh, assets):
             pw, ph = w or 0, h or 0
             dr = ImageDraw.Draw(canvas)
             dr.rectangle([x, y, x + pw - 1, y + ph - 1], fill=(40, 40, 20, 150), outline=(255, 230, 0, 255), width=2)
-            dr.text((x + pw / 2, y + ph / 2), "<%s>" % PF_NAMES.get(key, key), font=ImageFont.truetype(FONT, 12), fill=(255, 230, 0), anchor="mm")
+            dr.text((x + pw / 2, y + ph / 2), "<%s>" % PF_NAMES.get(key, key), font=_truetype(FONT, 12), fill=(255, 230, 0), anchor="mm")
             return
         if typ == "Image":
             stat["image"] += 1
@@ -512,7 +544,7 @@ def main():
             t.paste(ref.resize((360, 640), Image.LANCZOS), (0, 24))
             t.paste(img.resize((360, 640), Image.LANCZOS), (368, 24))
             ImageDraw.Draw(t).text((6, 4), "#%02d %s | %s" % (u["index"], u["group"], u["file"]),
-                                   font=ImageFont.truetype(FONT, 14), fill=(255, 255, 255))
+                                   font=_truetype(FONT, 14), fill=(255, 255, 255))
             thumbs.append(t)
             # 粗指标：整帧平均绝对差（0~255，含文字抗锯齿与字体差异，只作趋势参考）
             try:
