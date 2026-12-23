@@ -2,6 +2,22 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.0] - 2026-12-23
+
+**快出优先**：默认交付到 `.lh` 就收工，像素级校验/摆法拟合全部改为可选开关（细节对位交给人类开发者在 IDE 里微调——反正最终都要人调一版）。
+
+### Changed
+
+- `pipeline.py`：默认不再跑 `render_check.py`（原来 `fetch → specs → build_lh → render_check` 每稿多花十几秒～半分钟出离线渲染/并排图/MAE，且之后还要模型逐屏看图复核）；现在默认 `fetch → to_specs → build_lh`（落盘校正 + IDE `VALID` 校验保留），结束提示「快出模式：已跳过 render_check」。需要并排图/MAE 加 `--check`。
+- `to_specs.py`：`pixel_natural_fit`（v1.5.1/v1.5.7 的 preview 像素实测改摆法）改为 `--fit` 才开，默认保持 raw bbox；新增 `--fit` 参数说明「精修（默认关，快出）」。`_bbox_fit`（透明留白素材按内容区对齐）仍是确定性规则，不受影响、照常生效。
+- `pipeline.py` 新增 `--fit`（透传给 `to_specs.py`）与 `--check`。
+- `SKILL.md`：开头新增「快出优先（默认，v1.6.0）」——默认不做 render_check / 像素拟合 / 为几像素偏差手改 specs / 逐屏放大对比；汇报只给 `.lh` 结果、缺图清单与「快出模式交付」一句；原「工作方式 / 验收与汇报」全套降级为「精修（用户要求时 `--fit --check`）」。
+- `README.md`：版本行、顶部流程图与「快出优先」提示、参数表（`--fit` / `--check`）、版本要点表加 v1.6.0。
+
+### Tests
+
+- 离线单测仍 60 例：`test_pixel_layer_natural_fit_from_preview` 改为断言「默认保持 raw bbox、`--fit` 才校正」；`test_ratio_mismatch_button_natural_fit`、`test_pixel_multistate_tab_not_natural_fitted` 显式加 `--fit`（验证拟合开着也不会把竖排多态页签拟坏）。Windows + WSL Debian 各 60 例全过。
+
 ## [1.5.9] - 2026-12-23
 
 给「时装」设计稿（5 屏）重出一版 UI 时暴露并修掉的三处；离线单测 57 → 60 例。
