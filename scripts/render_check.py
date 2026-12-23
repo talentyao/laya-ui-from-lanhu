@@ -438,8 +438,9 @@ def render_lh(d_lh, assets):
                 col = cols[li] if li < len(cols) else cols[0]
                 if draw_label(str(label), left, top, w or 0, h or 0, node.get("labelSize", 24), col,
                               node.get("labelStroke", 0) or 0, node.get("labelStrokeColor", "#000000"),
-                              "center", "middle"):
+                              "center", "middle") and pdepth == 0:
                     stat["label_overflow"] += 1
+                    stat.setdefault("_ovf", []).append("btn:" + str(label)[:24])
         elif typ == "Label":
             stat["label"] += 1
             text = node.get("text", "")
@@ -449,11 +450,15 @@ def render_lh(d_lh, assets):
             if pdepth > 0 and text in ("Label", "label", "Title", "title"):
                 return
             left, top = x - (w or 0) * ax, y - (h or 0) * ay
-            if draw_label(text, left, top, w or 0, h or 0, node.get("fontSize", 20) * sy1, node.get("color", "#ffffff"),
-                          node.get("stroke", 0) or 0, node.get("strokeColor", "#000000"),
-                          node.get("align") or "left", node.get("valign") or "top",
-                          (node.get("leading", 0) or 0) * sy1, bool(node.get("wordWrap"))):
+            over = draw_label(text, left, top, w or 0, h or 0, node.get("fontSize", 20) * sy1, node.get("color", "#ffffff"),
+                              node.get("stroke", 0) or 0, node.get("strokeColor", "#000000"),
+                              node.get("align") or "left", node.get("valign") or "top",
+                              (node.get("leading", 0) or 0) * sy1, bool(node.get("wordWrap")))
+            # 溢出只统计设计稿里固定尺寸的文本：fitContent=yes 引擎会自适应宽高，不会溢出；
+            # prefab 内部的默认占位文案（pdepth>0，运行时由代码填）不算设计稿的问题
+            if over and pdepth == 0 and node.get("fitContent") != "yes":
                 stat["label_overflow"] += 1
+                stat.setdefault("_ovf", []).append(str(text)[:24])
         elif typ == "Box":
             stat["box"] += 1
             for c in node.get("_$child") or []:

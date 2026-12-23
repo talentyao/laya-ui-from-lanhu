@@ -15,6 +15,7 @@
   --work      中间产物目录（默认 ./lanhu_out/<导出目录名>）
   --bg-color  根节点底色（设计稿背景切图缺失/留白时用，如 #f7ffff）
   --stop-after fetch|specs   只跑到某一步（先看画板清单/缺图清单再决定命名时用）
+  --cover-missing  缺图兜底：atlas/素材目录都没有的位图从整板 preview 裁出当占位图（只作视觉对照，不可上线）
 """
 import argparse
 import json
@@ -76,6 +77,7 @@ def main():
     ap.add_argument("--asset-search", action="append", default=None, help="缺失图片搜索路径（可多次/分号分隔）")
     ap.add_argument("--copy-found", dest="copy_found", action="store_true", default=None)
     ap.add_argument("--no-copy-found", dest="copy_found", action="store_false")
+    ap.add_argument("--cover-missing", action="store_true", help="缺图兜底：缺失位图从 preview.png 裁出当视觉占位（只作对照，不可上线）")
     args = ap.parse_args()
 
     project = os.path.abspath(args.project or cfg.get("project") or _default_project()).replace("\\", "/")
@@ -131,6 +133,10 @@ def main():
         spec_args += ["--asset-search", ";".join(sdirs), "--found-dir", P["atlas_rel"]]
         if copy_found:
             spec_args.append("--copy-found")
+    elif args.cover_missing:
+        spec_args += ["--found-dir", P["atlas_rel"]]
+    if args.cover_missing:
+        spec_args.append("--cover-missing")
     run("to_specs.py", spec_args)
     if args.stop_after == "specs":
         return

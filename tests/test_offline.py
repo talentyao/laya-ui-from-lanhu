@@ -1189,6 +1189,90 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual(lp["children"][0]["props"]["name"], "itemRender")
         self.assertEqual(lp["props"]["_comp"][0]["_$type"], "8880cee8-37d5-453a-97d6-63294b3faec4")
 
+    # ---------------- v1.5.2：preview 裁切兜底(--cover-missing) / 溢出告警口径 / 画板名映射 ----------------
+    def test_cover_missing_crops_preview_placeholder(self):
+        # --cover-missing：atlas 和素材目录都没有的位图（整屏拼合图 / PSD 像素层）从整板 preview 裁出当占位图，
+        # 记入 missing.json(covered) 与 decisions.md；不给开关时行为不变（仍跳过）
+        from PIL import Image
+        prev = Image.new("RGB", (720, 1280), (10, 200, 30))
+        prev.paste((250, 0, 0), (0, 100, 720, 300))
+        prev.save(os.path.join(self.work, "preview.png"))
+        self._write_raw([{"name": "激活战令", "type": "unknown", "x": 0, "y": 0, "width": 720, "height": 1280,
+                          "visible": True, "pixel": True}])
+        r = self._run("--cover-missing", "--found-dir", "atlas/demo")
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertIn("cover=1", out)
+        tree = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]
+        imgs = []
+
+        def walk(n):
+            if isinstance(n, dict):
+                if n.get("type") == "Image":
+                    imgs.append(n["props"])
+                for c in n.get("children") or []:
+                    walk(c)
+        walk(tree)
+        self.assertEqual(len(imgs), 1, out)
+        p = imgs[0]
+        self.assertRegex(p["skin"], r"^atlas/demo/_pv/_pv_.*_720x1280_[0-9a-f]{8}\.png$")
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (0, 0, 720, 1280))
+        im = Image.open(os.path.join(self.proj, "assets", p["skin"].replace("/", os.sep))).convert("RGB")
+        self.assertEqual(im.size, (720, 1280))
+        self.assertEqual(im.getpixel((360, 50)), (10, 200, 30))
+        self.assertEqual(im.getpixel((360, 200)), (250, 0, 0))
+        miss = json.load(open(os.path.join(self.work, "specs.missing.json"), encoding="utf-8"))
+        self.assertEqual([m.get("covered") for m in miss], [p["skin"]])
+        md = open(os.path.join(self.work, "specs.missing.md"), encoding="utf-8").read()
+        self.assertIn("已用 preview 裁切兜底", md)
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("preview 裁切占位", dec)
+        # 不给 --cover-missing：照旧跳过，不生成 Image
+        r2 = self._run()
+        out2 = r2.stdout.decode("utf-8", "replace")
+        self.assertEqual(r2.returncode, 0, out2)
+        self.assertIn("cover=0", out2)
+        imgs2 = []
+
+        def walk2(n):
+            if isinstance(n, dict):
+                if n.get("type") == "Image":
+                    imgs2.append(n["props"])
+                for c in n.get("children") or []:
+                    walk2(c)
+        walk2(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
+        self.assertEqual(imgs2, [])
+
+    def test_parse_names_exact_key_and_duplicate_view_names(self):
+        # 画板名带尾空格、且与另一个画板去空格后同名：两个映射都要生效（先原名精确命中）
+        arts = [{"name": "官职晋升 "}, {"name": "官职晋升"}]
+        m = to_specs.parse_names("官职晋升 =OfficesPromoteLockView,官职晋升=OfficesPromoteView")
+        self.assertEqual(to_specs.resolve_view_names(arts, None, m, None),
+                         ["OfficesPromoteLockView", "OfficesPromoteView"])
+        # 同一 View 名映射给两个画板 → 后者自动 _2，不互相覆盖
+        m2 = to_specs.parse_names("甲=SameView,乙=SameView")
+        self.assertEqual(to_specs.resolve_view_names([{"name": "甲"}, {"name": "乙"}], None, m2, None),
+                         ["SameView", "SameView_2"])
+
+    def test_render_overflow_ignores_fitcontent_and_prefab_defaults(self):
+        # label_overflow 只统计设计稿里固定尺寸的文本：fitContent=yes 引擎自适应宽高出不了框；
+        # prefab 内部默认占位文案（运行时由代码填）不算设计稿的溢出
+        import render_check as RC
+        u = "abc12345-1111-4111-8111-111111111111"
+        self._mk_lh("pages/common/TinyPrefab.lh", u, {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "TinyPrefab",
+            "width": 100, "height": 40, "_$child": [
+                {"_$id": "lb", "_$type": "Label", "name": "titleLb", "x": 5, "y": 5, "width": 30, "height": 20,
+                 "text": "很长很长的占位文案", "fontSize": 20, "color": "#ffffff", "fitContent": "none"}]})
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280, "_$child": [
+            {"_$id": "a", "_$type": "Label", "name": "auto", "x": 50, "y": 50, "width": 40, "height": 24,
+             "text": "自适应宽度的长文本", "fontSize": 24, "color": "#ffffff", "fitContent": "yes"},
+            {"_$id": "b", "_$type": "Label", "name": "fixed", "x": 50, "y": 80, "width": 40, "height": 24,
+             "text": "固定框放不下的长文本", "fontSize": 24, "color": "#ffffff"},
+            {"_$id": "p", "_$type": "Prefab", "_$prefab": u, "name": "p", "x": 10, "y": 100, "width": 100, "height": 40}]}
+        im, stat, missing = RC.render_lh(lh, os.path.join(self.proj, "assets"))
+        self.assertEqual(stat["prefab"], 1)
+        self.assertEqual(stat["label_overflow"], 1)   # 只有 fixed
+
 
 class TestConfig(unittest.TestCase):
     def setUp(self):

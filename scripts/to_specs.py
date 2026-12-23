@@ -24,6 +24,7 @@
 """
 import argparse
 import glob
+import hashlib
 import io
 import json
 import os
@@ -839,6 +840,8 @@ class Ctx:
         self.siblings = []         # 当前兄弟 raw 节点（供 Button 吸收同区域的文本层）
         self.absorbed = set()      # 已被 Button 吸收的 raw 文本节点 id
         self.origin = (0, 0)       # 当前画板在拼接 preview.png 中的偏移 (left, top)
+        self.board = (720, 1280)   # 当前画板尺寸（preview 裁切兜底时限制在画板矩形内）
+        self.cover_missing = False # --cover-missing：缺失位图从 preview.png 裁出当视觉占位
 
     def preview(self):
         """设计稿整板预览图（用于判断双态按钮当前是选中/未选中态）。"""
@@ -937,6 +940,44 @@ class Ctx:
         except Exception:
             return None
         return self.found_dir.rstrip("/") + "/" + os.path.basename(src)
+
+    def cover_crop(self, n, w, h):
+        """--cover-missing：缺失位图从整板 preview.png 裁出当占位图（存 assets/<found_dir>/_pv/）。
+        只用于视觉对照/占位：裁出来的是设计稿最终画面，字/头像/按钮都已烤进图里，不可直接上线。
+        按画板矩形裁剪（超出画板的部分不裁，避免裁到相邻画板）。
+        返回 (相对 assets 的 skin, x, y, w, h) 或 None。"""
+        if not (self.cover_missing and self.project):
+            return None
+        prev = self.preview()
+        if prev is None:
+            return None
+        ox, oy = self.origin
+        aw, ah = self.board
+        x, y = n.get("x", 0) or 0, n.get("y", 0) or 0
+        x0, y0 = max(0.0, x), max(0.0, y)
+        x1, y1 = min(aw, x + w), min(ah, y + h)
+        if x1 - x0 < 1 or y1 - y0 < 1:
+            return None
+        px0, py0, px1, py1 = int(round(ox + x0)), int(round(oy + y0)), int(round(ox + x1)), int(round(oy + y1))
+        if px1 > prev.width or py1 > prev.height or px0 < 0 or py0 < 0:
+            return None
+        im = prev.crop((px0, py0, px1, py1))
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        data = buf.getvalue()
+        tag = hashlib.md5(data).hexdigest()[:8]
+        slug = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff]+", "", str(n.get("name") or "")) or "layer"
+        fn = "_pv_%s_%dx%d_%s.png" % (slug[:20], im.width, im.height, tag)
+        try:
+            d = os.path.join(self.project, "assets", self.found_dir.replace("/", os.sep), "_pv")
+            os.makedirs(d, exist_ok=True)
+            dst = os.path.join(d, fn)
+            if not os.path.exists(dst):
+                with open(dst, "wb") as f:
+                    f.write(data)
+        except Exception:
+            return None
+        return self.found_dir.rstrip("/") + "/_pv/" + fn, x0, y0, im.width, im.height
 
 
 def _parent_info(parent):
@@ -1950,6 +1991,11 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                     rel = ctx.import_found(hit)
                     if rel:
                         skin, via = rel, "search"
+        cov = None
+        if not skin and ctx.cover_missing:
+            cov = ctx.cover_crop(n, w, h)
+            if cov:
+                skin, via = cov[0], "cover"
         if not skin:
             item = {"name": nm0 or n.get("name"), "w": w, "h": h, "type": t}
             if n.get("pixel"):
@@ -1965,11 +2011,24 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
             stats.setdefault("alias", []).append("%s->%s" % (nm0, skin))
         elif via == "search":
             stats["found"].append("%s->%s (来自 %s)" % (nm0, skin, hit_rel))
+        elif via == "cover":
+            item = {"name": nm0 or n.get("name"), "w": w, "h": h, "type": t, "covered": skin}
+            if n.get("pixel"):
+                item["pixel"] = True
+            item.update(_parent_info(parent))
+            stats.setdefault("covered", []).append(item)
+            stats.setdefault("coverlog", []).append("%s: raw %sx%s@%s,%s -> %s（preview 裁切占位，图里已烤进文字/头像，不可直接上线）" % (
+                nm0, w, h, n.get("x", 0), n.get("y", 0), skin))
+        if cov:
+            bx, by, bw_, bh_ = cov[1], cov[2], cov[3], cov[4]
+        else:
+            bx, by, bw_, bh_ = n.get("x", 0), n.get("y", 0), w, h
         props = {"name": dedup(used, nm0 or "img"),
-                 "x": num(n.get("x", 0) - ox), "y": num(n.get("y", 0) - oy),
-                 "width": w, "height": h, "skin": skin, "color": "#ffffff"}
+                 "x": num(bx - ox), "y": num(by - oy),
+                 "width": num(bw_), "height": num(bh_), "skin": skin, "color": "#ffffff"}
+        w, h = bw_, bh_
         base = os.path.splitext(os.path.basename(skin))[0]
-        if base[:4] != "btn_":
+        if base[:4] != "btn_" and via != "cover":
             fit = pixel_natural_fit(ctx, n, skin, w, h)
             if fit:
                 fx, fy, fw, fh, fhow, fen, fes = fit
@@ -2119,20 +2178,29 @@ def walk_names(ns):
 
 
 def parse_names(s):
+    """画板名=ViewName 映射。原名带首尾空格时（如「官职晋升 」与「官职晋升」是两个画板）保留原始键，
+    查表时先按原名精确命中，再退回 trim / clean 归一。"""
     m = {}
     for part in (s or "").split(","):
         if "=" in part:
             k, v = part.split("=", 1)
+            if k != k.strip():
+                m[k] = v.strip()
             m[k.strip()] = v.strip()
     return m
 
 
 def resolve_view_names(arts, name, names_map, prefix):
     out = []
+    used = set()
     ascii_ok = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
     for i, a in enumerate(arts):
         an = a["name"]
-        v = names_map.get(an) or names_map.get(an.strip()) or names_map.get(clean_name(an))
+        v = names_map.get(an)
+        if v is None and an != an.strip():
+            v = names_map.get(an.strip())
+        if v is None:
+            v = names_map.get(clean_name(an))
         if v is None:
             if name and len(arts) == 1:
                 v = name
@@ -2142,6 +2210,11 @@ def resolve_view_names(arts, name, names_map, prefix):
                 v = clean_name(an)
             else:
                 v = "View%02d" % (i + 1)
+        base, k = v, 2
+        while v in used:                       # 同名画板（归一后撞名）自动加后缀，避免互相覆盖
+            v = "%s_%d" % (base, k)
+            k += 1
+        used.add(v)
         out.append(v)
     return out
 
@@ -2168,6 +2241,8 @@ def main():
                     help="模型决定：要挂 Reddot.ts 的按钮，逗号分隔的层名或切图基名，如 btn_djxp,btn_com_mzmy（不给则不挂；工程先例只作提示）")
     ap.add_argument("--refresh-facts", action="store_true", help="重新扫描工程 .lh 更新项目事实缓存")
     ap.add_argument("--no-group", action="store_true", help="不做自动分组（默认把视觉上在一起的兄弟层自动收进 Box 组；模型可用 regroup.py 再分组）")
+    ap.add_argument("--cover-missing", action="store_true",
+                    help="缺图兜底：atlas 和素材目录都没有的位图（整屏拼合图/PSD 像素层）从整板 preview.png 裁出当占位图，存 assets/<found-dir>/_pv/；仅供视觉对照，含已烤进的字/头像，不可直接上线")
     args = ap.parse_args()
     global ALIAS_CFG, PREFAB_CFG, AUTO_GROUP
     AUTO_GROUP = not args.no_group
@@ -2198,6 +2273,7 @@ def main():
     except Exception as e:
         print("  ! 读取项目事实失败（红点/脚本组件退回内置定义）: %s" % str(e)[:80])
     ctx.reddot_names = {x.strip() for x in (args.reddot or "").split(",") if x.strip()}
+    ctx.cover_missing = bool(args.cover_missing)
     pv = os.path.join(raw_dir, "preview.png")
     if os.path.exists(pv):
         ctx.preview_path = pv
@@ -2219,7 +2295,7 @@ def main():
 
     out, missing, decs = [], [], []
     ren_all = []
-    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0, "groups": 0, "pxfit": 0}
+    total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0, "groups": 0, "pxfit": 0, "cover": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         nodes = raw["nodes"].get(a["name"])
         if nodes is None:
@@ -2227,6 +2303,7 @@ def main():
             continue
         stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "decisions": [], "grid": 0, "wrap": 0, "groups": []}
         ctx.origin = (a.get("left", 0), a.get("top", 0))
+        ctx.board = (a.get("width") or 720, a.get("height") or 1280)
         # 画板外残留：设计稿里常有其它屏/弹窗的编组被塞进本画板的图层树（raw 坐标落在画板矩形之外，渲染不到），
         # 丢弃它们（整组 bbox 与画板 [0,0,w,h] 无交集）；若多数节点都在画板外则判定坐标方言不同、不做过滤。
         aw0, ah0 = a.get("width") or 720, a.get("height") or 1280
@@ -2257,13 +2334,18 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or [], stats.get("pxfit") or []))
+        decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or [], stats.get("pxfit") or [], stats.get("coverlog") or []))
         for k in ("image", "label", "box", "list", "button", "prefab", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
             total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors", "prefab") else stats[k]
         total["skip"] += len(stats["skip"])
         total["groups"] += len(stats.get("groups") or [])
         total["pxfit"] += len(stats.get("pxfit") or [])
+        total["cover"] += len(stats.get("covered") or [])
         for s in stats["skip"]:
+            s2 = dict(s)
+            s2.update({"artboard": a["name"], "file": unit["file"]})
+            missing.append(s2)
+        for s in stats.get("covered") or []:
             s2 = dict(s)
             s2.update({"artboard": a["name"], "file": unit["file"]})
             missing.append(s2)
@@ -2272,7 +2354,7 @@ def main():
         print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%2d  %s" % (
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
             stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["alias"]), len(stats["colors"]),
-            len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + ("pxfit=%d  " % len(stats.get("pxfit") or []) if stats.get("pxfit") else "") + "; ".join(stats["lists"])[:60]))
+            len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + ("pxfit=%d  " % len(stats.get("pxfit") or []) if stats.get("pxfit") else "") + ("cover=%d  " % len(stats.get("coverlog") or []) if stats.get("coverlog") else "") + "; ".join(stats["lists"])[:60]))
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     # ---- 决策记录：脚本自动做了什么、依据是什么、哪些留给模型确认 ----
@@ -2280,7 +2362,7 @@ def main():
     dl = ["# 自动装配决策记录（供模型复核，可推翻）", "",
           "> 脚本只负责按项目事实/几何特征给出**默认装配**并如实记账；判断类的东西（红点、选中态、整图页签、占位文本）都在下表里列明依据。",
           "> 复核方式：看 `check_sheet.png` / `check_1..N_side.png`；要改就直接改 `specs.json`（它就是 build_lh 的输入）后重跑 `build_lh.py` + `render_check.py`。", ""]
-    for fn, ds, gs, pxs in decs:
+    for fn, ds, gs, pxs, cvs in decs:
         dl += ["## %s" % fn, ""]
         pf = [d for d in ds if d["kind"] == "prefab"]
         bt = [d for d in ds if d["kind"] == "button"]
@@ -2306,6 +2388,10 @@ def main():
         if pxs:
             dl += ["**像素层摆法校正（%d）**（`pixel:true` 层的 raw bbox 与设计稿预览不符：按切图自然尺寸贴靠后与 preview 像素比对明显更像，已改）" % len(pxs), ""]
             dl += ["- %s" % x for x in pxs]
+            dl += [""]
+        if cvs:
+            dl += ["**preview 裁切占位（%d）**（`--cover-missing` 兜底：这些位图工程 atlas 和素材目录都没有，从整板 preview 裁出**只为视觉对照**；图里烤进了文字/头像/按钮，不可直接上线，需美术补切图后重跑替换）" % len(cvs), ""]
+            dl += ["- %s" % x for x in cvs]
             dl += [""]
     if ren_all:
         dl += ["## 节点名 ASCII 化（脚本自动，占位名，建议模型改成贴切的英文语义名后重跑 build）", "",
@@ -2340,7 +2426,7 @@ def main():
              "- **素材库**列: ✅ = 已从%s 找到（`--copy-found` 时已自动拷入工程 `assets/%s` 并生成 Image）；❌ = 工程 atlas 和素材目录都没有" % (src_note, ctx.found_dir),
              "- 缺图清单只提醒上面 **缺素材/位图**、**疑似漏切图** 与 **整屏/拼合截图位图**（且两边都没有的）；其余占位/动态层列在下方「不算缺图」里备查", ""]
     # 两边都找不到 & 属于需处理类别的：给用户醒目提醒
-    both_missing = [s for s in missing if not s.get("found") and classify_missing(s) in ACTIONABLE]
+    both_missing = [s for s in missing if not s.get("found") and not s.get("covered") and classify_missing(s) in ACTIONABLE]
     ph_item = [s for s in missing if classify_missing(s) not in ACTIONABLE]
     if both_missing:
         cut_names = sorted({norm_display_name(s["name"]) for s in both_missing if classify_missing(s) not in CONFIRM_ONLY})
@@ -2355,6 +2441,12 @@ def main():
         if cmb_names:
             lines += ["**② 设计稿给的是整屏/拼合截图位图，不是切图，需向美术确认底图**（%d 层 / %d 个名字）:" % (len(cmb), len(cmb_names)), ""]
             lines += ["- `%s`" % n for n in cmb_names] + ["", "> 这些位图里已烤进文字/头像/按钮，代码不能直接用；生成时已跳过，界面由组件/预制体拼装。若新版整屏底图美术有单独切图，请补到 atlas 或素材目录后重跑。", ""]
+    covered_all = [s for s in missing if s.get("covered")]
+    if covered_all:
+        cov_names = sorted({norm_display_name(s["name"]) for s in covered_all})
+        lines += ["## ⚠️ 已用 preview 裁切兜底（%d 层 / %d 个名字）：占位图，不是切图" % (len(covered_all), len(cov_names)), "",
+                  "> `--cover-missing` 把下列缺失位图从设计稿整板预览图里裁出来存到 `assets/%s/_pv/` 并生成 Image，**只为视觉对照/占位**：裁出来的是设计稿最终画面（文字/头像/按钮都烤进图里），不能直接上线，仍需美术补切图后重跑替换。" % ctx.found_dir, ""]
+        lines += ["- `%s` (%sx%s) -> `%s`" % (norm_display_name(s["name"]), s.get("w", 0), s.get("h", 0), s["covered"]) for s in covered_all] + [""]
     if search is not None and any(s.get("found") for s in missing):
         lines += ["## ℹ️ 素材目录里有、但没有导入工程（%d 层）" % sum(1 for s in missing if s.get("found")), ""]
         lines += ["- `%s` -> `%s`" % (s["name"], s["found"]) for s in missing if s.get("found")][:60] + [""]
@@ -2374,7 +2466,8 @@ def main():
         it = ex[key]
         kind = classify_missing(it)
         lines.append("| %s | %sx%s | %s%s | %d | %s | %s | %s | %s |" % (
-            norm_display_name(nm), w, h, t, "·位图" if px else "", agg[key], it.get("artboard", ""), it.get("parent") or "-", kind,
+            norm_display_name(nm), w, h, t, "·位图" if px else "", agg[key], it.get("artboard", ""), it.get("parent") or "-",
+            kind + ("（已 preview 兜底）" if it.get("covered") else ""),
             ("✅ " + it["found"]) if it.get("found") else "❌ 无"))
     with open(mdp, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -2394,8 +2487,8 @@ def main():
         if conf:
             print("   （其中 %d 个是设计稿导出的整屏/拼合截图位图，不是切图，向美术确认底图即可：%s）" % (len(conf), "、".join(conf)))
 
-    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d group=%d pxfit=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
-        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["groups"], total["pxfit"], total["fuzzy"],
+    print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d group=%d pxfit=%d cover=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
+        len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["groups"], total["pxfit"], total["cover"], total["fuzzy"],
         total["found"], total["alias"], total["colors"], total["skip"]))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)

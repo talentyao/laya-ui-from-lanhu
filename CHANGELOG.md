@@ -2,6 +2,28 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.2] - 2026-12-23
+
+「官职_cut」12 屏（`assets/pages/officesAI/` 演练，对照人类版 `assets/pages/offices/`）暴露的三件事。
+
+### Added
+
+- **`to_specs.py --cover-missing`（默认关）：缺失位图从整板 `preview.png` 裁出当视觉占位**。设计稿把整屏/整块导出成一张位图（整屏拼合图 `武将官职`/`激活战令`/`锦带吴钩03`、PSD 像素层 `图层 1266/1267/1268/511/688..691`/`白色块`/`bg_com_mb`…）且 atlas 与素材目录都没有时，旧行为是跳过（屏变空白/大片错位，`OfficesMaxView` MAE 145.4）；现在按 (画板原点 + 节点坐标) 从 `preview.png` 裁剪（限制在画板矩形内，超出部分不裁，避免裁到相邻画板），存 `<项目>/assets/<found-dir>/_pv/_pv_<名>_<W>x<H>_<内容md5前8>.png` 并生成 Image。`missing.json` 记录 `covered`，`missing.md` 单列「已用 preview 裁切兜底」、`decisions.md` 记「preview 裁切占位」、控制台 `cover=N` / `TOTAL ... cover=N`。**裁出的是设计稿最终画面（字/头像/按钮已烤进图），只用于视觉对照/占位，不可直接上线**。officesAI 实测 cover=47，MAE：Max 145.4→0.82、PromoteLock 38.21→3.33、Promote 39.02→3.6、Fhx 34.93→22.78、PassAct 63.03→18.86、Main 18.46→16.03、MainUp 14.72→12.91。
+- **`parse_names / resolve_view_names`：带尾空格画板名精确映射 + 同名 View 自动 `_2`**。「官职晋升 」（带尾空格）与「官职晋升」并存、且都映射到不同 View 时，旧逻辑 trim 后互相覆盖；现在原名带首尾空格时同时保留原始键（查表先原名精确命中，再退回 trim / clean），多个画板落到同一 View 名时后者自动加 `_2` 不互相覆盖。
+
+### Fixed
+
+- **`render_check.py` 的 `label_overflow` 误报**：`fitContent:"yes"` 的 Label（引擎自适应宽高，不会溢出）和 prefab 内部默认占位文案（`pdepth>0`，运行时由代码填）不再计入告警。官职稿 `OfficesMainUpView`（2）/`OfficesMainView`（4）的告警均为误报（前者是 253px 框在 subset.TTF 下量出 257px 的 `fitContent=yes`，后者全部来自 prefab 内部）；修正后 12 屏 `label_overflow=0`。
+
+### Tests
+
+- 离线单测 50 → 53 例：`test_cover_missing_crops_preview_placeholder`、`test_parse_names_exact_key_and_duplicate_view_names`、`test_render_overflow_ignores_fitcontent_and_prefab_defaults`。
+
+### Verified
+
+- 「官职_cut」12 画板 → `assets/pages/officesAI/Offices*View.lh` 全部 `VALID`；`TOTAL artboards=12 img=262 label=73(折行1) box=69 list=33 button=27 prefab=50 grid=28 group=98 pxfit=9 cover=47 skip=0`。
+- 不加 `--cover-missing` 的结构底稿另存 `jun02/skilltest/bt_80f0/specs.strict.json`（skip=49），两套 MAE 均有记录。
+
 ## [1.5.1] - 2026-12-23
 
 过关斩将2 主界面（`BreakThroughView.lh`）实战反馈：`img_ggzj_bjtu02`「高出很多，和效果图有差异」。
