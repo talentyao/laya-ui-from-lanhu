@@ -164,7 +164,7 @@ def render_lh(d_lh, assets):
         dr.text((cx, cy), text, font=fnt, fill=_color(color), anchor="mm",
                 stroke_width=int(stroke or 0), stroke_fill=_color(stroke_color, (0, 0, 0, 255)))
 
-    def draw(node, ox, oy, pdepth=0, count=True, ovr=None):
+    def draw(node, ox, oy, pdepth=0, count=True, ovr=None, xf=None):
         nonlocal canvas
         # prefab 实例的 overrides：{"_$override": <prefab 内子节点 id>, ...props}
         if ovr and node.get("_$id") in ovr:
@@ -178,7 +178,8 @@ def render_lh(d_lh, assets):
         typ = node.get("_$type")
         ax, ay = node.get("anchorX", 0), node.get("anchorY", 0)
         w, h = node.get("width"), node.get("height")
-        sx1, sy1 = node.get("scaleX", 1), node.get("scaleY", 1)
+        psx, psy = xf or (1, 1)
+        sx1, sy1 = (node.get("scaleX") or 1) * psx, (node.get("scaleY") or 1) * psy
         if sx1 in (None, 0):
             sx1 = 1
         if sy1 in (None, 0):
@@ -187,17 +188,19 @@ def render_lh(d_lh, assets):
             w = w * sx1
         if h is not None and sy1 != 1:
             h = h * sy1
-        x, y = ox + node.get("x", 0), oy + node.get("y", 0)
+        x, y = ox + node.get("x", 0) * psx, oy + node.get("y", 0) * psy
         if node.get("_$prefab"):
             if count:
                 stat["prefab"] += 1
             pf = load_prefab(node["_$prefab"]) if pdepth < 6 else None
             if pf is not None:
                 # 展开 prefab：把实例当透明容器，按实例位置画 prefab 根下的子节点（子节点坐标相对 prefab 根）
+                # 实例自身的 scale/anchor 传给内部子节点（如 HeroStarListItem 的 scale 0.4~0.8）
                 # prefab 实例自带的 overrides 在展开子节点时套用
                 inner = {c["_$override"]: c for c in (node.get("_$child") or []) if c.get("_$override")}
+                px, py = x - (w or 0) * ax, y - (h or 0) * ay
                 for c in pf.get("_$child") or []:
-                    draw(c, x, y, pdepth + 1, False, inner or None)
+                    draw(c, px, py, pdepth + 1, False, inner or None, (sx1, sy1))
                 return
             key = node["_$prefab"][:8]
             pw, ph = w or 0, h or 0
@@ -239,19 +242,24 @@ def render_lh(d_lh, assets):
             canvas = sub
             tmpl = (node.get("_$child") or [None])[0]
             if tmpl:
-                iw, ih = tmpl.get("width", 0), tmpl.get("height", 0)
+                iw, ih = (tmpl.get("width", 0) or 0) * sx1, (tmpl.get("height", 0) or 0) * sy1
+                spx, spy = (node.get("spaceX", 0) or 0) * sx1, (node.get("spaceY", 0) or 0) * sy1
                 for rr in range(int(node.get("repeatY") or 1)):
                     for cc in range(int(node.get("repeatX") or 1)):
-                        ix = x + cc * (iw + node.get("spaceX", 0))
-                        iy = y + rr * (ih + node.get("spaceY", 0))
+                        ix = x + cc * (iw + spx)
+                        iy = y + rr * (ih + spy)
                         if tmpl.get("_$prefab"):
                             # 列表项模板是 prefab 实例：直接展开画（实例自带宽高），重复项不重复计数
                             if count and rr == 0 and cc == 0:
                                 stat["prefab"] += 1
                             draw(tmpl, ix - tmpl.get("x", 0), iy - tmpl.get("y", 0), pdepth, False)
                         else:
-                            for ch in tmpl.get("_$child") or []:
-                                draw(ch, ix, iy, pdepth)
+                            if tmpl.get("_$type") in ("Image", "Button", "Label") and not tmpl.get("_$child"):
+                                # 列表项模板本身是叶子节点（如 HeroStarListItem 的 img_com_star）
+                                draw(tmpl, ix, iy, pdepth, True, None, (sx1, sy1))
+                            else:
+                                for ch in tmpl.get("_$child") or []:
+                                    draw(ch, ix, iy, pdepth, True, None, (sx1, sy1))
             canvas = real
             vx0, vy0 = int(round(x)), int(round(y))
             sx0, sy0 = max(0, vx0), max(0, vy0)
@@ -265,7 +273,7 @@ def render_lh(d_lh, assets):
             canvas = sub
             left, top = x - (w or 0) * ax, y - (h or 0) * ay
             for c in node.get("_$child") or []:
-                draw(c, left, top, pdepth, False, ovr)
+                draw(c, left, top, pdepth, False, ovr, (sx1, sy1))
             canvas = real
             px0, py0 = int(round(left)), int(round(top))
             cx0, cy0 = max(0, px0), max(0, py0)
@@ -317,7 +325,7 @@ def render_lh(d_lh, assets):
         elif typ == "Box":
             stat["box"] += 1
             for c in node.get("_$child") or []:
-                draw(c, x, y, pdepth, count, ovr)
+                draw(c, x, y, pdepth, count, ovr, (sx1, sy1))
 
     for c in d_lh.get("_$child") or []:
         draw(c, 0, 0)

@@ -2,6 +2,24 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.3.2] - 2026-12-23
+
+蓝湖「时装」稿实战演练反哺的项目通用惯例与离线渲染修正：
+
+### Added
+
+- **`SKILL.md` 复核清单补 2 条**：多颗星星统一 `HeroStarListItem`（`listStar` List + `repeatX/spaceX/width` override，不等星数拆独立实例）；复杂列表项抽独立 `.lh`（参考 `LingqiSkillItem`/`LingqiSkillEffItem`）+ `List` + `ItemListRenderHandler.ts`。
+
+### Fixed
+
+- **`build_lh.py`**：prefab 实例支持写 `scaleX/scaleY/anchorX/anchorY/centerX/centerY`（此前只写 xy/wh，无法表达 `HeroStarListItem` 的缩放实例）。
+- **`render_check.py`**：prefab 展开时把实例 scale/anchor 传给内部子节点；`List` 模板本身是叶子节点（如 `img_com_star`）时也能渲染；`spaceX/spaceY` 与模板尺寸随缩放同步。
+
+### Verified
+
+- 离线单测 35 例全过（新增 prefab scale + 叶子 List 模板渲染像素断言）；13 个既有抽测视图 MAE 全部不变。
+- 「时装」稿 6 个 `.lh`（含独立 `FashionSkillEffItem.lh`）全 `VALID`：升星弹窗 4/5 星各为独立 `HeroStarListItem`，两个说明弹窗改为 `listSkillEff` + 独立 item。
+
 ## [1.3.1] - 2026-12-23
 
 按 LayaAir 3.3 官方文档《经典 UI 系统 · UI 组件 / Button》修正两处按钮差距：

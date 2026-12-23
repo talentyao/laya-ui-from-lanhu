@@ -704,6 +704,39 @@ class TestToSpecs(unittest.TestCase):
         self.assertGreater(sum(1 for px in sel.getdata() if px[0] > 235 and px[1] > 235 and px[2] > 235), 20)
         self.assertEqual(sum(1 for px in unsel.getdata() if px[0] > 235 and px[1] > 235 and px[2] > 235), 0)
 
+    def test_render_prefab_scale_and_leaf_list_template(self):
+        # HeroStarListItem 类写法：prefab 实例带 scale/anchor/width，内部 List 模板本身是 Image
+        from PIL import Image
+        import render_check as RC
+        assets = os.path.join(self.proj, "assets")
+        d = os.path.join(assets, "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        Image.new("RGBA", (48, 48), (255, 40, 40, 255)).save(os.path.join(d, "img_test_star.png"))
+        uuid = "12345678-1111-2222-3333-444444444444"
+        pf = {"_$ver": 1, "_$id": "pfr", "_$type": "Box", "name": "Root", "width": 220, "height": 48, "_$child": [
+            {"_$id": "lst1", "_$type": "List", "name": "listStar", "width": 220, "height": 48,
+             "repeatX": 5, "repeatY": 1, "spaceX": -5,
+             "_$child": [{"_$id": "tmpl", "_$type": "Image", "name": "img_com_star",
+                          "width": 48, "height": 48, "skin": "atlas/common/img_test_star.png",
+                          "useSourceSize": True, "color": "#ffffff"}]}]}
+        pdir = os.path.join(assets, "pages", "common")
+        os.makedirs(pdir, exist_ok=True)
+        json.dump(pf, open(os.path.join(pdir, "TestStarList.lh"), "w", encoding="utf-8"), ensure_ascii=False)
+        json.dump({"uuid": uuid}, open(os.path.join(pdir, "TestStarList.lh.meta"), "w", encoding="utf-8"))
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280, "_$child": [
+            {"_$id": "ins", "_$prefab": uuid, "name": "starList", "x": 100, "y": 100,
+             "width": 134, "height": 48, "anchorX": 0.5, "anchorY": 0.5,
+             "scaleX": 0.5, "scaleY": 0.5, "visible": True,
+             "_$child": [{"_$override": "lst1", "repeatX": 3, "spaceX": -5, "width": 134}]}]}
+        im, stat, missing = RC.render_lh(lh, assets)
+        self.assertEqual(stat["prefab"], 1, stat)
+        self.assertEqual(stat["list"], 1, stat)
+        self.assertEqual(missing, [])
+        # 实例 anchor(0.5) + scale(0.5)：左上角 = 100 - 134*0.5/2 = 66.5，纵坐标 = 100 - 48*0.5/2 = 88
+        # 3 颗星中心 x ≈ 66.5+12, +33.5, +55 → 第 3 颗在 x≈122, y≈100
+        self.assertGreater(sum(1 for px in im.crop((110, 90, 135, 112)).getdata() if px[0] > 200 and px[1] < 80), 20)
+        self.assertEqual(sum(1 for px in im.crop((160, 90, 190, 112)).getdata() if px[0] > 200 and px[1] < 80), 0)
+
     def test_view_names_trailing_space(self):
         # 画板名带尾空格（蓝湖常见）：--names 映射仍能命中
         arts = [{"name": "每月限购 "}, {"name": "每周限购"}]

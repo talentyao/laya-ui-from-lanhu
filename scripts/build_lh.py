@@ -56,6 +56,9 @@ export async function main(args) {
             if (p.y !== undefined) n.props.y = p.y;
             if (p.width !== undefined) n.props.width = p.width;
             if (p.height !== undefined) n.props.height = p.height;
+            for (const k of ["scaleX", "scaleY", "anchorX", "anchorY", "centerX", "centerY"]) {
+                if (p[k] !== undefined) n.props[k] = p[k];
+            }
             await scene.syncNode(n);
             return n;
         }
@@ -118,6 +121,9 @@ class Fixer:
                 self.setk(actual, "x", _num(props.get("x", 0)))
                 self.setk(actual, "y", _num(props.get("y", 0)))
             for k in ("width", "height"):
+                if k in props:
+                    self.setk(actual, k, _num(props[k]))
+            for k in ("scaleX", "scaleY", "anchorX", "anchorY", "centerX", "centerY"):
                 if k in props:
                     self.setk(actual, k, _num(props[k]))
             # prefab 实例的设计值覆盖（进度条 skin/宽度、占位文本、头像贴图…）：.lh 里是 _$child: [{"_$override": <子节点id>, ...}]
