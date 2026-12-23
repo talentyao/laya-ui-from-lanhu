@@ -302,7 +302,7 @@ class TestToSpecs(unittest.TestCase):
         from PIL import Image
         art = os.path.join(self.tmp, "art")
         os.makedirs(os.path.join(art, "切片库"))
-        Image.new("RGBA", (120, 80), (9, 9, 9, 255)).save(os.path.join(art, "切片库", "img_zjm_gzjj.png"))
+        Image.new("RGBA", (400, 200), (9, 9, 9, 255)).save(os.path.join(art, "切片库", "img_zjm_gzjj.png"))  # 节点 200x100 → @2x 等比切片
         raw = {
             "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
             "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 3}],
@@ -1357,6 +1357,67 @@ class TestToSpecs(unittest.TestCase):
                  {"file": "Ok.lh", "tree": {"children": [{"type": "Image", "props": {"name": "img2", "skin": "atlas/common/img_com_kls.png"}}]}}]
         self.assertEqual(BL._pv_refs(specs), [("DemoView.lh", "img", sk)])
         self.assertEqual(BL._pv_refs(specs[1:]), [])
+
+    # ---------------- v1.5.5：素材搜索同名但尺寸/比例悬殊 → 拒绝（防误配） ----------------
+    def test_asset_search_rejects_mismatched_size(self):
+        # 真实案例：720×1279 背景层「聊天」→ 素材库同名 聊天.jpg 实为 4568×2591 聊天界面拼图，比例 1.76 vs 0.56
+        # 守卫：同尺寸 ±20% / 等比放大 1.4~4.5 / btn_ 宽≈节点宽且高=2/3/4 倍 才导入；否则记 rejected
+        import to_specs as TS
+        from PIL import Image
+        art = os.path.join(self.tmp, "art2")
+        os.makedirs(os.path.join(art, "效果图", "L_聊天"))
+        os.makedirs(os.path.join(art, "切片库"))
+        Image.new("RGB", (1600, 900), (20, 30, 40)).save(os.path.join(art, "效果图", "L_聊天", "聊天.jpg"))
+        Image.new("RGBA", (120, 204), (9, 9, 9, 255)).save(os.path.join(art, "切片库", "btn_junx.png"))   # 宽=节点宽，高=2× → 竖排两态
+        Image.new("RGBA", (400, 200), (1, 2, 3, 255)).save(os.path.join(art, "切片库", "img_2x.png"))     # @2x 等比
+        Image.new("RGBA", (130, 47), (5, 5, 5, 255)).save(os.path.join(art, "切片库", "img_gz_js.png"))   # 同尺寸
+        Image.new("RGBA", (260, 60), (5, 5, 5, 255)).save(os.path.join(art, "切片库", "btn_half.png"))    # 宽 2× → 拒绝
+        raw = {
+            "boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
+            "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 5}],
+            "nodes": {"主界面": [
+                _rnode(_img("聊天", 0, 0, 720, 1279)),        # 同名但比例悬殊 -> 拒绝
+                _rnode(_img("btn_junx", 10, 10, 120, 102)),   # btn_ 两态竖排 -> 通过
+                _rnode(_img("img_2x", 10, 200, 200, 100)),    # 400x200 @2x -> 通过
+                _rnode(_img("img_gz_js", 10, 400, 130, 47)),  # 同尺寸 -> 通过
+                _rnode(_img("btn_half", 200, 10, 130, 60)),   # btn_ 但宽对不上 -> 拒绝
+            ]},
+        }
+        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "to_specs.py"), "--raw", self.work, "--project", self.proj,
+                            "--name", "DemoView", "--asset-search", art, "--found-dir", "atlas/Demo2", "--copy-found"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
+        by = {k["props"]["name"]: k for k in specs[0]["tree"]["children"]}
+        for ok in ("img_2x", "img_gz_js"):
+            self.assertEqual(by[ok]["type"], "Image", ok)
+        self.assertEqual(by["btn_junx"]["type"], "Button")                    # btn_ 前缀 -> Button（skin=竖排两态图）
+        for ok in ("btn_junx", "img_2x", "img_gz_js"):
+            sk = by[ok]["props"].get("skin") or ""
+            self.assertIn("atlas/Demo2/", sk, ok)
+            self.assertTrue(os.path.exists(os.path.join(self.proj, "assets", sk.replace("/", os.sep))), ok)
+        self.assertNotIn("聊天", by)
+        self.assertNotIn("btn_half", by)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, "assets", "atlas", "Demo2", "聊天.jpg")))  # 拒绝的不拷贝
+        miss = {x["name"]: x for x in json.load(open(os.path.join(self.work, "specs.missing.json"), encoding="utf-8"))}
+        self.assertEqual(len(miss["聊天"]["rejected"]), 1)
+        self.assertIn("聊天.jpg 1600x900", miss["聊天"]["rejected"][0])
+        self.assertIn("btn_half.png 260x60", miss["btn_half"]["rejected"][0])
+        md = open(os.path.join(self.work, "specs.missing.md"), encoding="utf-8").read()
+        self.assertIn("已拒绝（疑似误配", md)
+        self.assertIn("聊天.jpg 1600x900", md)
+        self.assertIn("已拒绝", out)                                           # 控制台醒目提醒
+        # 守卫函数单测：边界值
+        ix = TS.SearchIndex([art])
+        self.assertTrue(ix.fits(os.path.join(art, "切片库", "img_gz_js.png"), 130, 47))
+        self.assertFalse(ix.fits(os.path.join(art, "效果图", "L_聊天", "聊天.jpg"), 720, 1279))
+        self.assertTrue(ix.fits(os.path.join(art, "切片库", "btn_junx.png"), 120, 102, is_btn=True))
+        self.assertFalse(ix.fits(os.path.join(art, "切片库", "btn_junx.png"), 120, 102, is_btn=False))
+        self.assertFalse(ix.fits(os.path.join(art, "切片库", "btn_half.png"), 130, 60, is_btn=True))
+        self.assertTrue(ix.fits(os.path.join(art, "切片库", "img_2x.png"), 200, 100))
+        self.assertFalse(ix.fits(os.path.join(art, "切片库", "img_2x.png"), 40, 20))    # 放大 10 倍不认（只认 1.4~4.5 的 @2x/@3x/@4x 切片）
 
 
 class TestConfig(unittest.TestCase):

@@ -319,6 +319,8 @@ class SearchIndex:
                         self.idx[stem.lower()].append(os.path.join(root, f))
         for k in self.idx:
             self.idx[k].sort(key=self._pref)
+        self._sz = {}
+        self.last_rejected = []
 
     def _pref(self, p):
         parts = p.replace("\\", "/").split("/")
@@ -335,20 +337,55 @@ class SearchIndex:
                 pass
         return p
 
-    def lookup(self, nm):
+    def size(self, p):
+        if p not in self._sz:
+            try:
+                from PIL import Image
+                with Image.open(p) as im:
+                    self._sz[p] = im.size
+            except Exception:
+                self._sz[p] = None
+        return self._sz[p]
+
+    def fits(self, p, w, h, is_btn=False):
+        """素材图尺寸与设计稿节点是否对得上——防同名误配（如 720×1279 的背景层「聊天」配到素材库里
+        4568×2591 的聊天界面拼图 聊天.jpg）。容差：同尺寸 ±20%；等比放大切片 @2x/@3x（两轴同比例 1.4~4.5）；
+        btn_ 按钮的竖排多态合并图（宽≈节点宽、高≈节点高×2/3/4）。"""
+        sz = self.size(p)
+        if not sz or not w or not h or sz[0] <= 0 or sz[1] <= 0:
+            return True
+        rx, ry = sz[0] / float(w), sz[1] / float(h)
+        if abs(rx - 1) <= 0.2 and abs(ry - 1) <= 0.2:
+            return True
+        if abs(rx - ry) <= 0.15 and 1.4 <= rx <= 4.5:
+            return True
+        if is_btn and abs(rx - 1) <= 0.2 and 2 <= round(ry) <= 4 and abs(ry - round(ry)) <= 0.15:
+            return True
+        return False
+
+    def lookup(self, nm, w=None, h=None, is_btn=False):
+        """按名（精确→归一→模糊）在素材目录找图；给了节点宽高时只认尺寸对得上的候选，
+        对不上的记进 last_rejected（写进 missing.md，提示疑似同名误配）。"""
+        self.last_rejected = []
         if not nm:
             return None
-        hit = self.idx.get(nm.lower())
-        if hit:
-            return hit[0]
+        cands, seen = [], set()
+
+        def add(lst):
+            for q in lst or []:
+                if q not in seen:
+                    seen.add(q)
+                    cands.append(q)
+        add(self.idx.get(nm.lower()))
         for v in _norm_cands(nm):
-            hit = self.idx.get(v.lower())
-            if hit:
-                return hit[0]
+            add(self.idx.get(v.lower()))
         for c in Atlas.fuzzy_candidates(nm):
-            hit = self.idx.get(c.lower())
-            if hit:
-                return hit[0]
+            add(self.idx.get(c.lower()))
+        for q in cands:
+            if w is None or h is None or self.fits(q, w, h, is_btn):
+                return q
+            sz = self.size(q) or (0, 0)
+            self.last_rejected.append("%s %sx%s" % (self.rel(q), sz[0], sz[1]))
         return None
 
 
@@ -2091,9 +2128,10 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                     skin, via = rule["skin"], "alias"
                 elif cands:
                     skin, via = cands[0], "alias"
-        hit, hit_rel = None, None
+        hit, hit_rel, rej = None, None, []
         if not skin and ctx.search is not None:
-            hit = ctx.search.lookup(nm0)
+            hit = ctx.search.lookup(nm0, w, h, nm0[:4] == "btn_")
+            rej = list(getattr(ctx.search, "last_rejected", None) or [])
             if hit:
                 hit_rel = ctx.search.rel(hit)
                 if ctx.copy_found:
@@ -2111,6 +2149,8 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                 item["pixel"] = True
             if hit_rel:
                 item["found"] = hit_rel
+            if rej:
+                item["rejected"] = rej[:3]
             item.update(_parent_info(parent))
             stats["skip"].append(item)
             return None
@@ -2555,6 +2595,19 @@ def main():
         if cmb_names:
             lines += ["**② 设计稿给的是整屏/拼合截图位图，不是切图，需向美术确认底图**（%d 层 / %d 个名字）:" % (len(cmb), len(cmb_names)), ""]
             lines += ["- `%s`" % n for n in cmb_names] + ["", "> 这些位图里已烤进文字/头像/按钮，代码不能直接用；生成时已跳过，界面由组件/预制体拼装。若新版整屏底图美术有单独切图，请补到 atlas 或素材目录后重跑。", ""]
+    rej_all = [s for s in missing if s.get("rejected")]
+    if rej_all:
+        agg_rej, seen_r = [], set()
+        for s in rej_all:
+            k = (norm_display_name(s["name"]), s.get("w", 0), s.get("h", 0), tuple(s["rejected"]))
+            if k not in seen_r:
+                seen_r.add(k)
+                agg_rej.append(k)
+        lines += ["## ℹ️ 素材目录有同名图但尺寸/比例对不上，已拒绝（疑似误配，%d 层 / %d 种）" % (len(rej_all), len(agg_rej)), "",
+                  "> 素材搜索按图层名找图，同名但尺寸差太多的（如 720×1279 背景层配到 4568×2591 的拼图）视为误配，不导入、不生成 Image；清单里仍按缺图算。", ""]
+        for nm, w_, h_, rj in agg_rej[:20]:
+            lines += ["- `%s` (%sx%s)：%s" % (nm, w_, h_, "；".join(rj))]
+        lines += [""]
     covered_all = [s for s in missing if s.get("covered")]
     if covered_all:
         cov_names = sorted({norm_display_name(s["name"]) for s in covered_all})
@@ -2604,6 +2657,10 @@ def main():
     print("\nTOTAL artboards=%d img=%d label=%d(折行%d) box=%d list=%d button=%d prefab=%d grid=%d group=%d pxfit=%d cover=%d fuzzy=%d found=%d alias=%d color=%d skip=%d" % (
         len(out), total["image"], total["label"], total["wrap"], total["box"], total["list"], total["button"], total["prefab"], total["grid"], total["groups"], total["pxfit"], total["cover"], total["fuzzy"],
         total["found"], total["alias"], total["colors"], total["skip"]))
+    rej_all2 = [s for s in missing if s.get("rejected")]
+    if rej_all2:
+        print("!! 素材目录有 %d 层同名图尺寸/比例对不上已拒绝（疑似误配，未导入）：%s" % (
+            len(rej_all2), "、".join("%s(%sx%s)" % (norm_display_name(s["name"]), s.get("w", 0), s.get("h", 0)) for s in rej_all2[:6])))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)
     extra = "  " + " ".join("%s=%d" % (k, cats[k]) for k in sorted(cats, key=lambda z: (MISSING_ORDER.get(z, 9), -cats[z]))) if missing else ""

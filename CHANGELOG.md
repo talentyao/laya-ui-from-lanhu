@@ -2,6 +2,28 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.5] - 2026-12-23
+
+主人发现 `assets/atlas/officesAI/聊天.jpg` 不该出现在工程里——素材搜索按图层名匹配，把 720×1279 的背景层「聊天」配到了素材库同名的 `效果图/L_聊天/聊天.jpg`（4568×2591 聊天界面整屏拼图），拷进 atlas 还生成了 Image。
+
+### Fixed
+
+- **素材搜索同名尺寸守卫（防误配）**：`SearchIndex.lookup(nm, w, h, is_btn)` 命中候选后先过 `fits()`：
+  - 同尺寸 ±20% 通过（如 `img_gz_js` 130×47）；等比放大 1.4~4.5 且两轴比例一致（差 ≤0.15）通过（@2x/@3x/@4x 切片）；
+  - `btn_` 前缀且宽≈节点宽（±20%）、高为节点高的 2/3/4 倍通过（竖排多态按钮，如 `btn_junx` 120×204 → 节点 120×102）；
+  - 其余拒绝：不拷贝、不生成 Image，按缺图记进 `specs.missing.json`（`rejected: ["聊天.jpg 4568x2591"]`）；`specs.missing.md` 新增「ℹ️ 素材目录有同名图但尺寸/比例对不上，已拒绝（疑似误配）」节；控制台 `!! 素材目录有 N 层同名图尺寸/比例对不上已拒绝（疑似误配，未导入）`。
+  - 中文名/位图层（如「聊天」）同样过守卫：不再只凭名字认图。
+
+### Tests
+
+- 离线单测 55 → 56 例：`test_asset_search_rejects_mismatched_size`（同名比例悬殊拒绝且不拷贝、@2x 等比通过、btn_ 竖排两态通过、btn 宽不符拒绝、`fits()` 边界）；`test_asset_search_import_and_reminder` 素材图 120×80 改为 400×200（节点 200×100 的 @2x 等比）。
+
+### Verified
+
+- 删除 `assets/atlas/officesAI/聊天.jpg(+.meta)` 后重跑 `to_specs`：`TOTAL artboards=12 img=214 label=73(折行1) box=67 list=32 button=27 prefab=50 grid=28 group=89 pxfit=9 cover=0 … skip=50`，控制台 `!! 素材目录有 1 层同名图尺寸/比例对不上已拒绝（疑似误配，未导入）：聊天(720x1279)`；`atlas/officesAI/` 只剩 `btn_junx.png`、`img_gz_js.png`（+meta）。
+- `build_lh` 重建 12 个 `.lh` 全 `VALID`；扫描 222 处 skin 引用 `_pv/`=0、指向不存在文件=0、`聊天` 引用=0。
+- `render_check`：12 屏 `placeholder=0`、`label_overflow=0`；MAE 除 `OfficesTitleFhxView` 54.56（失去误配的整屏贴图，回到真实缺图口径；v1.5.4 的 34.93 是错贴图压出来的假低分）外与 v1.5.4 一致（38.21 / 14.37 / 63.03 / 61.21 / 59.01 / — / 57.03 / 53.97 / 39.02 / 145.4 / 14.72 / 18.46）。
+
 ## [1.5.4] - 2026-12-23
 
 主人发现 `assets/atlas/officesAI/_pv/` 的占位图不应留在工程里，且 `.lh` 仍在引用它们——`--cover-missing` 的兜底产物没有清理门禁。

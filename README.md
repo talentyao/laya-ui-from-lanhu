@@ -29,6 +29,7 @@
 - **模型视觉重分组（`scripts/regroup.py`）**：1:1 落盘渲染后，`outline` 打印每屏大纲（类型/名/绝对 bbox/文本/切图）给模型对着渲染图看；模型写 `regroup_plan.json`（`rename` 语义命名 / `group` 合并松散兄弟 / `ungroup` 拆壳 / `to_list` 把同规格规则排列的多个兄弟组转成 `List`+itemRender），`apply` 改 `specs.json` 后重建。plan 落盘可重放。
 - **文本折行**：设计稿已给显式换行 → 硬换行（不设 `wordWrap`、`fitContent=yes`，与工程既有 `.lh` 写法一致）；无换行但框高明显大于一行 → `wordWrap + fitContent=height`；单行 `fitContent=yes` + 中心锚点。`leading` 按引擎语义写**额外行间距**（= 设计稿行距 − 字号，≤0 不写）。
 - **离线渲染按引擎语义**：用工程默认字体（`PlayerSettings.defaultFont` → `assets/subset.TTF`），文本框 + `align/valign` + `wordWrap` 折行 + leading 行推进与运行时同口径，并统计 `label_overflow`（放不下文本框的 Label，应为 0）。
+- **素材搜索同名尺寸守卫**：`asset_search` 按名命中的候选要验尺寸——同尺寸 ±20%、等比放大 1.4~4.5（@2x/@3x/@4x 切片）、`btn_` 竖排多态按钮（宽≈节点宽，高=节点高×2/3/4）才导入；同名但对不上的（例：720×1279 背景层「聊天」撞上 4568×2591 的聊天界面拼图）不拷贝、不生成 Image，按缺图记入 `missing.json`（`rejected`）并在 `missing.md` 单列「已拒绝（疑似误配）」。
 - **缺失位图从 preview 裁切兜底（`--cover-missing`，默认关）**：设计稿把整屏/整块导出成一张位图（整屏拼合图、PSD 像素层 `图层 1266`/`白色块` 等）且工程 atlas 与素材目录都没有时，从整板 `preview.png` 按画板原点+节点坐标裁出存 `assets/<found-dir>/_pv/` 并生成 Image，让并排图可读；裁出的是设计稿最终画面（文字/头像/按钮已烤进图里），**只作视觉占位、不可上线**。占位图不会留在工程里：不带开关重跑 `to_specs` 自动清理 `_pv/`，`build_lh` 默认拒绝引用 `_pv/` 的 specs（exit 4，对照预览需 `--allow-placeholder`），`render_check` 输出 `placeholder` 计数（交付必须 0）。
 - **像素层摆法校正**：`pixel:true` 层的 raw bbox 与设计稿实绘不符时（例：`img_ggzj_bjtu02` raw 720×535 被拉高，实际切图 720×392 贴底），用 `preview.png` 实测比较「拉伸到 raw bbox」与「自然尺寸九种贴靠」的像素误差，自然尺寸明显更像（< 拉伸的 80%）就改正并记入 `decisions.md`、控制台 `pxfit=N`。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、重算 Box/List 宽高、半像素取整——`build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
@@ -125,7 +126,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 | `specs.json` | 内部规格：每个画板 `{index, group, cn, file, origin, tree}`；`tree` 为 Laya `.lh` 同构节点树（Image/Label/Box/List/Button/Prefab） |
 | `specs.decisions.md` | 自动装配决策记录（供模型复核）：每个 prefab 实例的触发规则/吸收的层/overrides 字段；每个 Button 的 stateNum、selected 判定依据、是否挂 Button.ts/Reddot.ts，以及「工程里同皮肤有 Reddot 先例」这类提示 |
 | `project_facts.md/.json` | 由 `project_facts.py` 扫描工程现有 `.lh` 得到：脚本组件 uuid/使用分布、Button 挂红点的皮肤清单、各公共 prefab 的 uuid/内部子节点 id/使用次数/真实实例 overrides 样例 |
-| `specs.missing.md/.json` | atlas（和素材搜索目录）找不到的图层。三类：**缺素材/位图**（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、**疑似漏切图**（规范前缀 `img_/btn_/bg_/icon_/…` 但工程没有）、**整屏拼合位图 / 拼合截图位图**（720×1280 默认名位图或登记的区块截图，文字/头像已烤进图，不是切图，需向美术确认底图）；另有「预制体占位 / 动态预制体 / 动态非规范 / 空图层 / 空容器」等不算缺图的占位。图层名里手滑的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt_xbt3`）；「素材库」列 ✅ 表示素材目录里有（已导入或可加 `--copy-found`），❌ 无的汇总在顶部「⚠️ 需要补图」（① 要补切图 / ② 拼合截图位图需确认）并在控制台 `!! 提醒` 打印名字 |
+| `specs.missing.md/.json` | atlas（和素材搜索目录）找不到的图层。三类：**缺素材/位图**（PS 位图层 `pixel:true` 或 ≥100×100 的中文/默认名大图）、**疑似漏切图**（规范前缀 `img_/btn_/bg_/icon_/…` 但工程没有）、**整屏拼合位图 / 拼合截图位图**（720×1280 默认名位图或登记的区块截图，文字/头像已烤进图，不是切图，需向美术确认底图）；另有「预制体占位 / 动态预制体 / 动态非规范 / 空图层 / 空容器」等不算缺图的占位。图层名里手滑的空格/重复下划线会先规整再比（`img_jbxt _xbt3` → `img_jbxt_xbt3`）；「素材库」列 ✅ 表示素材目录里有（已导入或可加 `--copy-found`），❌ 无的汇总在顶部「⚠️ 需要补图」（① 要补切图 / ② 拼合截图位图需确认）并在控制台 `!! 提醒` 打印名字；素材库有同名但尺寸/比例对不上的另列「ℹ️ 已拒绝（疑似误配）」节 |
 | `check_sheet.png` / `check_NN_side.png` | 离线渲染与设计稿并排对比（左设计稿裁图，右 `.lh` 渲染） |
 | `meta.json` / `preview.png` | 设计稿信息与整板预览图 |
 
@@ -142,7 +143,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 用户配置，共 55 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 用户配置，共 56 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测、文本文件 LF 检查、常见密钥模式扫描。
