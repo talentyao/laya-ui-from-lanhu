@@ -2,6 +2,15 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.8] - 2026-12-23
+
+文档版：README 与当前行为对齐，并补发 GitHub Release。
+
+### Changed
+
+- `README.md`：新增版本行与「版本要点」表（v1.0.0 → v1.5.8 里程碑）；补齐此前只写进 CHANGELOG 的行为——素材搜索尺寸守卫与「素材目录里有、但没有导入工程」清单节、`--copy-found` 关闭时的表现、离线渲染跨平台字体兜底、`pipeline.py` / `to_specs.py` 的 `--cover-missing` 与 `build_lh.py --allow-placeholder` 参数、CI 装 `wqy-zenhei`、已知限制「已在 atlas 的图不过尺寸守卫；删图重跑不要带 `--copy-found`」。
+- 本版无脚本改动，离线单测仍 57 例。
+
 ## [1.5.7] - 2026-12-23
 
 官职「锦带吴钩」页底三张页签对照发现第三张选中卡「锦带吴钩」顶出金色高亮框、比同排两张高一截：`btn_jdwg` 的 raw bbox 不可信。

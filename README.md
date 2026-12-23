@@ -4,6 +4,8 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
+> 当前版本 **v1.5.8** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
                                    │
@@ -19,7 +21,7 @@
 - **直连蓝湖 API**：只复用 `~/.lanhu-mcp/cookie.json` 登录态，不依赖 MCP 工具是否已注册到当前会话；`tid/pid/image_id` 链接和 `detailDetach` 的 `child=` 链接都支持。
 - **三种排版 + 浮层都能识别**：多画板（`board.visible` 下多个 720×1280 画板组，被溢出撑到 803 宽也算一屏）、散件平铺（整块 board 就是一屏，如签到福利/限时礼包）、散件屏（多屏里某屏没有画板组，靠整屏位图定界，自动补「散件屏@x(位图名)」）；挂在 board 顶层的共享浮层（弹窗/按钮/整屏位图）按距离归属到最近一屏并保持 z 序；坐标方言 `bounds > flat > _orgBounds`。
 - **用户配置（启用时收集一次）**：项目路径、UI 导出目录名、缺失图片搜索路径存 `~/.laya-ui-from-lanhu/config.json`；`.lh` 统一落 `assets/pages/<导出目录名>`。
-- **缺失图片自动补齐 + 缺图提醒**：工程 atlas 没有的切图，先按「图层名+尺寸」查 `rules/name_alias.json` 认到工程已有切图/预制体/纯色块（`底`/`返回按钮`/`组 266`/`顶部` 等），再按名到美术资源目录递归查找，命中就拷到 `assets/atlas/<与导出目录同名>/` 并直接生成 Image；**真正两边都没有的（缺素材/位图、疑似漏切图、整屏/拼合截图位图）才会进 `specs.missing.md` 顶部「⚠️ 需要补图」和控制台 `!! 提醒`**（其中整屏/拼合截图位图单独归为「向美术确认底图」），预制体/动态道具头像/形状等占位单独归入「不算缺图」。
+- **缺失图片自动补齐 + 缺图提醒**：工程 atlas 没有的切图，先按「图层名+尺寸」查 `rules/name_alias.json` 认到工程已有切图/预制体/纯色块（`底`/`返回按钮`/`组 266`/`顶部` 等），再按名到美术资源目录递归查找，命中就拷到 `assets/atlas/<与导出目录同名>/` 并直接生成 Image；**真正两边都没有的（缺素材/位图、疑似漏切图、整屏/拼合截图位图）才会进 `specs.missing.md` 顶部「⚠️ 需要补图」和控制台 `!! 提醒`**（其中整屏/拼合截图位图单独归为「向美术确认底图」），预制体/动态道具头像/形状等占位单独归入「不算缺图」。素材库命中的同名图还要过尺寸守卫（见下）；没开 `--copy-found` 时命中的只列入 `specs.missing.md`「素材目录里有、但没有导入工程」节，不拷贝不建节点。
 - **切图名模糊归一化**：`img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；只去描述后缀/尾数字且 atlas 必须真有该文件（不同款式 `dz1` 不会误配到 `dz4`）。
 - **九宫格经验库**：`rules/grid_db.json` 收录 301 种切图的真实 `sizeGrid`（从 1000+ 已实现 `.lh` 统计），仅当切图被拉伸/压缩时自动套用。
 - **重复行/网格 → `List`**：① 规则排列的兄弟容器；② 平铺散层等距行（每行压成一张 ~550×153 位图、按钮/次数/价格散在同层）——同基名+同尺寸+同 x+等距 y ≥3 行即生成 `List`，以第 1 行（含 ±12px 内按钮/文本）作 `itemRender`，`spaceY = 行距-行高`（`scrollType:2`、挂 `ItemListRenderHandler.ts`）；行模板命中 `rules/prefab_rules.json` 的 `list_items` 时 `itemRender` 直接用工程 prefab 实例（如 `组 1` 550×153 → `LimitGiftItem.lh`），否则内联在当前 `.lh`；不规则布局保持静态。
@@ -28,7 +30,7 @@
 - **自动视觉分组（`to_specs.py` 末尾 `auto_group`，`--no-group` 关闭）**：把视觉上同属一体的兄弟层自动收进 `Box` 组——底板（Image ≤ 画布 15%）吸收压在其上的文字/小图/小角标成「格/卡/气泡」；设计稿用一个托盘容器装多格的（`组 11` 233×103）拆回独立格组；相交 Box 合并（带面积比下限防小卡被大容器吞）；含按钮/预制体的操作行带成组（底栏）；同规格的单行 List 上下等距排列合成一个网格 List（`4×1 + 4×1 → 4×2`，行间夹东西不合并）；浮层组（气泡）按 z 序垫后。`specs.decisions.md` 有「自动分组」节、控制台 `group=N`。
 - **模型视觉重分组（`scripts/regroup.py`）**：1:1 落盘渲染后，`outline` 打印每屏大纲（类型/名/绝对 bbox/文本/切图）给模型对着渲染图看；模型写 `regroup_plan.json`（`rename` 语义命名 / `group` 合并松散兄弟 / `ungroup` 拆壳 / `to_list` 把同规格规则排列的多个兄弟组转成 `List`+itemRender），`apply` 改 `specs.json` 后重建。plan 落盘可重放。
 - **文本折行**：设计稿已给显式换行 → 硬换行（不设 `wordWrap`、`fitContent=yes`，与工程既有 `.lh` 写法一致）；无换行但框高明显大于一行 → `wordWrap + fitContent=height`；单行 `fitContent=yes` + 中心锚点。`leading` 按引擎语义写**额外行间距**（= 设计稿行距 − 字号，≤0 不写）。
-- **离线渲染按引擎语义**：用工程默认字体（`PlayerSettings.defaultFont` → `assets/subset.TTF`），文本框 + `align/valign` + `wordWrap` 折行 + leading 行推进与运行时同口径，并统计 `label_overflow`（放不下文本框的 Label，应为 0）。
+- **离线渲染按引擎语义**：用工程默认字体（`PlayerSettings.defaultFont` → `assets/subset.TTF`），文本框 + `align/valign` + `wordWrap` 折行 + leading 行推进与运行时同口径，并统计 `label_overflow`（放不下文本框的 Label，应为 0）。工程没配 `PlayerSettings.defaultFont` 时按平台找兜底字体（Windows msyh/simhei → Linux wqy-zenhei / Noto CJK → macOS PingFang，都没有再用 Pillow 内置字体），Linux 上同样可跑。
 - **素材搜索同名尺寸守卫**：`asset_search` 按名命中的候选要验尺寸——同尺寸 ±20%、等比放大 1.4~4.5（@2x/@3x/@4x 切片）、`btn_` 竖排多态按钮（宽≈节点宽，高=节点高×2/3/4）才导入；同名但对不上的（例：720×1279 背景层「聊天」撞上 4568×2591 的聊天界面拼图）不拷贝、不生成 Image，按缺图记入 `missing.json`（`rejected`）并在 `missing.md` 单列「已拒绝（疑似误配）」。
 - **缺失位图从 preview 裁切兜底（`--cover-missing`，默认关）**：设计稿把整屏/整块导出成一张位图（整屏拼合图、PSD 像素层 `图层 1266`/`白色块` 等）且工程 atlas 与素材目录都没有时，从整板 `preview.png` 按画板原点+节点坐标裁出存 `assets/<found-dir>/_pv/` 并生成 Image，让并排图可读；裁出的是设计稿最终画面（文字/头像/按钮已烤进图里），**只作视觉占位、不可上线**。占位图不会留在工程里：不带开关重跑 `to_specs` 自动清理 `_pv/`，`build_lh` 默认拒绝引用 `_pv/` 的 specs（exit 4，对照预览需 `--allow-placeholder`），`render_check` 输出 `placeholder` 计数（交付必须 0）。
 - **摆法校正（`pixel:true` + 宽高比不符图层）**：raw bbox 与设计稿实绘不符时（例：`img_ggzj_bjtu02` raw 720×535 被拉高，实际切图 720×392 贴底；`btn_jdwg` raw 154×131 被外发光边界撑大，实际切图 158×108 贴底），用 `preview.png` 实测比较「拉伸到 raw bbox」与「候选尺寸（切图自然尺寸 / 等比缩放到节点宽）× 九种贴靠」的像素误差，明显更像（< 拉伸的 80%）就改正并记入 `decisions.md`、控制台 `pxfit=N`。非 `pixel` 层只在切图与节点宽高比差 ≥10% 时参与（等比微缩、@2x 切片、竖排多态 `btn_` 不算）。
@@ -96,6 +98,7 @@ python scripts/pipeline.py "https://lanhuapp.com/web/#/item/project/stage?pid=<�
 | `--work` | 中间产物目录（默认 `./lanhu_out/<导出目录名>`）：raw、specs、对比图、缺图清单 |
 | `--bg-color` | 根节点底色，如 `#f7ffff`（背景切图缺失/设计稿留白时用） |
 | `--no-grid` | 关闭九宫格自动套用 |
+| `--cover-missing` | 缺失位图从 `preview.png` 裁切占位（只用于对照预览、不可上线；不带开关重跑会自动清掉 `_pv/`） |
 | `--stop-after fetch\|specs` | 只跑到某一步，先看画板清单/缺图清单再决定命名 |
 | `--suffix` | 追加到文件名（如 `_ai`） |
 
@@ -111,9 +114,9 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ```
 
 `fetch_raw.py` 可选 `--image-id <id>`（链接里没有设计稿 id 时）、`--no-preview`、`--list`。  
-`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）、`--reddot`（模型复核后指定挂 `Reddot.ts` 的按钮）、`--refresh-facts`、`--no-group`（不让脚本自动分组）。  
+`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）、`--cover-missing`（preview 裁切占位）、`--reddot`（模型复核后指定挂 `Reddot.ts` 的按钮）、`--refresh-facts`、`--no-group`（不让脚本自动分组）。  
 `regroup.py outline --specs work/specs.json [--only XxxView] --out work/outline.md` 出大纲；模型写 `regroup_plan.json` 后 `regroup.py apply --specs work/specs.json --plan work/regroup_plan.json`，再重跑 `build_lh` + `render_check`。
-`build_lh.py` 依赖 IDE MCP；先跑 `bootstrap.py` 确认在线。`render_check.py` 只读 `.lh` 与 `preview.png`，不需要 IDE。
+`build_lh.py` 依赖 IDE MCP；先跑 `bootstrap.py` 确认在线（specs 引用 `_pv/` 占位图时默认 exit 4，纯对照预览才加 `--allow-placeholder`）。`render_check.py` 只读 `.lh` 与 `preview.png`，不需要 IDE。
 
 ### 在 WorkBuddy / 智能体里用
 
@@ -137,7 +140,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 - 坐标：Image/Box/List 取左上角；Label 取 bbox 中心 + `anchorX/Y=0.5`；容器 Box 为子节点递归包围盒；子节点相对父；Sketch 自上而下 → `.lh` children 逆序。
 - 文本：字号/颜色取 raw `textStyle`（缺省 24 / `#ffffff`）。
 - 画板识别：多画板组（`layerSection/groupLayer/group`，宽 650~920、高 1240~1320，宽 803 这类被撑大的规范回 720×1280）各成一屏；散件屏（顶层 ≥650×1200 的整屏位图、中心不在任何画板组内）补一屏；board 顶层其余浮层按中心点到画板矩形距离 ≤160px 归属最近一屏并按 z 序叠放；无画板组或顶层图层 ≥6 个且超过组数 2 倍 → 整板按 1 个画板。
-- 缺失图片：先工程 `assets/atlas/**`（精确→模糊），再 `asset_search` 递归索引（`.png/.jpg/.jpeg/.webp`）；命中且允许补图就拷到 `assets/<found-dir>/` 并生成 Image。
+- 缺失图片：先工程 `assets/atlas/**`（精确→模糊），再 `asset_search` 递归索引（`.png/.jpg/.jpeg/.webp`）；命中且允许补图就拷到 `assets/<found-dir>/` 并生成 Image。素材库命中还要验尺寸——同尺寸 ±20%、等比放大 1.4~4.5（@2x~@4x 切片）、`btn_` 竖排多态（宽≈节点宽，高=节点高×2/3/4）才收，对不上的视为同名误配：不拷贝、记 `missing.json.rejected` 并在 `missing.md` 列「已拒绝（疑似误配）」。
 - 更多细节与故障排查见 [`SKILL.md`](SKILL.md)。
 
 ## 开发与测试
@@ -146,7 +149,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 宽高比不符图层摆法校正 / 用户配置，共 57 例
 ```
 
-CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测、文本文件 LF 检查、常见密钥模式扫描。
+CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测（Ubuntu 上先装 `fonts-wqy-zenhei` 作为渲染兜底中文字体）、文本文件 LF 检查、常见密钥模式扫描。
 
 仓库结构：
 
@@ -158,7 +161,7 @@ scripts/
   user_config.py             用户配置：项目路径、UI 导出目录名、缺失图片搜索路径（~/.laya-ui-from-lanhu/config.json）
   lanhu_api.py               蓝湖 API 客户端 + Sketch JSON → raw-tree（raw.ts 的 Python 移植 + 平铺/散件屏/浮层归属）
   fetch_raw.py               链接 → raw-tree.json / meta.json / preview.png
-  to_specs.py                raw → specs.json（+ 模糊切图名 / 九宫格 / 折行 / 自动视觉分组 / 素材目录搜图补图 / 缺图清单与提醒）
+  to_specs.py                raw → specs.json（+ 模糊切图名 / 九宫格 / 折行 / 自动视觉分组 / 素材目录搜图补图与尺寸守卫 / 宽高比不符摆法校正 / 缺图清单与提醒）
   regroup.py                 模型视觉重分组工具：outline 出大纲 / apply 执行 plan（rename/group/ungroup/to_list）
   laya_mcp.py                LayaAir IDE MCP 最小客户端
   build_lh.py                specs → .lh（IDE 建树落盘 + 落盘校正 + VALID 校验 + 清理临时 Root）
@@ -184,6 +187,25 @@ tests/
 - 列表项/顶部资源条换成 prefab 后，离线渲染只能画 prefab 的静态壳（运行时才填的头像、道具格、文本为空），与设计稿整行位图的 `mean_abs_diff` 会偏高（限时活动 16.3 → 25.4），结构请对照工程标准 `.lh` 看。
 - `rules/grid_db.json` 是从某款三国题材手游工程统计的，换项目建议重新统计；不复用也能跑，只是少了自动九宫格。
 - 九宫格只在切图尺寸 ≠ 节点尺寸时套用；`btn_` 切图按自然高 ÷ 节点高推断 `stateNum`（≈2/≈3 态），非整倍数的特殊切法识别不到，会退回 1 态。
+- 素材尺寸守卫只作用于「素材目录命中 → 是否导入」这一步：已经在工程 `assets/atlas` 里的图走 atlas 精确命中，不再校验尺寸。确认补进来的图不该留时，删掉文件并重跑 `to_specs`（**不要带 `--copy-found`**，否则同尺寸的命中会被再拷回来；被拒的会记进 `missing.md`「已拒绝（疑似误配）」）。
+
+## 版本要点
+
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+| 版本 | 要点 |
+|---|---|
+| v1.5.8 | 文档版：README 与当前行为对齐（尺寸守卫、未导入清单节、跨平台字体、摆法校正、新参数） |
+| v1.5.7 | raw bbox 与素材宽高比差 ≥10% 的图层也做 preview 实测摆法校正（`btn_jdwg` 纵拉溢出）；拟合候选加「等比缩放到节点宽」 |
+| v1.5.6 | `render_check` 字体跨平台（Linux CI 修复）：字体候选链 + `_truetype` 兜底，ci.yml 装 wqy-zenhei |
+| v1.5.5 | 素材搜索同名尺寸守卫：同名但尺寸/比例悬殊的图（背景层撞上整屏拼图）拒绝导入，记 `rejected` |
+| v1.5.4 | preview 占位图 `_pv/` 门禁：不带开关重跑自动清、`build_lh` 遇引用 exit 4、`render_check` 输出 `placeholder` |
+| v1.5.3 | 自动分组：同容器同规格单行 List 上下等距 → 合成一个网格 List |
+| v1.5.2 | `--cover-missing`：缺失位图从 preview 裁切占位（仅视觉对照，不可上线） |
+| v1.5.1 | `pixel:true` 层 raw bbox 不可信时按 preview 实测校正为切图自然尺寸贴靠 |
+| v1.5.0 | 自动视觉分组 `auto_group` + 模型重分组工具 `regroup.py`（outline 出大纲 / plan apply） |
+| v1.4.x | 公共 prefab 自动装配（Button1/2、IconItem、HomeHeadResourceView、CommonTopResItem、LimitGiftItem…）、stretched 画板组拆分、跨屏副本剔除、prefab 落位 z 序 |
+| v1.3.x | 项目事实 `project_facts.py`（脚本出事实、模型做判断）、星条/进度条装配、组件名 ASCII 化、reddot 由模型 `--reddot` 决定 |
 
 ## 致谢与许可
 
