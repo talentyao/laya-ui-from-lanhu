@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.5.8** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.5.9** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -195,6 +195,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.5.9 | 时装稿三修：`pixel:true` 竖排多态页签不再被自然尺寸拟合；切图文件名带空格（`img_zqmj_kpxz .png`）按规整名索引；透明留白素材按内容区 bbox 放行并按「整张素材、内容区对齐节点」摆放 |
 | v1.5.8 | 文档版：README 与当前行为对齐（尺寸守卫、未导入清单节、跨平台字体、摆法校正、新参数） |
 | v1.5.7 | raw bbox 与素材宽高比差 ≥10% 的图层也做 preview 实测摆法校正（`btn_jdwg` 纵拉溢出）；拟合候选加「等比缩放到节点宽」 |
 | v1.5.6 | `render_check` 字体跨平台（Linux CI 修复）：字体候选链 + `_truetype` 兜底，ci.yml 装 wqy-zenhei |

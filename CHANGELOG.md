@@ -2,6 +2,30 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.5.9] - 2026-12-23
+
+给「时装」设计稿（5 屏）重出一版 UI 时暴露并修掉的三处；离线单测 57 → 60 例。
+
+### Fixed
+
+- **`pixel:true` 的竖排多态按钮不再做自然尺寸拟合**（`_is_multistate(nat, w, h)`：宽≈节点宽、整图高=节点高×2/3/4）：
+  - 案例：时装两屏主界面底部页签 `btn_wujsz`，`pixel:true` raw `120×95@600,1185`，切图 `120×204` 是上暗下亮的竖排两态整图。v1.5.7 放宽 `pixel_natural_fit` 触发条件后被拟合到「切图自然尺寸 `120×204@600,1076`」，页签规范成单态 `120×102` 再底对齐 → y 飞到 `-97`，页签在两屏里消失。整图高 204 是两态叠加、不是显示尺寸，`_is_multistate` 为真时 `_size_mismatch` 返回 False、`pixel_natural_fit` 直接 `None`，回到官方 `stateNum=2` 竖排两态页签规范（`120×102` 底对齐 y=1178、下半亮态 selected）。
+- **切图文件名里多打的空格**（`img_zqmj_kpxz .png`）：`Atlas` 与 `SearchIndex` 建索引时按规整名（`strip()` + `_norm_cands`）再登记一份键，图层名 `img_zqmj_kpxz `（尾空格）也能命中，skin 保留真实文件名 `atlas/mountsecret/img_zqmj_kpxz .png`。此前被当缺图跳过 → 主界面「未激活/使用中」卡的卡牌外发光框（金框+光线）缺失。
+- **四周带透明留白的同名素材**（`_bbox_fit`，`SearchIndex.bbox_fit` / `Atlas.bbox_fit` 共用）：
+  - 案例：卡牌名字底 `img_wjsz_szkpmzd.png` 整张 `162×245`，只有底部 `160×60` 有像素，设计稿图层是裁出来的 `160×60@179,1087`；旧守卫按整图尺寸比 (`162×245` vs `160×60`) 判「尺寸对不上」拒绝导入，卡牌底部只剩透明底、深色「时装名字」直接压在角色图上。
+  - `fits()` 增加「alpha 外接框内容区尺寸与节点 ±20% 内 → 放行」；摆放改为**整张按自然尺寸放、内容区左上对齐节点 (x, y)**（`162×245@178,906`），`decisions.md`「像素层摆法校正」记 `整张素材 162x245@178,906（透明留白 bbox 内容区 160x60 对齐节点）`。
+  - 门控：确有透明留白 + 内容区尺寸与节点 ±20% + 整张与节点宽高比差 ≥10%（不套 `_is_multistate`）——不透明普通图、宽高比一致的带留白图不触发（避免抢掉九宫格拉伸、避免把 `164×245` 角色图等改成整张摆法）。幂等：从素材库导入、以及已在 atlas（含上次 `--copy-found` 拷入）两条路径都走同一逻辑。
+
+### Tests
+
+- 离线单测 57 → 60 例：`test_pixel_multistate_tab_not_natural_fitted`、`test_atlas_name_with_trailing_space`、`test_transparent_padding_asset_bbox_fit`（含 `_is_multistate` / `_bbox_fit` 边界与幂等）。Windows + WSL Debian 各 60 例全过。
+
+### Verified
+
+- 时装 5 屏重出到 `assets/pages/fashionAI/`（`FashionMainView` / `FashionMain02View` / `FashionSkillDetailView` / `FashionAttrDetailView` / `FashionStarUpView`）：`img=96 label=77 box=48 list=1 button=6 prefab=22 grid=21 group=74 pxfit=13 skip=9`；5 个 `.lh` 全 VALID，`skins=96 · _pv/=0 · 失效=0 · placeholder=0 · label_overflow=0`。
+- `render_check`：StarUp 43.71→43.45、Main02 29.07→27.83、Main 26.88→26.03、SkillDetail 24.97、AttrDetail 24.99；并排图确认两屏主界面页签回到右下角、两张卡的金色发光框与白底名字条归位、升星屏 List 项模板同样带上名字底。
+- 模型复核（`specs.json` 手改一处）：`img_zqmj_kpxz` 的 preview 实测拟合选了自然尺寸 `194×278`，但设计稿是把它拉伸到整层 bbox `194×384@364,833`（卡牌外发光框与卡牌四边对齐）并垫在卡牌最底层；已在两屏 specs 里改回 `194×384@(364,833)/(162,833)` 并移到卡牌节点之前（`decision` 记 `decisions.md` 之外，脚本 `jun02/fix_fashion_specs.py`）。
+
 ## [1.5.8] - 2026-12-23
 
 文档版：README 与当前行为对齐，并补发 GitHub Release。

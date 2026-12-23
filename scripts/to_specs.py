@@ -223,6 +223,12 @@ class Atlas:
             for p in glob.glob(pat, recursive=True):
                 rel = os.path.relpath(p, assets).replace("\\", "/")
                 self.idx[os.path.splitext(os.path.basename(p))[0]].append(rel)
+        for b in list(self.idx):
+            # 切图库文件名里多打的空格（如 "img_zqmj_kpxz .png"）/重复下划线：按规整名再登记一份索引
+            for v in [b.strip()] + _norm_cands(b):
+                v = v.strip()
+                if v and v != b and v not in self.idx:
+                    self.idx[v].extend(self.idx[b])
         for b in self.idx:
             self.idx[b].sort(key=self._pref)
         self._nat = {}
@@ -245,6 +251,14 @@ class Atlas:
             except Exception:
                 self._nat[rel] = None
         return self._nat[rel]
+
+    def bbox_fit(self, rel, w, h):
+        """切图四周透明留白、内容区才是设计稿节点（见 _bbox_fit）。"""
+        if not hasattr(self, "_bb"):
+            self._bb = {}
+        if rel not in self._bb:
+            self._bb[rel] = _alpha_bbox(os.path.join(self.assets, rel.replace("/", os.sep)))
+        return _bbox_fit(self._bb[rel], self.natural_size(rel), w, h)
 
     def meta_grid(self, rel):
         """.meta importer.sizeGrid（切图自带的九宫格；grid_db 没有时的兜底）。无/全 0 返回 None。"""
@@ -303,6 +317,41 @@ class Atlas:
 
 
 # ---------------------------------------------------------------- 美术资源搜索 / 导入
+def _alpha_bbox(path):
+    """非透明像素外接框 (l, t, r, b)；无 alpha 通道/全透明/读失败返回 None。"""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+                return im.convert("RGBA").split()[3].getbbox()
+    except Exception:
+        pass
+    return None
+
+
+def _bbox_fit(bb, sz, w, h):
+    """整张素材 = 四周透明留白 + 中间内容区：只有「确有留白」且内容区尺寸与节点尺寸 ±20% 内才返回 (l, t, cw, ch)。
+    典型：卡牌名字底 img_wjsz_szkpmzd.png 162x245，只有底部 160x60 有像素，设计稿图层正好 160x60@179,1087。
+    无留白的普通图（哪怕 RGBA 不透明）返回 None —— 不能抢掉九宫格拉伸。摆放见 make_node。"""
+    if not bb or not sz or not w or not h:
+        return None
+    W, H = sz
+    if W <= 0 or H <= 0:
+        return None
+    if bb[0] <= 0 and bb[1] <= 0 and bb[2] >= W and bb[3] >= H:
+        return None                                  # 没有透明留白
+    rx, ry = W / float(w), H / float(h)
+    if abs(rx - ry) / max(rx, ry) < 0.10:
+        return None                                  # 整张与节点宽高比一致（差 <10%）：照旧拉伸到节点框即可，不改摆放
+                                                     # （这里不套 _is_multistate：竖排多态是 btn_ 切图的特征，而 162x245 的名字底正好 4 倍高）
+    cw, ch = bb[2] - bb[0], bb[3] - bb[1]
+    if cw <= 0 or ch <= 0:
+        return None
+    if abs(cw / float(w) - 1) <= 0.2 and abs(ch / float(h) - 1) <= 0.2:
+        return (bb[0], bb[1], cw, ch)
+    return None
+
+
 class SearchIndex:
     """美术资源目录（如 .../ui_export）里的散图索引：切图名 -> 绝对路径。"""
     EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -316,7 +365,11 @@ class SearchIndex:
                 for f in files:
                     stem, ext = os.path.splitext(f)
                     if ext.lower() in self.EXTS:
-                        self.idx[stem.lower()].append(os.path.join(root, f))
+                        p = os.path.join(root, f)
+                        key = stem.strip().lower()
+                        for k in [key] + _norm_cands(key):
+                            if p not in self.idx[k]:
+                                self.idx[k].append(p)
         for k in self.idx:
             self.idx[k].sort(key=self._pref)
         self._sz = {}
@@ -347,6 +400,16 @@ class SearchIndex:
                 self._sz[p] = None
         return self._sz[p]
 
+    def content_bbox(self, p):
+        if not hasattr(self, "_bb"):
+            self._bb = {}
+        if p not in self._bb:
+            self._bb[p] = _alpha_bbox(p)
+        return self._bb[p]
+
+    def bbox_fit(self, p, w, h):
+        return _bbox_fit(self.content_bbox(p), self.size(p), w, h)
+
     def fits(self, p, w, h, is_btn=False):
         """素材图尺寸与设计稿节点是否对得上——防同名误配（如 720×1279 的背景层「聊天」配到素材库里
         4568×2591 的聊天界面拼图 聊天.jpg）。容差：同尺寸 ±20%；等比放大切片 @2x/@3x（两轴同比例 1.4~4.5）；
@@ -360,6 +423,8 @@ class SearchIndex:
         if abs(rx - ry) <= 0.15 and 1.4 <= rx <= 4.5:
             return True
         if is_btn and abs(rx - 1) <= 0.2 and 2 <= round(ry) <= 4 and abs(ry - round(ry)) <= 0.15:
+            return True
+        if self.bbox_fit(p, w, h):
             return True
         return False
 
@@ -1991,17 +2056,24 @@ def find_button_label(ctx, n, w, h):
     return None
 
 
-def _size_mismatch(nat, w, h):
-    """raw bbox 与素材自然尺寸「宽高比」明显不符（如带外发光/阴影的图层 bbox 被撑大、素材却不含效果）。
-    典型：官职「锦带吴钩」页签 btn_jdwg raw 154x131，素材 158x108（rx=1.03, ry=0.82）→ 纵拉 1.21 倍、顶上溢出。
-    只认宽高比变化（两轴缩放比例差 ≥10%）：等比缩放/微缩（158x108→154x105）不算；
-    竖排多态按钮（宽≈节点宽、高=2/3/4 倍）不算。"""
+def _is_multistate(nat, w, h):
+    """竖排多态按钮图：宽≈节点宽、整图高≈节点高×2/3/4（上下叠了 up/down 态，如 btn_wujsz 120x204 用于 120x95 节点）。
+    这种图「自然尺寸」是整条多态带、不是显示尺寸，不能拿来做自然尺寸摆法拟合或宽高比比较。"""
     nw, nh = nat
     if w <= 0 or h <= 0 or nw <= 0 or nh <= 0:
         return False
     rx, ry = nw / float(w), nh / float(h)
-    if abs(rx - 1) <= 0.2 and 2 <= round(ry) <= 4 and abs(ry - round(ry)) <= 0.15:
+    return abs(rx - 1) <= 0.2 and 2 <= round(ry) <= 4 and abs(ry - round(ry)) <= 0.15
+
+
+def _size_mismatch(nat, w, h):
+    """raw bbox 与素材自然尺寸「宽高比」明显不符（如带外发光/阴影的图层 bbox 被撑大、素材却不含效果）。
+    典型：官职「锦带吴钩」页签 btn_jdwg raw 154x131，素材 158x108（rx=1.03, ry=0.82）→ 纵拉 1.21 倍、顶上溢出。
+    只认宽高比变化（两轴缩放比例差 ≥10%）：等比缩放/微缩（158x108→154x105）不算；竖排多态按钮不算。"""
+    nw, nh = nat
+    if w <= 0 or h <= 0 or nw <= 0 or nh <= 0 or _is_multistate(nat, w, h):
         return False
+    rx, ry = nw / float(w), nh / float(h)
     return abs(rx - ry) / max(rx, ry) >= 0.10
 
 
@@ -2016,6 +2088,8 @@ def pixel_natural_fit(ctx, n, skin, w, h):
     if prev is None or not nat:
         return None
     nw, nh = int(nat[0]), int(nat[1])
+    if _is_multistate((nw, nh), w, h):
+        return None                                        # 竖排两态/多态按钮：整图自然高不是显示尺寸（pixel:true 也一样，如时装页签 btn_wujsz 120x204）
     if not n.get("pixel") and not _size_mismatch((nw, nh), w, h):
         return None
     if nw < 80 or nh < 80:
@@ -2147,16 +2221,20 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                     skin, via = rule["skin"], "alias"
                 elif cands:
                     skin, via = cands[0], "alias"
-        hit, hit_rel, rej = None, None, []
+        hit, hit_rel, rej, bbfit = None, None, [], None
         if not skin and ctx.search is not None:
             hit = ctx.search.lookup(nm0, w, h, nm0[:4] == "btn_")
             rej = list(getattr(ctx.search, "last_rejected", None) or [])
             if hit:
                 hit_rel = ctx.search.rel(hit)
+                bbfit = ctx.search.bbox_fit(hit, w, h)
                 if ctx.copy_found:
                     rel = ctx.import_found(hit)
                     if rel:
                         skin, via = rel, "search"
+        if skin and not bbfit and via not in ("cover",):
+            # 工程 atlas 里已有的切图（含上次 --copy-found 拷进来的）同样按透明留白内容区对齐
+            bbfit = ctx.atlas.bbox_fit(skin, w, h)
         cov = None
         if not skin and ctx.cover_missing:
             cov = ctx.cover_crop(n, w, h)
@@ -2189,6 +2267,12 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                 nm0, w, h, n.get("x", 0), n.get("y", 0), skin))
         if cov:
             bx, by, bw_, bh_ = cov[1], cov[2], cov[3], cov[4]
+        elif bbfit:
+            # 整张素材四周透明留白、内容区才是设计稿节点：整张按自然尺寸摆，内容区左上对齐节点 (x, y)
+            nat = ctx.atlas.natural_size(skin) or ctx.search.size(hit) or (w, h)
+            bx, by, bw_, bh_ = n.get("x", 0) - bbfit[0], n.get("y", 0) - bbfit[1], nat[0], nat[1]
+            stats.setdefault("pxfit", []).append("%s: raw %sx%s@%s,%s -> 整张素材 %sx%s@%s,%s（透明留白 bbox 内容区 %sx%s 对齐节点）" % (
+                nm0, w, h, n.get("x", 0), n.get("y", 0), bw_, bh_, bx, by, bbfit[2], bbfit[3]))
         else:
             bx, by, bw_, bh_ = n.get("x", 0), n.get("y", 0), w, h
         props = {"name": dedup(used, nm0 or "img"),
@@ -2196,7 +2280,7 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                  "width": num(bw_), "height": num(bh_), "skin": skin, "color": "#ffffff"}
         w, h = bw_, bh_
         base = os.path.splitext(os.path.basename(skin))[0]
-        if via != "cover":
+        if via != "cover" and not bbfit:
             fit = pixel_natural_fit(ctx, n, skin, w, h)
             if fit:
                 fx, fy, fw, fh, fhow, fen, fes = fit

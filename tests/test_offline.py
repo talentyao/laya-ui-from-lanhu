@@ -1452,6 +1452,112 @@ class TestToSpecs(unittest.TestCase):
         self.assertFalse(TS._size_mismatch((120, 204), 120, 102))
 
 
+    # ---------------- v1.5.9：时装设计稿暴露的三处 ----------------
+    def test_pixel_multistate_tab_not_natural_fitted(self):
+        # 时装「底部」页签 btn_wujsz：pixel:true 层 raw 120x95@600,1185，切图 120x204 是竖排两态整图（上暗态/下亮态）。
+        # 整图自然高 204 不是显示尺寸——不能被 pixel_natural_fit 拟合成 120x204@600,1076（页签被顶出屏外）。
+        from PIL import Image, ImageDraw
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        os.makedirs(d, exist_ok=True)
+        im = Image.new("RGBA", (120, 204), (35, 45, 75, 255))               # 上半：暗态
+        im.paste(Image.new("RGBA", (120, 102), (120, 150, 230, 255)), (0, 102))  # 下半：亮态
+        ImageDraw.Draw(im).rectangle([0, 100, 119, 103], fill=(255, 255, 255, 255))  # 明暗分界（对位敏感）
+        im.save(os.path.join(d, "btn_wujsz.png"))
+        prev = Image.new("RGB", (720, 1280), (255, 255, 255))
+        prev.paste(im.convert("RGB").crop((0, 102, 120, 204)), (600, 1185))  # 设计稿只露出亮态下半
+        prev.save(os.path.join(self.work, "preview.png"))
+        self._write_raw([{"name": "btn_wujsz", "type": "unknown", "x": 600, "y": 1185, "width": 120, "height": 95,
+                          "visible": True, "pixel": True}])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
+        n = idx["btn_wujsz"]
+        self.assertEqual(n["type"], "Button")
+        p = n["props"]
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"], p["stateNum"]), (600, 1178, 120, 102, 2))
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertNotIn("切图自然尺寸 120x204", dec)                       # 没被当自然尺寸拟合
+        self.assertIn("竖排两态页签", dec)
+        # 纯函数：宽≈节点宽、整图高=节点高×2/3/4 视为竖排多态 → 不算宽高比不符、不拟合
+        import to_specs as TS
+        self.assertTrue(TS._is_multistate((120, 204), 120, 95))
+        self.assertFalse(TS._is_multistate((120, 204), 120, 60))            # 3.4 倍不是整数倍 → 不算多态
+        self.assertFalse(TS._size_mismatch((120, 204), 120, 95))
+        # 反例：非多态的大图仍会拟合（120x204 用到 180x90 上，宽对不上）
+        self.assertTrue(TS._size_mismatch((120, 204), 180, 90))
+
+    def test_atlas_name_with_trailing_space(self):
+        # 切图库/工程 atlas 文件名里多打了空格：atlas/mountsecret/img_zqmj_kpxz .png（194x278，卡牌外发光框），
+        # 设计稿图层名也带尾空格 "img_zqmj_kpxz " → 规整名(去尾空格)索引命中，skin 保留真实文件名
+        from PIL import Image
+        d = os.path.join(self.proj, "assets", "atlas", "mountsecret")
+        os.makedirs(d, exist_ok=True)
+        Image.new("RGBA", (194, 278), (250, 200, 80, 255)).save(os.path.join(d, "img_zqmj_kpxz .png"))
+        self._write_raw([{"name": "img_zqmj_kpxz ", "type": "unknown", "x": 162, "y": 833, "width": 194, "height": 384,
+                          "visible": True, "pixel": True}])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        p = kids[0]["props"]
+        self.assertEqual(p["skin"], "atlas/mountsecret/img_zqmj_kpxz .png")
+        import to_specs as TS
+        # 无 preview 时不做摆法拟合，保持 raw bbox（194x384，设计稿拉伸后的发光框范围）
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (162, 833, 194, 384))
+        # SearchIndex 同样按去空格键建索引
+        ix1 = TS.Atlas(os.path.join(self.proj, "assets"))
+        self.assertEqual(ix1.lookup("img_zqmj_kpxz")[0], "atlas/mountsecret/img_zqmj_kpxz .png")
+
+    def test_transparent_padding_asset_bbox_fit(self):
+        # 卡牌名字底 img_wjsz_szkpmzd.png：整张 162x245，只有底部 160x60 有像素（上面全透明）；设计稿图层是裁出来的 160x60@179,1087。
+        # 素材库同名图先被尺寸守卫 bbox_fit 放行；摆法 = 整张按自然尺寸放，内容区左上对齐节点 → 162x245@178,906。
+        from PIL import Image
+        art = os.path.join(self.tmp, "ui_lib")
+        os.makedirs(os.path.join(art, "切片库"))
+        im = Image.new("RGBA", (162, 245), (0, 0, 0, 0))
+        im.paste(Image.new("RGBA", (160, 60), (255, 255, 255, 255)), (1, 181))
+        src = os.path.join(art, "切片库", "img_wjsz_szkpmzd.png")
+        im.save(src)
+        self._write_raw([{"name": "img_wjsz_szkpmzd", "type": "unknown", "x": 179, "y": 1087, "width": 160, "height": 60,
+                          "visible": True}])
+        r = self._run("--asset-search", art, "--found-dir", "atlas/Demo4", "--copy-found")
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
+        p = idx["img_wjsz_szkpmzd"]["props"]
+        self.assertEqual(p["skin"], "atlas/Demo4/img_wjsz_szkpmzd.png")
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (178, 906, 162, 245))
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("整张素材 162x245@178,906", dec)
+        # 纯函数/守卫：
+        import to_specs as TS
+        ix = TS.SearchIndex([art])
+        self.assertTrue(ix.fits(src, 160, 60))                               # 内容区 160x60 对得上 → 放行
+        self.assertFalse(ix.fits(src, 160, 30))                              # 内容区高度差 2 倍 → 仍拒绝
+        self.assertEqual(ix.bbox_fit(src, 160, 60), (1, 181, 160, 60))
+        self.assertIsNone(ix.bbox_fit(src, 160, 30))
+        # 没有透明留白的普通不透明图不触发（不然会抢掉九宫格拉伸）
+        solid = os.path.join(art, "切片库", "img_solid.png")
+        Image.new("RGBA", (200, 100), (9, 9, 9, 255)).save(solid)
+        self.assertIsNone(ix.bbox_fit(solid, 180, 90))
+        # 有留白但与节点宽高比一致（都在 ±10% 内）也不触发：照旧拉伸到节点框
+        pad = os.path.join(art, "切片库", "img_pad.png")
+        im2 = Image.new("RGBA", (164, 245), (0, 0, 0, 0))
+        im2.paste(Image.new("RGBA", (154, 234), (1, 2, 3, 255)), (5, 5))
+        im2.save(pad)
+        self.assertIsNone(ix.bbox_fit(pad, 154, 234))
+        # 幂等：已拷进工程 atlas 后再跑（atlas 命中路径）同样按内容区对齐
+        self._write_raw([{"name": "img_wjsz_szkpmzd", "type": "unknown", "x": 179, "y": 1087, "width": 160, "height": 60,
+                          "visible": True}])
+        r2 = self._run()
+        self.assertEqual(r2.returncode, 0, r2.stdout.decode("utf-8", "replace"))
+        idx2 = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
+        p2 = idx2["img_wjsz_szkpmzd"]["props"]
+        self.assertEqual((p2["x"], p2["y"], p2["width"], p2["height"]), (178, 906, 162, 245))
+
+
 class TestConfig(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="laya_skill_cfg_")
