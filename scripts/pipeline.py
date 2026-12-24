@@ -147,6 +147,8 @@ def main():
     specs = os.path.join(work, "specs.json")
     run("build_lh.py", ["--specs", specs, "--out-dir", P["assets_rel"], "--project", project])
     run("render_check.py", ["--specs", specs, "--out-dir", P["assets_rel"], "--project", project])
+    # v1.6.9：List 区域校验——每个 List 模拟「只放 1 个 item / N 项静态铺开」并扫非联动叠加层（脚本出事实，判定交模型）
+    run("list_check.py", ["--specs", specs, "--out-dir", P["assets_rel"], "--project", project])
     dev = str(os.environ.get("LAYA_UI_DEV") or "").strip().lower() in ("1", "true", "yes", "on")
     if dev:
         print("\n[dev 模式] LAYA_UI_DEV=1：出完后展开逐屏复核——看 check_sheet/check_NN_side、specs.decisions.md、specs.missing.md，"
@@ -158,6 +160,7 @@ def main():
     print("specs    : %s" % specs)
     print("缺图清单 : %s" % (os.path.splitext(specs)[0] + ".missing.md"))
     print("渲染对比 : %s" % os.path.join(work, "check_sheet.png"))
+    print("List 校验: %s" % os.path.join(work, "list_check.md"))
 
 
 if __name__ == "__main__":

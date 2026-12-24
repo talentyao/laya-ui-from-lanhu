@@ -1606,6 +1606,102 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual((item["props"]["name"], item["props"]["width"], item["props"]["height"]), ("itemRender", 576, 85))
 
 
+    def test_row_scoped_badges_absorbed_into_item(self):
+        # 嵌套行（外层 组 253 + 内层 组 284）合并成 1 个滚动 List 后，整层落在某行 bbox 内的根层小层
+        # （名次徽章 img_phb_mq01/mq02、名次数字 4）是「行内动态内容」→ 吸进该行成为 item 的一部分（v1.6.9）
+        self._atlas_img("img_jbxt_klsdi.png", (594, 116))
+        self._atlas_img("img_zjm_txk.png", (94, 94))
+        self._atlas_img("img_phb_mq01.png", (78, 75))
+        self._atlas_img("img_phb_mq02.png", (68, 65))
+        nodes = [
+            {"name": "img_phb_mq01缩放70%", "type": "unknown", "x": 83, "y": 315, "width": 78, "height": 75, "visible": True},
+            {"name": "img_phb_mq02缩放80%", "type": "unknown", "x": 88, "y": 444, "width": 68, "height": 65, "visible": True},
+            {"name": "4", "type": "text", "x": 112, "y": 585, "width": 20, "height": 26, "visible": True,
+             "textStyle": {"text": "4", "size": 26, "color": "#333333"}},
+        ]
+        for i, y in enumerate((296, 418, 540)):
+            sfx = "" if i == 0 else (" 拷贝" if i == 1 else " 拷贝 2")
+            # Sketch 导出的行两层都是绝对坐标的顶层兄弟 container（外层行底 组 253 + 内层信息 组 284）
+            nodes.append({"name": "组 253" + sfx, "type": "container", "x": 61, "y": y, "width": 594, "height": 116,
+                          "visible": True, "children": [
+                              {"name": "img_jbxt_klsdi" + ("" if i == 0 else sfx), "type": "unknown", "x": 61, "y": y,
+                               "width": 594, "height": 116, "visible": True}]})
+            nodes.append({"name": "组 284" + sfx, "type": "container", "x": 203, "y": y + 11, "width": 411, "height": 94,
+                          "visible": True, "children": [
+                              {"name": "img_zjm_txk" + ("" if i == 0 else sfx), "type": "unknown", "x": 203, "y": y + 11,
+                               "width": 94, "height": 94, "visible": True},
+                              {"name": "898985", "type": "text", "x": 534, "y": y + 37, "width": 80, "height": 18,
+                               "visible": True, "textStyle": {"text": "898985", "size": 18, "color": "#ff6600"}}]})
+        self._write_raw(nodes)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertIn("行内动态层吸进 item", out)
+        specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
+        tree = specs[0]["tree"]
+        lists = [c for c in tree["children"] if c["type"] == "List"]
+        self.assertEqual(len(lists), 1, out)
+        self.assertEqual(lists[0]["props"]["repeatY"], 3)
+        item = lists[0]["children"][0]
+        names = []
+
+        def _acc(n):
+            names.append((n.get("props") or {}).get("name"))
+            for c in n.get("children") or []:
+                _acc(c)
+        _acc(item)
+        self.assertIn("img_phb_mq01", names)                    # 首行徽章成为模板里的行内动态槽位
+        flat = []
+
+        def walk(n):
+            flat.append((n.get("props") or {}).get("name"))
+            for c in n.get("children") or []:
+                walk(c)
+        for c in tree["children"]:
+            walk(c)
+        self.assertNotIn("img_phb_mq02", flat)                  # 其它行徽章是同槽位数据变体，不留在根层
+        self.assertNotIn("txt_4", flat)                         # 行内名次数字也不留在根层（不随 List 滚动=露馅）
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("List 区域（1）", dec)
+        self.assertIn("行内动态层吸进 item", dec)
+
+    def test_list_check_unlinked_overlay_and_sim(self):
+        # list_check：模拟 1 个 / N 个静态 item 的输入采集 + 「画在 List 之上且压在区域里」的嫌疑层扫描
+        sys.path.insert(0, SCRIPTS)
+        import list_check as LC
+        lh = {"_$child": [{"_$type": "Box", "name": "Root", "x": 0, "y": 0, "width": 720, "height": 1280, "_$child": [
+            {"_$type": "Image", "name": "bg", "x": 0, "y": 0, "width": 720, "height": 1280},
+            {"_$type": "List", "name": "rowList", "x": 61, "y": 296, "width": 594, "height": 300,
+             "repeatX": 1, "repeatY": 1, "spaceX": 0, "spaceY": 6, "_$child": [
+                 {"_$type": "Box", "name": "itemRender", "x": 0, "y": 0, "width": 594, "height": 94}]}]}]}
+        ls = LC.collect_lists(lh)
+        self.assertEqual(len(ls), 1)
+        self.assertEqual((ls[0]["name"], ls[0]["x"], ls[0]["y"], ls[0]["rx"], ls[0]["ry"], ls[0]["iw"], ls[0]["ih"]),
+                         ("rowList", 61, 296, 1, 1, 594, 94))
+        old = lh["_$child"][0]["_$child"][1]
+        old["repeatY"] = 3
+        node = LC._find_list_node(lh, "rowList")
+        self.assertIs(node, old)
+        lst = {"type": "List", "props": {"name": "rowList", "x": 61, "y": 296, "width": 594, "height": 300,
+                                         "repeatX": 1, "repeatY": 3, "spaceX": 0, "spaceY": 6},
+               "children": [{"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0, "width": 594, "height": 94}}]}
+        ghost = {"type": "Image", "props": {"name": "img_mq02", "x": 80, "y": 430, "width": 50, "height": 50, "skin": "x"}}
+        bg = {"type": "Image", "props": {"name": "bg", "x": 0, "y": 0, "width": 720, "height": 1280, "skin": "x"}}
+        root = lambda kids: {"type": "Box", "props": {"name": "Root", "x": 0, "y": 0, "width": 720, "height": 1280}, "children": kids}
+        # 徽章画在 List 之后（上层）且落在区域内 → 嫌疑「不联动」
+        above, below = LC.scan_unlinked(root([bg, lst, ghost]), "rowList")
+        self.assertEqual([a["name"] for a in above], ["img_mq02"])
+        self.assertEqual(below, 1)
+        # 只是背景画在 List 之前（下层）→ 不算嫌疑
+        above2, below2 = LC.scan_unlinked(root([bg, ghost, lst]), "rowList")
+        self.assertEqual(above2, [])
+        self.assertEqual(below2, 2)
+        # 区域外（未与 List 矩形相交）→ 不算
+        far = {"type": "Image", "props": {"name": "img_far", "x": 80, "y": 1100, "width": 50, "height": 50, "skin": "x"}}
+        above3, _ = LC.scan_unlinked(root([bg, lst, far]), "rowList")
+        self.assertEqual(above3, [])
+
+
 class TestConfig(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="laya_skill_cfg_")

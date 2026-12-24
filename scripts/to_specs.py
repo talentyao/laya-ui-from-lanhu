@@ -6,7 +6,9 @@
      容器 Box 的尺寸/原点取「子节点递归 bbox」; 子节点坐标相对父
   2) 类型: text -> Label; container -> Box; image/unknown/shape -> 用清理后的名字查 atlas, 命中 -> Image, 否则记入缺失清单
   3) 顺序: Sketch 从上到下 -> Laya 从底到顶, children = raw 逆序
-  4) 重复容器组 (兄弟 container 去数字后同名 >=2 且规则排列) -> List + itemRender(首行首列作模板)
+  4) 重复容器组 (兄弟 container 去数字后同名 >=2 且规则排列) -> List + itemRender(首行首列作模板)；
+     嵌套同行（外层行 container 里还套着内层行 container）合并成一行一个 item；整层落在合并行 bbox 内的
+     根层小层（名次徽章/名次数字/角标等行内动态内容）吸进该行 children（v1.6.9，运行时按行数据换图/文字）
   5) 命名: 清掉 " 拷贝 N" / "*NN%" / 多余空格; Label 名 = "txt_"+去空白文本; 同层重名 _2,_3
   6) 文本: fontSize = round(raw size), color 小写; align=center / valign=middle / fitContent=yes
   7) 切图名模糊归一化: img_mp_huang1 -> img_mp_huang, img_mp_lan缩放80 -> img_mp_lan,
@@ -1340,6 +1342,31 @@ def merge_contained_stacks(nodes):
     return out, removed
 
 
+def absorb_inside_rows(nodes):
+    """合并行（带 _merge_key 的 container）之外、整层落在某行 bbox 内的根层小层（名次徽章/数字/角标）
+    → 吸进该行 children 最前（raw 上层在前），成为 item 的一部分（运行时按该行数据换图/文字）。"""
+    rows = [n for n in nodes if n.get("_merge_key") is not None and n.get("type") == "container"]
+    if not rows:
+        return nodes, set()
+    removed = set()
+    for n in nodes:
+        if n.get("_merge_key") is not None or n.get("type") == "container":
+            continue
+        en = extent(n)
+        if en[2] - en[0] <= 0 or en[3] - en[1] <= 0 or (en[2] - en[0]) * (en[3] - en[1]) > 0.25 * 720 * 1280:
+            continue                                     # 整屏底图/大浮层不吸
+        for r in rows:
+            er = extent(r)
+            if en[0] >= er[0] - 2 and en[1] >= er[1] - 2 and en[2] <= er[2] + 2 and en[3] <= er[3] + 2:
+                r["children"] = [n] + list(r.get("children") or [])
+                r.setdefault("_absorbed", []).append(str(n.get("name")))   # 记账：行内动态层（模板只留首行那份，其余行是同槽位变体）
+                removed.add(id(n))
+                break
+    if not removed:
+        return nodes, set()
+    return [n for n in nodes if id(n) not in removed], removed
+
+
 def find_flat_rows(nodes, exclude_ids=None):
     """识别「平铺散层」构成的等距列表：设计稿常把每行压成一张 550x153 位图（组 1 拷贝 9~12），
     而按钮/次数/价格等是同层散落的小图层，没有包在每行 container 里。find_groups 只认 container，
@@ -2007,6 +2034,9 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     ctx.prefab_absorbed = set(by_abs)   # 已被 prefab 吸收的层不再作为 Button.label 候选
     rest = [n for n in nodes if id(n) not in by_abs]
     rest, merged_removed = merge_contained_stacks(rest)
+    rest, absorbed_rows = absorb_inside_rows(rest)
+    if absorbed_rows:
+        merged_removed = set(merged_removed) | absorbed_rows   # 被吸进行 item 的根层小层不再单独出节点
     # 合并后的行节点是新对象：主循环遍历用合并后的替换（被并掉的内层容器不再单独出节点）
     _nmap = {n.get("_merge_key"): n for n in rest if n.get("_merge_key") is not None}
     it_nodes = []
@@ -2170,6 +2200,18 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
              "repeatX": rx, "repeatY": ry, "spaceX": num(sx), "spaceY": num(sy), "scrollType": 2,
              "_comp": ITEM_LIST_COMP}
     stats["lists"].append("%s %s r%dx%d %dx%d" % (nm, g["base"] or "(num)", rx, ry, num(W), num(totalH)))
+    hit_abs = []
+    for r0 in rows:
+        for it in r0.get("items") or []:
+            hit_abs += [str(x) for x in (it.get("_absorbed") or [])]
+    if hit_abs:
+        seen_a, uni_a = set(), []
+        for x in hit_abs:
+            if x not in seen_a:
+                seen_a.add(x)
+                uni_a.append(x)
+        stats.setdefault("list_notes", []).append("%s 行内动态层吸进 item（模板只留首行那份，其余行=同槽位数据变体）: %s" % (
+            nm, "、".join(uni_a)))
     return {"type": "List", "props": props, "children": [item]}
 
 
@@ -2720,7 +2762,8 @@ def main():
         unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
-        decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or [], stats.get("pxfit") or [], stats.get("coverlog") or []))
+        decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or [], stats.get("pxfit") or [], stats.get("coverlog") or [],
+                     stats.get("lists") or [], stats.get("list_notes") or []))
         for k in ("image", "label", "box", "list", "button", "prefab", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
             total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors", "prefab") else stats[k]
         total["skip"] += len(stats["skip"])
@@ -2737,6 +2780,8 @@ def main():
             missing.append(s2)
         if stats.get("outside"):
             print("    (丢弃画板外残留编组 %d 个: %s)" % (len(stats["outside"]), "、".join(stats["outside"])[:60]))
+        for ln in (stats.get("list_notes") or []):
+            print("    List 记账: %s" % ln)
         print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%2d  %s" % (
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
             stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["alias"]), len(stats["colors"]),
@@ -2748,7 +2793,7 @@ def main():
     dl = ["# 自动装配决策记录（供模型复核，可推翻）", "",
           "> 脚本只负责按项目事实/几何特征给出**默认装配**并如实记账；判断类的东西（红点、选中态、整图页签、占位文本）都在下表里列明依据。",
           "> 复核方式：看 `check_sheet.png` / `check_1..N_side.png`；要改就直接改 `specs.json`（它就是 build_lh 的输入）后重跑 `build_lh.py` + `render_check.py`。", ""]
-    for fn, ds, gs, pxs, cvs in decs:
+    for fn, ds, gs, pxs, cvs, lsts, lnotes in decs:
         dl += ["## %s" % fn, ""]
         pf = [d for d in ds if d["kind"] == "prefab"]
         bt = [d for d in ds if d["kind"] == "button"]
@@ -2767,6 +2812,11 @@ def main():
             dl.append("")
         if not pf and not bt:
             dl += ["（无自动装配决策）", ""]
+        if lsts:
+            dl += ["**List 区域（%d）**（`list_check.py` 会逐 List 做「只放 1 个 item / N 项静态铺开」模拟图：`list_NN_<name>.png` + `list_check.md`，由模型复核区域是否该成 List、item 是否收全）" % len(lsts), ""]
+            dl += ["- %s" % x for x in lsts]
+            dl += ["- %s" % x for x in lnotes]
+            dl += [""]
         if gs:
             dl += ["**自动分组（%d）**（视觉上在一起的兄弟层收进 Box；可改 `specs.json` 或 `regroup.py` 重分组）" % len(gs), ""]
             dl += ["- %s" % g for g in gs]

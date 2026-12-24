@@ -13,14 +13,15 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.8：没有跳过开关，但大模型必须参与）
+## 完整流程（v1.6.9：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
-**v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
+**v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
-**大模型必须参与（v1.6.8 重申，本 skill 不是纯脚本）**：脚本只做确定性事实（拉稿/解析/查图/几何/九宫格/落盘/渲染）；**结构语义判断必须由模型做**。每单跑完 `pipeline.py` 后、汇报前，模型至少做这三件（限时，不回到逐像素长尾）：
+**大模型必须参与（v1.6.9 重申，本 skill 不是纯脚本）**：脚本只做确定性事实（拉稿/解析/查图/几何/九宫格/落盘/渲染）；**结构语义判断必须由模型做**。每单跑完 `pipeline.py` 后、汇报前，模型至少做这四件（限时，不回到逐像素长尾）：
 1. 读 `specs.decisions.md` 与 `regroup.py outline` 的大纲，对着各屏 `check_NN_side.png` 扫一遍**结构**问题：该成 List 的散排/嵌套没成（如 View01 两卡两表叠套）、List 不该成的（多层叠加）、公共 prefab/图标行选型、层级/命名；
 2. 程序识别不了的（异形 item、嵌套 List 区域重叠、item 互为包含）**由模型判断并动手**：写 `regroup.py` 计划（rename/group/ungroup/to_list）`apply` 回 `specs.json`，或直接改 `specs.json` 后 `build_lh.py` + `render_check.py` 重建（脚本规则认不出不是理由，模型兜底）；
-3. 规则缺口回写脚本/单测（如 v1.6.8 的叠套同行合并），下次自动识别。
+3. **List 区域必须逐区校验**（v1.6.9）：读 `list_check.md` 并打开每张 `list_NN_<listName>.png`（三栏：设计稿同区域 / 模拟只放 1 个 item / 模拟 N 项静态铺开）——「只放 1 个 item」那栏 List 矩形内若还残留设计稿内容（名次徽章 2/3、名次数字 4/5 这类根层小层），就是**不随 List 联动的静态内容**，运行时滚动/换数据必露馅，必须处理（吸进 item、或整块重组为一个 List）；对 `list_check.md` 列出的嫌疑层逐个判：散落图标/文字=不联动要修；整块固定底栏压住滚动区（如 View01「未上榜」自排名栏）、选中高亮框（`img_com_djxz`）=可接受的固定层，在汇报里写明即可；同时反向看**该成 List 的网格/行没成**（如 4×2 增益格被拆成几个静态格）。判定结论写进汇报，必要时直接改 `specs.json` 重建；
+4. 规则缺口回写脚本/单测（如 v1.6.8 的叠套同行合并、v1.6.9 的行内动态层吸进 item），下次自动识别。
 > 「出完就收工」= 不做像素级逐屏手改/全量回归，**不等于跳过模型结构复核**。
 
 **出完就收工（实际使用默认，最重要，别拖时间）**：`pipeline.py` 跑完（脚本已自动产出 `check_sheet.png` / `check_NN_side.png` / `specs.missing.md` / `specs.decisions.md` / 校验数字）→ **必须把对比图展示给人**（`present_files`：`check_sheet.png` + 各屏 `check_NN_side.png`，方便主人一眼定位问题；这是汇报的一部分，不可省）→ **然后直接汇报结果即结束**。**不要**自动进入逐屏放大（裁剪/拼图/算像素差）、逐图层对位分析、为几像素偏差手改 `specs.json` 再重编重渲染、全量引用复核、跑全套单测/发版之类的收尾长尾——这些正是出完 `.lh` 后耗时最大的部分，实际使用中不需要。只有 ① `INVALID` / `placeholder>0` / `label_overflow>0`，或 ② 画面明显结构错（缺整块、按钮飞出屏、黑屏）才排查；排查也只看对应屏，不逐屏做。
@@ -153,8 +154,13 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
   3. **List 区域严禁有多层叠加**：候选 List 矩形内压着不属于该组的兄弟层（如两星卡之间的箭头）→ 滚动不会联动，**拒绝成 List**（`拒绝成 List(区域叠加)`），退回普通 Box；
   4. **item 高度可以不一致**：判据 = item 主图是不是同一张（整宽底图同名）+ 连续排布（同宽同左、不重叠、间隔一致 0..24px）→ 变高纵向 List（`find_vstack_groups`/`make_vlist`，模板取首项，`spaceY`=间隔，控制台 `变高[85,137,…]`）；
   4b. **同一行多层叠套 → 合成一个 item（v1.6.8）**：外层行容器（行底+排名）里套着内层容器（头像/名字/积分），两组容器行数相同、行距一致（行高可不同）、内层每行整个落在该行外层 bbox 内 → 合并成「一行一个 container」再成一个 List（`merge_contained_stacks`，raw 上层在前：内层 children 放前 + 外层 children）；禁止出两个区域重叠、item 互为包含的 List（View01 原 rowList+rowList_2 → 现单 `rowList img_jbxt_klsdi r1x5 594x604 spaceY=6`）。
+  4c. **行内动态内容必须吸进 item（v1.6.9）**：整层落在合并行 bbox 内的根层小层（名次徽章 `img_phb_mq01/02/03缩放*`、名次数字 `4`/`5`、角标，面积 ≤ 1/4 画布）是「按行数据变化」的 item 内容，不是独立静态层 → `absorb_inside_rows` 插进该行 children 最前（raw 上层在前），不再作为根层出节点；模板只留首行那份（其余行是同槽位数据变体，记在 `specs.decisions.md` 的 List 区域一节：`行内动态层吸进 item`）。留在根层 = 静态图看着对、一滚动/换数据就露馅（View01 只剩 1 项时下面还漂着徽章 2/3 和数字 4）。
   5. **itemRender 必须单独抽成独立 `.lh`**（工程惯例：`<View基名>Item.lh` 与 view 同目录，`List.itemTemplate = {_$ref: item 实例, _$tmpl: "itemRender"}`，View 里 List 的孩子是 item prefab 实例而不是内联 Box）——`build_lh.py` 自动把 specs 里的内联 Box itemRender 先建成独立 item `.lh`、读 `.meta` uuid 再实例化到 List 里；
   6. 做成 List 的区域是**动态部分，不要求 MAE 下降/与设计稿逐像素一致**（render_check 静态按模板重复仅为近似）；**非动态部分仍必须与设计稿一致**。
+- **List 区域校验（v1.6.9，`list_check.py`，pipeline 必跑）**：不模拟运行时滚动，做两件确定性检查，判定交模型/人——
+  1. **静态模拟 1 个 / N 个 item**：对每个 List 用离线渲染出三栏并排图 `list_NN_<listName>.png`（左=设计稿同区域、中=把该 List 的 `repeatX/Y` 改成 1×1 只放 1 个 item、右=按设计稿数量静态铺开）。判读：中间那栏 List 矩形内除第 1 项外若还有东西（残留的徽章/数字/图标/文字），说明设计稿把 item 内容留在 List 外面了 → 不联动内容，必须吸进 item 或重新划分 List 区域；右栏看 item 模板是否覆盖整行/整格。
+  2. **非联动叠加层扫描**：在 `specs.json` 里找「画在 List 之上（z 更高）、矩形与 List 区域相交 >24px²、又不属于该 List」的绘制节点 → 列入 `list_check.md` 的「嫌疑层」（含 rect 与覆盖率）。层画在 List 之下属背景（正常）；画在上面才是可疑。嫌疑层分两类：整块固定底栏/选中高亮框压住滚动区 = 设计稿有意（可接受，汇报写明，如 View01 `img_phb_kls` 未上榜栏、View03 `img_com_djxz` 选中框）；散落的小图标/文本 = 不联动内容，要修。
+  - 实测沉淀：View01 三个名次徽章吸进 item 后「只放 1 项」模拟只剩首行徽章 ✔；View03 脚本原把中列 2 格串成纵向 `rowList` 是误判，模型复核后重组为 `buffGridList`（4 列×2 行，6 项数据，选中框 `img_com_djxz` 单独叠第 1 格）✔；View04/05 优先级 5 行（下拉展开浮层盖住第 3~5 行）、View06 BUFF 4×2 格 = 该成 List 但脚本未成，记入复核结论待下一轮规则。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、Box/List 宽高重算、半像素取整、根加边距——`build_lh.py` 按 spec 逐节点写回（幂等），prefab 实例走 `instantiatePrefab` 并写回 `_$child` overrides、`_$comp` 脚本、Button `selected`；清残留临时 `Root*`。
 
 ## 验收与汇报（每次生成完必须给）

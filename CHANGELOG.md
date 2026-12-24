@@ -2,6 +2,22 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.9] - 2026-12-24
+
+List 区域校验：静态模拟 1 个 / N 个 item + 非联动层扫描；行内动态内容吸进 item。
+
+### Added
+
+- `to_specs.py`：`absorb_inside_rows()`——合并行（带 `_merge_key` 的 container）之外、整层落在某行 bbox（±2px）内的根层非容器小层（面积 ≤ 1/4 画布；名次徽章 `img_phb_mq01/02/03缩放*`、名次数字 `4`/`5` 等）是**行内动态内容**，插进该行 `children` 最前成为 item 的一部分，不再留在根层当静态层（模板只留首行那份，其余行是同槽位数据变体）。留在根层的旧行为：静态图像素对得上，但只放 1 项/滚动/换数据时徽章 2/3、数字 4 漂在原位露馅。`specs.decisions.md` 新增「List 区域（n）」一节 + `行内动态层吸进 item: …` 记账。
+- `scripts/list_check.py`（pipeline 在 `render_check` 之后必跑）：对每个 List 离线渲染三栏并排图 `list_NN_<listName>.png`（设计稿同区域 / 把 `repeatX,Y` 改 1×1 只放 1 个 item / 按设计稿数量静态铺开）+ 几何扫描「画在 List 之上（z 更高）、与 List 矩形相交 >24px²、又不属于该 List」的非联动叠加层 → `list_check.md` 逐 List 一行（区域/排布/item 尺寸/嫌疑层 rect 与覆盖率/结论）。层在 List 之下属背景正常；叠在上面才可疑（固定底栏、选中高亮框可接受，散落图标文字必须修）。`--strict` 有嫌疑时 exit 5，默认只报告。
+- `pipeline.py`：接入 `list_check.py`，产物多打印 `List 校验: <work>/list_check.md`。
+- 单测 64 例（新增 `test_row_scoped_badges_absorbed_into_item`、`test_list_check_unlinked_overlay_and_sim`）。
+
+### Changed
+
+- `SKILL.md`：模型必做增至四条——第 3 条「List 区域必须逐区校验」（读 `list_check.md` + 三栏模拟图判不联动残留，判嫌疑层两类，反向查该成未成的网格/行）；List 规则新增 4c「行内动态内容必须吸进 item」与「List 区域校验（v1.6.9）」说明。
+- 实测 breakThroughAI（清空 `pages/breakThroughAI` 后完整重跑）：10 个 `.lh` 全 VALID；View01 `rowList r1x5 594x604` 模板含 `img_phb_mq01`（徽章 02/03、数字 4 不再留在根层），单 item 模拟无残留；模型复核发现 View03 原「中列 2 格纵向 List」是误判 → 重组为 `buffGridList`（4×2，item 107×132，spaceX=33 spaceY=18，选中框 `img_com_djxz` 单独叠第 1 格，`txt_3000` 提出），`View03Item.lh` 7 节点 VALID；遗留嫌疑层：View01 `img_phb_kls`+`txt`（未上榜固定栏）、View03 `img_com_djxz`（选中框）均为可接受固定层；View04/05 优先级 5 行、View06 BUFF 4×2 格 = 该成未成，记入复核结论待规则化。
+
 ## [1.6.8] - 2026-12-24
 
 嵌套同行合并且重申「大模型必须参与流程」：
