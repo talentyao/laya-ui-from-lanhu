@@ -10,25 +10,66 @@
   {
    "id": "top_bar_home",
    "prefab": "pages/home/HomeHeadResourceView.lh",
-   "detect": [{"name": "顶部", "w": 693, "h": 124}],
-   "absorb": ["顶部"],
-   "place": {"x": 0, "y": 0},
+   "detect": [
+    {
+     "name": "顶部",
+     "w": 693,
+     "h": 124
+    }
+   ],
+   "absorb": [
+    "顶部"
+   ],
+   "place": {
+    "x": 0,
+    "y": 0
+   },
    "why": "顶部资源条：工程 MailView/RankView/DailySignView 等 127 处挂 HomeHeadResourceView（放 0,0）；设计稿里是 693x124 的整条截图"
   },
   {
    "id": "top_bar_flat",
    "prefab": "pages/common/CommonTopResItem.lh",
-   "detect": [{"name": "元宝资源", "h": 43}, {"name": "铜钱资源", "h": 45}],
-   "absorb": ["元宝资源", "铜钱资源", "微信关闭"],
-   "place": {"from": "元宝资源", "dx": 1, "dy": 3},
+   "detect": [
+    {
+     "name": "元宝资源",
+     "h": 43
+    },
+    {
+     "name": "铜钱资源",
+     "h": 45
+    }
+   ],
+   "absorb": [
+    "元宝资源",
+    "铜钱资源",
+    "微信关闭"
+   ],
+   "place": {
+    "from": "元宝资源",
+    "dx": 1,
+    "dy": 3
+   },
    "why": "限时活动类稿把顶部资源条拆成 元宝资源/铜钱资源/微信关闭 三个顶层散件；工程 LimitGiftView 放的是 CommonTopResItem（x=176,y=26 正好覆盖两者），微信关闭 是运行时胶囊不生成"
   },
   {
    "id": "common_dialog",
    "prefab": "pages/common/CommonDialogView.lh",
-   "detect": [{"skin": "img_com_ejtk", "w": 668, "tol": 4}],
-   "absorb": ["img_com_ejtk", "img_com_djkbqygb"],
-   "place": {"from": "img_com_ejtk", "dx": 0, "dy": 0},
+   "detect": [
+    {
+     "skin": "img_com_ejtk",
+     "w": 668,
+     "tol": 4
+    }
+   ],
+   "absorb": [
+    "img_com_ejtk",
+    "img_com_djkbqygb"
+   ],
+   "place": {
+    "from": "img_com_ejtk",
+    "dx": 0,
+    "dy": 0
+   },
    "size_from_detect": true,
    "fill_text": true,
    "override_bg": true,
@@ -43,7 +84,12 @@
    "head_target": "headImg",
    "frame_name_re": "^(img_zjm_txk\\d*|img_mp_(lan|huang|bai|zi|cheng|hong)|img_mpfj_mpptm)$",
    "head_name_re": "^(img_wj_head\\d*|head_|img_head|角色头像|头像)",
-   "hide": ["quaImg", "frameImg", "lvBgImg", "vipBgImg"],
+   "hide": [
+    "quaImg",
+    "frameImg",
+    "lvBgImg",
+    "vipBgImg"
+   ],
    "why": "头像框(img_mp_*/img_zjm_txk*)+框内头像(img_wj_head*/head_*)：工程 95 处用 CommonHeadItem；静态预览用 overrides 把设计稿框/头像贴图填进 img_zjm_txk2/headImg 并隐藏 prefab 自带的等级/VIP/默认框"
   }
  ],
@@ -83,7 +129,15 @@
   "h": 102,
   "tol": 4,
   "list_name": "listAward",
-  "why": "道具/奖励格：工程 281 处用 IconItem（102×102 空壳，运行时按 itemId 填图标与数量），奖励列表惯例 List 名 listAward、repeatX=个数、spaceX=列距-102、itemRender=IconItem 预制体实例（IconTweenItem 是同一格子的入场动画变体，只有 13 处）"
+  "why": "道具/奖励格：工程 281 处用 IconItem（102×102 空壳，运行时按 itemId 填图标与数量），奖励列表惯例 List 名 listAward、repeatX=个数、spaceX=列距-102、itemRender=IconItem 预制体实例（IconTweenItem 是同一格子的入场动画变体，只有 13 处）",
+  "name": "IconItem",
+  "frame": "img_mp_huang",
+  "count_re": "^\\d+(\\.\\d+)?[万亿]?$",
+  "pos": [
+   0.6,
+   0.6
+  ],
+  "why_semantic": "独立单格（不在 List 里）：img_mp_huang 底框 + 右下角纯数量文本（恰好这两层，≈102×102）→ 直接用 IconItem 实例（x/y=格子左上、不写宽高）；框里还有具体道具图/概率百分比等第三层的（概率公示 item=框+imgIcon+25%）不算，只有框没数量的（时装自选格）不算"
  },
  "list_items": [
   {

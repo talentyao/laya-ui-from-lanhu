@@ -919,6 +919,170 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual((item["type"], item["prefab"], item["props"]["name"]), ("Prefab", ui, "IconItem"))
         self.assertIn("prefab=1", out)
 
+    def test_icon_cell_semantic_to_icon_item_prefab(self):
+        # v1.6.19：独立单格「img_mp_huang 底框 + 右下角纯数字数量文本」恰好两层 → 直接换 public IconItem 实例（不必在 List 里）；
+        # 反例：框 + 具体道具图 + 概率% (概率公示 item) 不算；只有底框没数量的（时装自选格）不算
+        ui = "b81c5e01-2222-4222-8222-222222222222"
+        self._mk_lh("pages/common/IconItem.lh", ui, {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Box",
+                                                     "width": 102, "height": 102, "_$child": []})
+        self._atlas_img("img_mp_huang.png", (102, 103))
+        self._atlas_img("i120441.png", (76, 92))
+        nodes = [
+            # ① 命中：框 + 右下角 99（等价 恭喜获得 rewardBox）
+            {"name": "道具", "type": "container", "x": 309, "y": 589, "width": 102, "height": 103, "visible": True, "children": [
+                {"name": "img_mp_huang", "type": "unknown", "x": 309, "y": 589, "width": 102, "height": 103, "visible": True},
+                {"name": "99", "type": "text", "x": 381, "y": 668, "width": 23, "height": 15, "visible": True,
+                 "textStyle": {"text": "99", "size": 20, "color": "#ffffff"}}]},
+            # ② 反例：框 + 道具图 + 概率 "25%"（等价概率公示 item）→ 不换
+            {"name": "道具01", "type": "container", "x": 120, "y": 300, "width": 102, "height": 103, "visible": True, "children": [
+                {"name": "img_mp_huang", "type": "unknown", "x": 120, "y": 300, "width": 102, "height": 103, "visible": True},
+                {"name": "i120441", "type": "unknown", "x": 126, "y": 304, "width": 76, "height": 92, "visible": True},
+                {"name": "25%", "type": "text", "x": 150, "y": 408, "width": 40, "height": 17, "visible": True,
+                 "textStyle": {"text": "25%", "size": 22, "color": "#464b57"}}]},
+            # ③ 反例：只有底框没有数量文本（等价时装自选格）→ 不换
+            {"name": "自选格", "type": "container", "x": 120, "y": 560, "width": 102, "height": 103, "visible": True, "children": [
+                {"name": "img_mp_huang", "type": "unknown", "x": 120, "y": 560, "width": 102, "height": 103, "visible": True}]},
+        ]
+        self._write_raw(nodes)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        hits = [k for k in kids if k.get("type") == "Prefab" and k.get("prefab") == ui]
+        self.assertEqual(len(hits), 1, out)
+        p = hits[0]["props"]
+        self.assertEqual((hits[0]["prefab_path"], p["name"], p["x"], p["y"]), ("pages/common/IconItem.lh", "IconItem", 309, 589))
+        self.assertNotIn("width", p)
+        self.assertNotIn("height", p)
+        # 反例仍是普通节点（不是 IconItem）；25% 那个格子还在（可能被 auto_group 收进 Box，递归找）
+        found = []
+
+        def _walk(n):
+            if n.get("type") == "Label" and n["props"].get("text") == "25%":
+                found.append(n)
+            for c in n.get("children") or []:
+                _walk(c)
+        for k in kids:
+            _walk(k)
+        self.assertEqual(len(found), 1, out)
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("icon_item(语义格)", dec)
+        self.assertIn("img_mp_huang、99", dec)
+
+    def test_reuse_item_template_same_structure(self):
+        # v1.6.20：同屏散放的静态 Box 与本屏某 List 的 itemRender 结构完全一致（同尺寸、同层、同相对位置、同文案/皮肤）
+        # → 不重复铺一份，打 itemRef 由 build_lh 解析成该 item 预制体实例（概率公示 topAwardBox = FashionGalaProbItem）；
+        # 结构差一点的（文案不同 / 少一层 / 尺寸不同）不共用
+        import ts_build
+
+        def cell(name, x, y, rate="25%", extra=None):
+            kids = [
+                {"type": "Image", "props": {"name": "img_mp_huang", "x": 0, "y": 0, "width": 102, "height": 103, "skin": "atlas/common/img_mp_huang.png"}},
+                {"type": "Image", "props": {"name": "imgIcon", "x": 5, "y": 0, "width": 102, "height": 103, "skin": "atlas/common/i120441.png"}},
+                {"type": "Label", "props": {"name": "txtRate", "x": 50, "y": 116.5, "width": 40, "height": 17, "text": rate, "fontSize": 22, "color": "#464b57"}},
+            ]
+            if extra:
+                kids.append(extra)
+            return {"type": "Box", "props": {"name": name, "x": x, "y": y, "width": 102, "height": 125}, "children": kids}
+
+        tpl = cell("itemRender", 0, 0)
+        nodes = [
+            {"type": "Image", "props": {"name": "img_bg", "x": 0, "y": 0, "width": 720, "height": 1280}},
+            {"type": "List", "props": {"name": "normalRewardList", "x": 114, "y": 503, "width": 492, "height": 269,
+                                       "repeatX": 4, "repeatY": 2, "spaceX": 28, "spaceY": 19, "scrollType": 2},
+             "children": [tpl]},
+            # ① 命中：与 itemRender 完全一致（只是名字叫 topAwardBox、位置不同）
+            cell("topAwardBox", 309, 306),
+            # ② 反例：概率文案不同（"30%"）→ 不共用
+            cell("otherRateBox", 100, 306, rate="30%"),
+            # ③ 反例：多一层角标 → 不共用
+            cell("badgeBox", 200, 306, extra={"type": "Image", "props": {"name": "imgTag", "x": 70, "y": -6, "width": 40, "height": 40, "skin": "atlas/common/img_tag.png"}}),
+            # ④ 反例：尺寸不同 → 不共用
+            {"type": "Box", "props": {"name": "bigBox", "x": 300, "y": 700, "width": 120, "height": 125}, "children": [
+                {"type": "Image", "props": {"name": "img_mp_huang", "x": 0, "y": 0, "width": 120, "height": 125, "skin": "atlas/common/img_mp_huang.png"}}]},
+            # ⑤ 嵌套在容器里的同构 Box 也命中
+            {"type": "Box", "props": {"name": "wrapBox", "x": 50, "y": 800, "width": 300, "height": 200}, "children": [cell("innerAwardBox", 20, 30)]},
+        ]
+        stats = {"prefab": [], "decisions": []}
+        out = ts_build.reuse_item_templates(nodes, stats, None)
+        by = {n["props"]["name"]: n for n in out}
+        # 模板自身 / 它的 List 没被动过：模板 Box 被起名 UnitItem（v1.6.21：由 _itemName 交给 build_lh 落盘命名）
+        tpl_out = by["normalRewardList"]["children"][0]
+        self.assertEqual((tpl_out["type"], tpl_out["props"]["name"], tpl_out.get("_itemName")), ("Box", "itemRender", "UnitItem"))
+        h = by["topAwardBox"]
+        self.assertEqual((h["type"], h["_itemAlias"]), ("Prefab", "UnitItem"))
+        self.assertEqual(h["props"], {"name": "topAwardBox", "x": 309, "y": 306, "width": 102, "height": 125})
+        self.assertEqual([c["props"]["name"] for c in by["wrapBox"]["children"]], ["innerAwardBox"])
+        inner = by["wrapBox"]["children"][0]
+        self.assertEqual((inner["type"], inner["_itemAlias"], inner["props"]["x"], inner["props"]["y"]), ("Prefab", "UnitItem", 20, 30))  # 相对容器坐标原样保留
+        self.assertEqual((by["otherRateBox"]["type"], len(by["otherRateBox"]["children"])), ("Box", 3))
+        self.assertEqual((by["badgeBox"]["type"], len(by["badgeBox"]["children"])), ("Box", 4))
+        self.assertEqual((by["bigBox"]["type"], len(by["bigBox"]["children"])), ("Box", 1))
+        self.assertEqual(sum(1 for s in stats["prefab"] if "共用 item 预制体" in s), 2, stats["prefab"])
+        self.assertTrue(any(d["rule"] == "item_reuse(结构一致)" and d["node"] == "topAwardBox" and d["prefab"] == "UnitItem.lh"
+                            for d in stats["decisions"]))
+
+    def test_reuse_item_template_across_screens(self):
+        # v1.6.21：同结构的 item 模板跨屏也可共用——先登记者为准（A 屏建 XxxItem.lh），
+        # B 屏同构的 List 模板标 _alias（不建重复 .lh，itemTemplate 指向 A 屏那份）、B 屏同构的散放 Box 标 _itemAlias；
+        # 同屏两个同构 List 也只留第一份；结构不同的模板照常自己命名（Item2 / 别的名字）
+        import ts_build
+
+        def cell(name, x=0, y=0, rate="25%"):
+            return {"type": "Box", "props": {"name": name, "x": x, "y": y, "width": 102, "height": 125}, "children": [
+                {"type": "Image", "props": {"name": "img_mp_huang", "x": 0, "y": 0, "width": 102, "height": 103, "skin": "atlas/common/img_mp_huang.png"}},
+                {"type": "Image", "props": {"name": "imgIcon", "x": 5, "y": 0, "width": 102, "height": 103, "skin": "atlas/common/i120441.png"}},
+                {"type": "Label", "props": {"name": "txtRate", "x": 50, "y": 116.5, "width": 40, "height": 17, "text": rate, "fontSize": 22, "color": "#464b57"}},
+            ]}
+
+        def lst(name, tpl):
+            return {"type": "List", "props": {"name": name, "x": 100, "y": 400, "width": 492, "height": 269,
+                                              "repeatX": 4, "repeatY": 2, "spaceX": 28, "spaceY": 19},
+                    "children": [tpl]}
+
+        def unit(fn, kids):
+            return {"file": fn, "tree": {"type": "Box", "props": {"name": "Root", "x": 0, "y": 0, "width": 720, "height": 1280}, "children": kids}}
+
+        a = unit("FashionGalaProbView.lh", [lst("normalRewardList", cell("itemRender")),
+                                            lst("normalRewardList2", cell("itemRender"))])         # 同屏第二个同构 List
+        b = unit("FashionGalaGiftView.lh", [lst("giftList", cell("itemRender")),                    # 跨屏同构 List
+                                            cell("topBox", 300, 200),                               # 跨屏同构散放 Box
+                                            {"type": "Box", "props": {"name": "otherBox", "x": 10, "y": 900, "width": 90, "height": 90}, "children": [
+                                                {"type": "Image", "props": {"name": "img", "x": 0, "y": 0, "width": 90, "height": 90, "skin": "atlas/common/x.png"}}]}])
+        c = unit("FashionGalaAwardView.lh", [lst("awardList", cell("itemRender", rate="30%")),    # 文案不同 → 另起模板
+                                             lst("awardList2", {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0, "width": 200, "height": 80}, "children": [
+                                                 {"type": "Label", "props": {"name": "txt", "x": 100, "y": 40, "width": 180, "height": 30, "text": "行", "fontSize": 24}}]})])
+        units = [a, b, c]
+        sts = [{"prefab": [], "decisions": []} for _ in units]
+        ts_build.plan_item_reuse(units, sts)
+
+        ta = a["tree"]["children"][0]["children"][0]
+        ta2 = a["tree"]["children"][1]["children"][0]
+        tb = b["tree"]["children"][0]["children"][0]
+        tc = c["tree"]["children"][0]["children"][0]
+        tc2 = c["tree"]["children"][1]["children"][0]
+        # A 屏：第一份模板登记命名 FashionGalaProbItem；同屏第二个同构 List 直接 _alias，不再起 Item2
+        self.assertEqual((ta.get("_itemName"), ta.get("_alias")), ("FashionGalaProbItem", None))
+        self.assertEqual((ta2.get("_itemName"), ta2.get("_alias")), (None, "FashionGalaProbItem"))
+        # B 屏：同构 List 模板 _alias（不建重复 lh）；同构散放 Box → _itemAlias；不同结构的 Box 原样保留
+        self.assertEqual((tb.get("_itemName"), tb.get("_alias")), (None, "FashionGalaProbItem"))
+        top = b["tree"]["children"][1]
+        self.assertEqual((top["type"], top["_itemAlias"], top["props"]["width"], top["props"]["height"]), ("Prefab", "FashionGalaProbItem", 102, 125))
+        self.assertEqual(b["tree"]["children"][2]["type"], "Box")
+        self.assertNotIn("_itemAlias", b["tree"]["children"][2])
+        # C 屏：文案不同 → 自己的第一份模板；另一个形状不同的 List → 第二份 Item2
+        self.assertEqual((tc.get("_itemName"), tc.get("_alias")), ("FashionGalaAwardItem", None))
+        self.assertEqual((tc2.get("_itemName"), tc2.get("_alias")), ("FashionGalaAwardItem2", None))
+        # 记账：A 一条（同屏第二个 List 共用模板）；B 两条（模板共用 + 散放 Box 共用）；C 无
+        self.assertEqual(len(sts[0]["prefab"]), 1, sts[0]["prefab"])
+        self.assertEqual([d["rule"] for d in sts[0]["decisions"]], ["item_alias(共用 item 模板)"])
+        self.assertEqual(len(sts[1]["prefab"]), 2, sts[1]["prefab"])
+        rules_b = [d["rule"] for d in sts[1]["decisions"]]
+        self.assertEqual(rules_b.count("item_alias(共用 item 模板)"), 1, rules_b)
+        self.assertEqual(rules_b.count("item_reuse(结构一致)"), 1, rules_b)
+        self.assertEqual(sts[2]["prefab"], [])
+        self.assertTrue(any(d["node"] == "giftList" and d["prefab"] == "FashionGalaProbItem.lh" for d in sts[1]["decisions"]))
+
     def test_list_item_render_no_default_reddot(self):
         # 列表模板默认不挂 Reddot.ts（项目事实：Reddot 挂在具体按钮/图标上，不在 itemRender 模板根上）
         self._atlas_img("img_rowitem.png", (300, 80))

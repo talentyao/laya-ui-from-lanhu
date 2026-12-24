@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """节点构造、预制体绑定与 List 合成（convert_children / make_node 递归簇）。"""
+import json
 import os
 import re
 
@@ -835,6 +836,208 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
         stats.setdefault("list_notes", []).append("%s 行内动态层吸进 item（模板只留首行那份，其余行=同槽位数据变体）: %s" % (
             nm, "、".join(uni_a)))
     return {"type": "List", "props": props, "children": [item]}
+
+
+ICON_ITEM_DEFAULT = {"prefab": "pages/common/IconItem.lh", "w": 102, "h": 102, "tol": 4,
+                     "name": "IconItem", "frame": "img_mp_huang",
+                     "count_re": r"^\d+(\.\d+)?[万亿]?$", "pos": [0.6, 0.6]}
+
+
+def icon_itemize(nodes, stats, ctx):
+    """语义识别「道具空壳格」→ 公共 IconItem 实例（v1.6.19，rules/prefab_rules.json 的 icon_item.frame/count_re/pos）。
+
+    命中的结构（缺一不可）：
+      · Box 尺寸 ≈ 102×102（icon_item.w/h ± tol）；
+      · 恰好两层：① 底框 Image，切图基名 == icon_item.frame（默认 img_mp_huang），尺寸铺满格子；
+                  ② 右下角 Label（bbox 中心落在格子右半+下半，≥0.6w / ≥0.6h），文案是纯数量（99 / 10 / 1.2万）。
+    明确不命中（模型复核案例，别放进来）：
+      · 概率公示 item = img_mp_huang + imgIcon(具体道具图) + txtRate("25%") → 三层、文案是概率不是数量，是已实例化的展示格；
+      · 时装自选格 = 只有底框没有数量文本；主界面奖励格是 80% 缩放的 82×82 且带 tick/高亮等状态层。
+    命中后整格换成 Prefab 节点（x/y=原 Box 左上角、不写宽高，用 prefab 根 102×102；空壳运行时按 itemId 填图标和数量）。
+    """
+    cfg = dict(ICON_ITEM_DEFAULT)
+    cfg.update(C.PREFAB_CFG.get("icon_item") or {})
+    rel = cfg.get("prefab") or ""
+    uuid = ctx.prefab_uuid(rel) if rel else None
+    if not uuid:
+        return nodes
+    rx, ry = (cfg.get("pos") or [0.6, 0.6])[:2]
+    cre = re.compile(cfg.get("count_re") or ICON_ITEM_DEFAULT["count_re"])
+    w0, h0, tol = float(cfg.get("w", 102)), float(cfg.get("h", 102)), float(cfg.get("tol", 4))
+    frame = cfg.get("frame") or "img_mp_huang"
+    out, used = [], set()
+    for n in nodes:
+        tp = n.get("type")
+        if tp in ("Box", "List") and n.get("children"):
+            n["children"] = icon_itemize(n["children"], stats, ctx)
+        hit = None
+        if tp == "Box":
+            p = n.get("props") or {}
+            bw, bh = float(p.get("width") or 0), float(p.get("height") or 0)
+            kids = n.get("children") or []
+            if abs(bw - w0) <= tol and abs(bh - h0) <= tol and len(kids) == 2:
+                im = next((k for k in kids if k.get("type") == "Image"), None)
+                lb = next((k for k in kids if k.get("type") == "Label"), None)
+                if im is not None and lb is not None:
+                    ip, lp = im["props"], lb["props"]
+                    base = os.path.splitext(os.path.basename(ip.get("skin") or ""))[0]
+                    txt = str(lp.get("text") or "").strip()
+                    fits = abs(float(ip.get("width") or 0) - bw) <= 3 and abs(float(ip.get("height") or 0) - bh) <= 3
+                    cx, cy = float(lp.get("x") or 0), float(lp.get("y") or 0)   # Label 存的是 bbox 中心
+                    if base == frame and fits and cre.match(txt) and cx >= bw * rx and cy >= bh * ry:
+                        hit = (base, txt, p)
+        if hit:
+            base, txt, p = hit
+            nm = dedup(used, cfg.get("name") or "IconItem")
+            used.add(nm)
+            stats["prefab"].append("%s <- %s (语义: %s 底框 + 右下角数量 %r)" % (nm, rel, base, txt))
+            stats.setdefault("decisions", []).append({
+                "kind": "prefab", "node": nm, "prefab": rel, "rule": "icon_item(语义格)",
+                "absorbed": [base, txt], "overrides": [],
+                "note": cfg.get("why", "")[:60]})
+            out.append({"type": "Prefab", "prefab": uuid, "prefab_path": rel,
+                        "props": {"name": nm, "x": p.get("x"), "y": p.get("y")}})
+        else:
+            nm = (n.get("props") or {}).get("name")
+            if nm:
+                used.add(nm)
+            out.append(n)
+    return out
+
+
+_SIG_PROP_KEYS = ("x", "y", "width", "height", "anchorX", "anchorY", "centerX", "centerY", "skin", "text",
+                  "fontSize", "color", "stateNum", "selected", "visible", "align", "valign", "fitContent",
+                  "wordWrap", "sizeGrid", "bold", "leading", "scaleX", "scaleY", "repeatX", "repeatY",
+                  "spaceX", "spaceY", "scrollType")
+
+
+def _spec_sig(n):
+    """节点结构签名（递归）：只比形态 / 贴图 / 文案 / 相对几何，不比节点名。用于「同屏结构一致」复用判定。"""
+    if not isinstance(n, dict):
+        return None
+    p = n.get("props") or {}
+    keep = []
+    for k in _SIG_PROP_KEYS:
+        v = p.get(k)
+        if v is not None:
+            keep.append((k, round(v, 3) if isinstance(v, float) else v))
+    if n.get("prefab"):
+        keep.append(("prefab", n["prefab"]))
+        keep.append(("ovs", json.dumps(n.get("overrides") or [], sort_keys=True, ensure_ascii=False)))
+    elif p.get("_comp"):
+        keep.append(("comp", json.dumps(p["_comp"], sort_keys=True, ensure_ascii=False)))
+    return (n.get("type"), tuple(keep), tuple(_spec_sig(c) for c in (n.get("children") or [])))
+
+
+def _item_sig_key(box):
+    """item 模板（或同构 Box）的比对键：(宽, 高, 子层结构签名元组)。"""
+    p = box.get("props") or {}
+    return (p.get("width"), p.get("height"), tuple(_spec_sig(c) for c in (box.get("children") or [])))
+
+
+def _unit_stem(file):
+    stem = file[:-3] if file.endswith(".lh") else file
+    return stem[:-4] if stem.endswith("View") else stem
+
+
+def plan_item_reuse(units, stats_list):
+    """v1.6.21：同一批画板（同屏 + 跨屏）内结构完全一致的 item 模板只留一份，别处直接共用。
+
+    第一遍（按 unit 顺序登记模板）：每个 List 的内联 itemRender Box 算 key=(宽, 高, 子层签名)：
+      · key 没登记过 → 起名 <UnitStem>Item / Item2…（与 build_lh 自动命名一致），写在模板 Box 上 `_itemName: <名>`；
+      · key 已登记过（同屏别的 List，或别的屏的模板）→ 模板 Box 标 `_alias: <已有 item 名>`，本屏不再建重复的
+        item .lh，build_lh 把该 List 的 itemTemplate 直接指向别屏那份预制体（先登记者为准）。
+    第二遍（整棵树）：任何非保护的普通 Box 命中已登记的 key → 换成
+      {"type":"Prefab","_itemAlias":<item 名>,"props":{name,x,y,width,height}}，build_lh 解析成同一份 item 预制体实例
+      （如概率公示 topAwardBox = FashionGalaProbItem）。
+    保护范围：模板 Box 自身及其所有后代、模板的祖先、List 自身；签名只看结构/几何/文案/皮肤/组件，不看节点名。
+    units / stats_list 一一对应；本函数就地改写 units 的树并把记账追加进对应 stats。
+    """
+    reg = {}            # key -> item 名（先登记者为准，决定 item .lh 落在哪一屏）
+    used = set()
+    per_unit = []
+    for u, st in zip(units, stats_list):
+        stem = _unit_stem(u.get("file") or "Unit.lh")
+        protected = set()
+        k_own = [0]
+
+        def protect(n):
+            if isinstance(n, dict):
+                protected.add(id(n))
+                for c in n.get("children") or []:
+                    protect(c)
+
+        def collect(n, anc):
+            if not isinstance(n, dict):
+                return
+            if n.get("type") == "List":
+                ch = n.get("children") or []
+                it = ch[0] if len(ch) == 1 else None
+                if (isinstance(it, dict) and it.get("type") == "Box"
+                        and (it.get("props") or {}).get("name") == "itemRender" and not it.get("prefab")):
+                    protected.update(anc)
+                    protected.add(id(n))
+                    protect(it)
+                    key = _item_sig_key(it)
+                    if key in reg:
+                        nm = reg[key]
+                        it["_alias"] = nm
+                        ln = (n.get("props") or {}).get("name")
+                        st["prefab"].append("%s <- %s.lh（itemRender 结构一致，共用模板）" % (ln, nm))
+                        st.setdefault("decisions", []).append({
+                            "kind": "prefab", "node": ln, "prefab": nm + ".lh", "rule": "item_alias(共用 item 模板)",
+                            "absorbed": ["itemRender 与 %s 结构完全一致" % nm],
+                            "overrides": [], "note": "本屏不再新建重复的 item .lh，List.itemTemplate 直接指向该模板"})
+                    else:
+                        k_own[0] += 1
+                        nm = stem + ("Item" if k_own[0] == 1 else "Item%d" % k_own[0])
+                        while nm in used:
+                            nm += "_"
+                        used.add(nm)
+                        reg[key] = nm
+                        it["_itemName"] = nm
+            for c in n.get("children") or []:
+                collect(c, anc + [id(n)])
+
+        collect(u.get("tree"), [])
+        per_unit.append((protected, st))
+
+    def rewrite(lst, protected, st):
+        out = []
+        for n in lst:
+            if not isinstance(n, dict):
+                out.append(n)
+                continue
+            if n.get("children"):
+                n["children"] = rewrite(n["children"], protected, st)
+            if n.get("type") == "Box" and id(n) not in protected and not n.get("prefab"):
+                p = n.get("props") or {}
+                nm_item = reg.get(_item_sig_key(n))
+                if nm_item:
+                    nm = p.get("name")
+                    st["prefab"].append("%s <- %s.lh（结构一致，共用 item 预制体）" % (nm, nm_item))
+                    st.setdefault("decisions", []).append({
+                        "kind": "prefab", "node": nm, "prefab": nm_item + ".lh", "rule": "item_reuse(结构一致)",
+                        "absorbed": ["结构与 %s 的 itemRender 模板完全一致" % nm_item],
+                        "overrides": [], "note": "不再重复铺静态 Box，直接共用该 item 预制体实例"})
+                    out.append({"type": "Prefab", "_itemAlias": nm_item,
+                                "props": {"name": nm, "x": p.get("x"), "y": p.get("y"),
+                                          "width": p.get("width"), "height": p.get("height")}})
+                    continue
+            out.append(n)
+        return out
+
+    for u, (protected, st) in zip(units, per_unit):
+        tr = u.get("tree") or {}
+        tr["children"] = rewrite(tr.get("children") or [], protected, st)
+    return units
+
+
+def reuse_item_templates(nodes, stats, ctx, stem="Unit"):
+    """单屏便捷入口（v1.6.20 旧接口，内部走 plan_item_reuse）：把 nodes 当成唯一一屏的 children。"""
+    units = [{"file": stem + "View.lh", "tree": {"type": "Box", "props": {"name": "Root"}, "children": nodes}}]
+    plan_item_reuse(units, [stats])
+    return units[0]["tree"]["children"]
 
 
 def _solid_color_node(n, raw_nm, mcol, ox, oy, used, stats):

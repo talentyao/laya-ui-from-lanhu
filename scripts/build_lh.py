@@ -224,8 +224,13 @@ def _num(v):
 
 def _extract_item_units(specs, out_dir):
     """List 的内联 itemRender(Box) → 独立 item unit：<View 基名>Item.lh（同 view 多个 List 再编号 Item2/Item3…）。
-    返回 item units 列表（每个带 parent unit / list node 引用），并把 list.children[0] 先记下原内联节点待建后替换。"""
+    返回 (item units, links)：
+      · 模板 Box 带 `_itemName`（v1.6.21 plan_item_reuse 起的名字，可跨屏唯一）→ 用该名落盘；否则按老规则自动命名；
+      · 模板 Box 带 `_alias`（与先登记的同/跨屏模板结构一致）→ 不建新 .lh，记进 links，建完 item 后把该 List 的
+        itemTemplate 直接指向被共用的那份 item 预制体。
+    每个 item unit 带 parent unit / list node 引用，list.children[0] 待建后替换为 prefab 实例。"""
     units = []
+    links = []
     used_names = set()
     for u in specs:
         stem = u["file"][:-3] if u["file"].endswith(".lh") else u["file"]
@@ -240,21 +245,27 @@ def _extract_item_units(specs, out_dir):
                 ch = n.get("children") or []
                 it = ch[0] if len(ch) == 1 else None
                 if it and it.get("type") == "Box" and it.get("props", {}).get("name") == "itemRender" and not it.get("prefab"):
+                    iw = it["props"].get("width", 0)
+                    ih = it["props"].get("height", 0)
+                    al = it.get("_alias")
+                    if al:
+                        links.append({"parent": u, "list": n, "alias": al, "_iw": iw, "_ih": ih})
+                        for c in n.get("children") or []:
+                            walk(c)
+                        return
                     n_item += 1
-                    nm = stem + ("Item" if n_item == 1 else "Item%d" % n_item)
+                    nm = it.get("_itemName") or (stem + ("Item" if n_item == 1 else "Item%d" % n_item))
                     while nm in used_names:
                         nm += "_"
                     used_names.add(nm)
-                    iw = it["props"].get("width", 0)
-                    ih = it["props"].get("height", 0)
                     itree = {"type": "Box", "props": {"name": "Root", "x": 0, "y": 0, "width": iw, "height": ih},
                              "children": it.get("children") or []}
                     units.append({"file": nm + ".lh", "index": -1, "tree": itree, "_parent": u, "_list": n,
-                                  "_item": it, "_iw": iw, "_ih": ih})
+                                  "_item": it, "_iw": iw, "_ih": ih, "_ord": n_item - 1, "_nm": nm})
             for c in n.get("children") or []:
                 walk(c)
         walk(u.get("tree"))
-    return units
+    return units, links
 
 
 def _build_one(mcp, tree, out_dir, file, abs_dir):
@@ -321,7 +332,7 @@ def main():
         print("scene guard warn:", str(e)[:120])
     clean_temp()
     # v1.6.7：itemRender 抽独立 .lh（工程惯例：List.itemTemplate 指向独立 <Xxx>Item.lh，不把 item 内联在 View 里）
-    item_units = _extract_item_units(specs, out_dir)
+    item_units, item_links = _extract_item_units(specs, out_dir)
     built_items = []
     for iu in item_units:
         t0 = time.time()
@@ -352,6 +363,7 @@ def main():
             continue
         rel = "assets/" + out_dir + "/" + iu["file"]
         nm = os.path.splitext(iu["file"])[0]
+        iu["_info"] = (uuid, out_dir + "/" + iu["file"], nm)
         # 主树里该 List 的唯一孩子 → prefab 实例（itemTemplate 指向它）
         iu["_list"]["children"] = [{"prefab": uuid, "prefab_path": rel,
                                     "props": {"name": nm, "x": 0, "y": 0, "width": iu["_iw"], "height": iu["_ih"]}}]
@@ -359,6 +371,51 @@ def main():
         print("  [item] %-22s OK  nodes=%d fixed=%d uuid=%s  %.1fs  ← %s/%s" % (
             iu["file"], node_count, nfix, uuid[:8], time.time() - t0, iu["_parent"]["file"], iu["_list"]["props"].get("name")))
         built_items.append(iu)
+
+    # v1.6.20/1.6.21：item 预制体建完 → 统一解析引用，同一份 <View>Item.lh 多处共用（同屏或跨屏）
+    #  · List 模板带 `_alias`：本屏不重复建 item，List.itemTemplate 直接指向别处已建好的那份
+    #  · 节点带 `itemRef`（v1.6.20 旧标记，同屏第几个模板）或 `_itemAlias`（v1.6.21，item 名）→ prefab 实例
+    item_refs = {(id(iu["_parent"]), iu.get("_ord", 0)): iu.get("_info") for iu in built_items if iu.get("_info")}
+    item_by_name = {iu["_nm"]: iu["_info"] for iu in built_items if iu.get("_info")}
+
+    for lk in item_links:
+        info = item_by_name.get(lk["alias"])
+        if not info:
+            print("!! item 模板别名找不到已构建的 item: %s / %s -> %s" % (
+                lk["parent"]["file"], (lk["list"].get("props") or {}).get("name"), lk["alias"]))
+            sys.exit(3)
+        uuid, rel, nm = info
+        lk["list"]["children"] = [{"prefab": uuid, "prefab_path": rel,
+                                   "props": {"name": nm, "x": 0, "y": 0, "width": lk["_iw"], "height": lk["_ih"]}}]
+        print("  [reuse] %s  %s -> %s（itemRender 结构一致，共用模板）" % (
+            lk["parent"]["file"], (lk["list"].get("props") or {}).get("name"), nm))
+
+    def _resolve_item_refs(n, parent_unit):
+        if not isinstance(n, dict):
+            return
+        if "itemRef" in n or "_itemAlias" in n:
+            p = n.get("props") or {}
+            if "itemRef" in n:
+                info = item_refs.get((id(parent_unit), int(n.get("itemRef") or 0)))
+                how = "同屏 item 模板共用"
+            else:
+                info = item_by_name.get(n.get("_itemAlias"))
+                how = "itemRender 结构一致，共用模板"
+            if not info:
+                print("!! item 引用找不到已构建的模板: %s / %s (%s)" % (
+                    parent_unit["file"], p.get("name"), n.get("_itemAlias") or n.get("itemRef")))
+                sys.exit(3)
+            uuid, rel, nm = info
+            n.clear()
+            n.update({"type": "Prefab", "prefab": uuid, "prefab_path": rel,
+                      "props": {"name": p.get("name") or nm, "x": p.get("x"), "y": p.get("y"),
+                                "width": p.get("width"), "height": p.get("height")}})
+            print("  [reuse] %s  %s -> %s（%s）" % (parent_unit["file"], p.get("name") or nm, nm, how))
+        for c in n.get("children") or []:
+            _resolve_item_refs(c, parent_unit)
+
+    for u in specs:
+        _resolve_item_refs(u["tree"], u)
 
     built = []
     for u in specs:

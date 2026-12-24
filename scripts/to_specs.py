@@ -41,7 +41,7 @@ from ts_lists import (find_groups, Ctx, _parent_info, _main_image, find_vstack_g
 from ts_build import (make_vlist, make_flat_list, fill_text_overrides, find_progress_binds,
                       find_head_binds, find_star_rows, find_button_binds, find_cost_binds,
                       find_prefab_binds, make_prefab_node, list_item_rule,
-                      convert_children, make_list, make_node)
+                      convert_children, make_list, make_node, icon_itemize, plan_item_reuse)
 
 def parse_args():
     ap = argparse.ArgumentParser()
@@ -162,6 +162,8 @@ def build_unit(a, vn, i, node_list, args, ctx):
         nodes = [n for n in nodes if id(n) not in off_ids]
         stats["outside"] = [str(n.get("name")) for n in off]
     kids = convert_children(nodes, 0, 0, stats, ctx)
+    kids = icon_itemize(kids, stats, ctx)      # v1.6.19：img_mp_huang 底框 + 右下角纯数量文本 的 102×102 格 → IconItem 实例
+    # 同屏/跨屏 item 模板共用（v1.6.21 plan_item_reuse）要等全部画板建完统一登记，在 main() 里做
     renames = []
     sanitize_names(kids, renames)
     if not args.no_tidy:
@@ -376,6 +378,7 @@ def main():
     vnames = check_view_names(arts, args)
 
     out, missing, decs, ren_all = [], [], [], []
+    stats_all = []
     total = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "skip": 0, "fuzzy": 0, "grid": 0, "wrap": 0, "found": 0, "alias": 0, "colors": 0, "groups": 0, "pxfit": 0, "cover": 0}
     for i, (a, vn) in enumerate(zip(arts, vnames)):
         node_list = raw["nodes"].get(a["name"])
@@ -384,6 +387,7 @@ def main():
             continue
         unit, stats, renames = build_unit(a, vn, i, node_list, args, ctx)
         out.append(unit)
+        stats_all.append(stats)
         if renames:
             stats["renames"] = renames
             ren_all.append((vn + args.suffix + ".lh", renames))
@@ -407,6 +411,15 @@ def main():
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
             stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["alias"]), len(stats["colors"]),
             len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + ("pxfit=%d  " % len(stats.get("pxfit") or []) if stats.get("pxfit") else "") + ("cover=%d  " % len(stats.get("coverlog") or []) if stats.get("coverlog") else "") + ("待命名%d  " % len(stats.get("junk") or []) if stats.get("junk") else "") + "; ".join(stats["lists"])[:60]))
+
+    # v1.6.21：同屏 + 跨屏 item 模板共用（全部画板建完再统一登记：先登记者为准，后来者 _alias 引用）
+    if out and not getattr(args, "no_item_reuse", False):
+        plan_item_reuse(out, stats_all)
+        for unit, st in zip(out, stats_all):
+            for d in st.get("decisions") or []:
+                if d.get("rule", "").startswith("item_alias"):
+                    print("  [reuse] %s  %s -> %s（itemRender 结构一致，共用模板）" % (unit["file"], d["node"], d["prefab"]))
+        total["prefab"] = sum(len(st.get("prefab") or []) for st in stats_all)
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     write_decisions(out_path, decs, ren_all)

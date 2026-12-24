@@ -2,6 +2,66 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.21] - 2026-12-24
+
+把 v1.6.20 的「同屏 item 模板共用」放宽为 **同屏 + 跨屏（同一批画板）都共用**：结构完全一致的 item 模板只留一份，先登记者为准。来源：主人指出「如果是同结构的 xxxItem 跨屏也是可以共用的」。
+
+### Changed
+
+- `ts_build.reuse_item_templates`（单屏后序、产 `itemRef:序号`）→ **`ts_build.plan_item_reuse(units, stats_list)`**（批次级，在 `to_specs.main` 所有画板建完后统一跑；`reuse_item_templates` 保留为单屏便捷包装，旧 specs 里的 `itemRef` 仍被 `build_lh` 识别）。两遍：
+  - **第一遍·登记模板**：按画板顺序取每个 `List` 的内联 `itemRender`，键 = `(宽, 高, 子层 _spec_sig 元组)`。键首次出现 → 命名 `<UnitStem>Item`/`Item2…`（与 build_lh 原自动命名一致）写在模板 Box `_itemName`；键已出现（**同屏别的 List，或别的屏的模板**）→ 模板 Box 标 `_alias:<已有 item 名>`，本屏不再建重复 `item .lh`。记账规则 `item_alias(共用 item 模板)`，`decisions.md` 的 prefab 列写 `<AItem>.lh`。
+  - **第二遍·改写散放 Box**：模板 Box 及其全部后代、祖先、List 自身保护；其余普通 Box 命中已登记键 → `{"type":"Prefab","_itemAlias":<item 名>,"props":{name,x,y,width,height}}`，记账规则 `item_reuse(结构一致)`（`prefab` 列直接写被共用的 item 名，不再是占位描述）。
+- `build_lh._extract_item_units`：返回 `(units, links)`；模板带 `_itemName` 用该名落盘（跨屏唯一）；带 `_alias` 的模板不进 units，记进 `links`（含 List 的 `_iw/_ih`）。item 全部建完后：`links` → 把对应 `List.children` 设成被共用 item 的 prefab 实例（`itemTemplate` 随之指向它）；`_resolve_item_refs` 增加 `_itemAlias` 分支（按名查表），`itemRef` 分支保留；引用找不到模板一律 `exit 3` 报错。
+- `to_specs.py`：`build_unit` 不再单独调用复用；`main` 建完全部 unit 后调 `plan_item_reuse(out, stats_all)`，打印 `[reuse] <屏> <List> -> <Item>.lh（itemRender 结构一致，共用模板）`，并重算 `TOTAL prefab`。
+- `SKILL.md`（标题 v1.6.21、装配表、底稿规则第 5 条、自动装配段）、`tests/test_offline.py`：`test_reuse_item_template_same_structure` 改断言 `_itemAlias/_itemName`；新增 `test_reuse_item_template_across_screens`（A 屏两同构 List 只留第一份并命名 `FashionGalaProbItem`；B 屏同构 List 标 `_alias`、同构散放 Box 标 `_itemAlias`、不同结构 Box 原样；C 屏文案不同 → 自己 `FashionGalaAwardItem`、另一形状 → `FashionGalaAwardItem2`；记账条数与规则名断言）。
+
+### 实测（时装盛典稿，全新 `to_specs` + 构建到临时目录）
+
+- `to_specs`：`TOTAL … prefab=25`（v1.6.20 为 20），`item_reuse/item_alias` 共 6 处：
+  - `AttrDescView.rowList` → `FashionGalaSkillDescItem.lh`（跨屏：与 `SkillDescView.rowList` 模板同构）
+  - `ProbView.rowList_2/3/4` → `FashionGalaProbItem.lh`（同屏：4 个竖列只留 1 份模板）
+  - `SelectView.rowList_2` → `FashionGalaSelectItem.lh`（同屏）
+  - `ProbView.box_01`（散放「自选大奖」格）→ `FashionGalaProbItem`（`_itemAlias`）
+- 构建到临时目录 `pages/fashionGalaTmp`：只落 **4 个 item `.lh`**（SkillDescItem / ProbItem / SelectItem / GiftItem，原 8 个：AttrDescItem、ProbItem2/3/4、SelectItem2 都不再生成），6 条 `[reuse]` 解析成功，9 View + 4 Item 全部 `VALID`（`built=9 invalid=0`）；抽查落盘：`AttrDescView.rowList` 的 `itemTemplate` 指向 uuid `c45ad7c7…`（=SkillDescItem）、`ProbView` 4 个 List 全指 `988d6f60…`（=ProbItem）、`SelectView` 2 个 List 全指 `fa28c973…`、`box_01` 节点 `_$prefab=988d6f60…` 102×125。临时目录已删；正式产物 `assets/pages/fashionGala`（人工复核版）未动。
+- 离线单测：新增 1 例，全套 **82 例通过**。
+
+## [1.6.20] - 2026-12-24
+
+新增**「同屏 item 模板共用」**：同一屏里散放的静态 Box，只要和本屏某个 `List` 的 `itemRender` 模板**结构完全一致**（同尺寸、同层数、同相对位置、同文案/皮肤），就不再单独铺一份静态层，直接引用该屏刚建的 item 预制体。来源：时装盛典稿概率公示屏的「自选大奖」`topAwardBox`（102×125 = `img_mp_huang` 底框 + `imgIcon` 道具图 + `txtRate` "25%"）与下方普通奖励 `normalRewardList` 的 item 一模一样，主人指出应直接共用 `FashionGalaProbItem.lh`，不要复制节点或另起 `ProbItem2.lh`。
+
+### Added
+
+- `ts_build._spec_sig(n)`：节点结构签名（递归元组）= `(类型, ((属性 k,v)…), (子签名…))`；属性只取 `_SIG_PROP_KEYS`（x/y/width/height/anchor/center/scale、skin、text/fontSize/color/align/valign/fitContent/wordWrap/bold/leading、sizeGrid、stateNum/selected、visible、repeatX/Y/spaceX/Y/scrollType），**不比节点名**；prefab 节点改比 `(prefab uuid, overrides JSON)`，带 `_comp` 的比 `_comp JSON`。
+- `ts_build.reuse_item_templates(nodes, stats, ctx)`（`to_specs.build_unit` 在 `icon_itemize` 之后调用）：先收集本屏所有 `List` 的内联 `itemRender` Box（含其祖先与 List 自身标 `protected`，不被改写），按 `(item 宽, item 高, 子层签名元组)` 建索引（同签名取序号最小者）；再后序遍历整棵树，任何非保护的普通 Box 命中同一索引 → 换成 `{"type":"Prefab","itemRef":<第几个 item，0 起>,"props":{name,x,y,width,height}}`（保留原实例名与矩形），并记 `specs.decisions.md`（规则 `item_reuse(同屏结构一致)`）。
+- `build_lh._resolve_item_refs`：item 预制体 `_extract_item_units` 增加 `_ord`，建完读 `.meta` 拿到 uuid 后登记 `(父 unit, ord) → (uuid, prefab_path, 名)`；主循环前把 spec 里所有 `itemRef` 解析成 `{"type":"Prefab","prefab":uuid,"prefab_path":…,"props":{name,x,y,width,height}}`，打印 `[reuse] <View> <节点> -> <Item>（同屏 item 模板共用）`；找不到对应 item 直接报错退出（exit 3），不静默降级成空节点。
+- `SKILL.md`：装配表新增一行「散放 Box 与本屏某个 List 的 itemRender 结构完全一致 → 直接共用该屏 item 预制体」；底稿规则第 5 条与公共 prefab 自动装配段同步；`tests/test_offline.py` 新增 `test_reuse_item_template_same_structure`（正例：根层 `topAwardBox`、容器内嵌套 `innerAwardBox` 均打 `itemRef:0`；反例：概率文案不同 `30%`、多一层角标、尺寸不同均保持原 Box；模板自身与 List 不被改）。
+
+### 实测（时装盛典稿）
+
+- 全新 `to_specs`（`work3`，未人工改过）：`TOTAL … prefab=20`（v1.6.19 为 19），`item_reuse` 只命中 1 处——`FashionGalaProbView` 根下 `node_01`(102×125 @309,306)→ 该屏 `rowList` 的 item；其余 8 屏无命中、无误伤。临时输出目录验证：`[reuse] FashionGalaProbView.lh node_01 -> FashionGalaProbItem`，`validate VALID`。
+- 正式产物（已复核 `work/specs.json`）：把 `FashionGalaProbView.topAwardBox` 换成 `itemRef:0` 后 `build_lh --only 5` → `[reuse] FashionGalaProbView.lh topAwardBox -> FashionGalaProbItem（同屏 item 模板共用）`，`FashionGalaProbView.lh OK nodes=12`（原 18，少了重复的 3 个静态子层）`VALID`；落盘 `topAwardBox` 节点 `_$prefab = fb7ea2e8-…`（与 `normalRewardList` 的 `itemTemplate` 同一个 `FashionGalaProbItem.lh`），尺寸/坐标 309,306,102,125 保留。
+- `render_check`：ProbView `prefab` 2→3，`mean_abs_diff` 7.31 不变、`label_overflow=0`、`placeholder=0`；`list_check` `normalRewardList` 仍 OK、嫌疑 0。全套离线单测 **81 例通过**（原 80）。
+
+## [1.6.19] - 2026-12-24
+
+新增**「道具空壳格」语义识别**：`img_mp_huang` 底框 + 右下角纯数字数量文本的单格（≈102×102）自动换成公共 `pages/common/IconItem.lh` 实例。来源：时装盛典稿里 恭喜获得 `rewardBox`、盛典礼包行 item 里的道具格，脚本原先铺成「Image 框 + Label 数量」两层静态节点，而工程 281 处同款格子都是 `IconItem`（空壳，运行时按 itemId 填图标+数量）。
+
+### Added
+
+- `ts_build.icon_itemize(nodes, stats, ctx)`（在 `to_specs.build_unit` 的 `convert_children` 之后对整棵单位树后序遍历）：命中条件缺一不可——Box 尺寸 ≈102×102（`icon_item.w/h ± tol`）；**恰好两层**：① 铺满格子的底框 Image，切图基名 == `icon_item.frame`（默认 `img_mp_huang`）；② 右下角 Label（bbox 中心 ≥ `pos` = 0.6w/0.6h），文案匹配 `count_re`（默认 `^\d+(\.\d+)?[万亿]?$`）。命中后整格换成 `{"type":"Prefab","prefab":<IconItem uuid>,"prefab_path":"pages/common/IconItem.lh","props":{"name":"IconItem","x":格子左上x,"y":格子左上y}}`（不写宽高，用 prefab 根 102×102），并记入 `specs.decisions.md`（规则 `icon_item(语义格)`）。
+- `rules/prefab_rules.json` 的 `icon_item` 增加 `name/frame/count_re/pos/why_semantic`；`SKILL.md` 装配表与底稿规则同步。
+
+### 明确不命中（模型复核反例）
+
+- 概率公示 item = `img_mp_huang` + `imgIcon`(具体道具图) + `txtRate`("25%")：三层、文案是概率不是数量 → 是已实例化的展示格，保持静态 Box / itemRender。
+- 时装自选格：只有底框没有数量文本。
+- 主界面底部奖励格：80% 缩放的 82×82，且带 tick/灰罩/红点等状态层（模型自行判断是否换）。
+
+### 实测（时装盛典稿，9 屏）
+
+- 全新 `to_specs`：prefab 计数 17→19，只命中 2 处——`FashionGalaAwardView` 根下 `rewardBox`(309,589)、`FashionGalaGiftView/giftList/itemRender` 的 `itemBox`(15,51)；概率公示 `topAwardBox`/`normalRewardList` item、时装自选 `fashionList` item、主界面 `awardSlot01..05` 均未被误伤。
+- 重建 `AwardView`（4 节点）/`GiftItem`（10 节点）VALID；`render_check`：Award MAE 17.18→18.18、Gift 21.15→23.37（格子静态变空壳，属预期的运行时填充位），`label_overflow=0`、`placeholder=0`；`list_check` 5 个 List 仍全 OK、嫌疑 0。
+
 ## [1.6.18] - 2026-12-24
 
 修复公共 prefab 实例的 **image overrides 漏写九宫格** 导致的拉伸形变：`PanelProgressBar`（进度条）的 `bgImg` / `pbImg` 在设计稿里被拉宽时，overrides 只写了 `skin / width / height / useSourceSize=false`，没写 `sizeGrid`，引擎按原图硬拉伸——端头尖角/圆角/描边被拉扁（邀请好友稿进度条 `progress_yqhy_di` 56×18 拉到 664×18 的实测反馈）。
