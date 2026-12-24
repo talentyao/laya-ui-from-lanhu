@@ -13,11 +13,11 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.4：没有跳过开关）
+## 完整流程（v1.6.5：没有跳过开关）
 
-**v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group + pixel_natural_fit preview 像素实测摆法拟合）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
+**v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
-**出完就收工（实际使用默认，最重要，别拖时间）**：`pipeline.py` 跑完（脚本已自动产出 `check_sheet.png` / `check_NN_side.png` / `specs.missing.md` / `specs.decisions.md` / 校验数字）→ **直接汇报结果即结束**。**不要**自动进入逐屏放大（裁剪/拼图/算像素差）、逐图层对位分析、为几像素偏差手改 `specs.json` 再重编重渲染、全量引用复核、跑全套单测/发版之类的收尾长尾——这些正是出完 `.lh` 后耗时最大的部分，实际使用中不需要。只有 ① `INVALID` / `placeholder>0` / `label_overflow>0`，或 ② 画面明显结构错（缺整块、按钮飞出屏、黑屏）才排查；排查也只看对应屏，不逐屏做。
+**出完就收工（实际使用默认，最重要，别拖时间）**：`pipeline.py` 跑完（脚本已自动产出 `check_sheet.png` / `check_NN_side.png` / `specs.missing.md` / `specs.decisions.md` / 校验数字）→ **必须把对比图展示给人**（`present_files`：`check_sheet.png` + 各屏 `check_NN_side.png`，方便主人一眼定位问题；这是汇报的一部分，不可省）→ **然后直接汇报结果即结束**。**不要**自动进入逐屏放大（裁剪/拼图/算像素差）、逐图层对位分析、为几像素偏差手改 `specs.json` 再重编重渲染、全量引用复核、跑全套单测/发版之类的收尾长尾——这些正是出完 `.lh` 后耗时最大的部分，实际使用中不需要。只有 ① `INVALID` / `placeholder>0` / `label_overflow>0`，或 ② 画面明显结构错（缺整块、按钮飞出屏、黑屏）才排查；排查也只看对应屏，不逐屏做。
 
 **dev 模式（仅开发/打磨本技能时用，方便自己发现问题）**：环境变量 `LAYA_UI_DEV=1`（或主人明说「dev 模式 / 调技能 / 排查脚本」）时，才在出完 `.lh` 后自动展开长尾复核：逐屏放大 `check_NN_side.png`、扫像素差找偏移、手改 `specs.json` 验证规则、重跑 build/render、全量 verify_refs/单测做回归。dev 模式下发现的问题沉淀进 CHANGELOG/单测/规则，**不要**把 dev 里的额外耗时带回默认流程。
 
@@ -140,7 +140,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
 - **纯色块** `纯色：e1eef5` → `Box{bgColor:"#e1eef5"}`。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。
-- **摆法校正（`pixel:true` 像素层 + 宽高比不符的图层）**：raw bbox 偶尔不可信——设计稿把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个（被拉高/压扁/被外发光撑大）的盒子：如过关斩将2 主界面 `img_ggzj_bjtu02` raw `720×535@0,745`，切图自然 `720×392` 实际贴底 `y=888`；官职「锦带吴钩」页签 `btn_jdwg` raw `154×131@558,1133`（带外发光/阴影的图层边界被撑大），切图 `158×108` 实际贴底 `y=1156`（按 raw 拉伸纵拉 1.21 倍、卡顶冒出高亮框）。`pixel_natural_fit()` 用 `preview.png` 实测裁决：分别算「拉伸到 raw bbox」与「候选尺寸（切图自然尺寸 / 等比缩放到节点宽）× x(同左/居中/贴右) × y(同顶/居中/贴底)」在切图不透明区的像素误差，最优误差比拉伸低 20% 以上才改（触发条件：`pixel:true`，或 `_size_mismatch()`——切图与节点宽高比差 ≥10%，等比微缩/@2x 切片/竖排多态 `btn_`（宽≈节点宽、高=2/3/4 倍）不算；任一边 <80px 不参与，避免误判九宫格框/整屏底图）；竖排多态按钮（`_is_multistate()`：宽≈节点宽、整图高=节点高×2/3/4，如时装页签 `btn_wujsz` 切图 120×204 配 120×95 节点）即使 `pixel:true` 也不拟合——整图高是多态叠加、不是显示尺寸。结果写 `specs.decisions.md`「像素层摆法校正」节、控制台 `pxfit=N`。
+- **图片尺寸规则（v1.6.5，主人定案，唯一规则）**：图片一律**优先拉伸到设计稿尺寸**（raw bbox 的宽高、位置照用，不再做 preview 自然尺寸拟合——`pixel_natural_fit` 已删除）。拉伸会变形时（节点尺寸 ≠ 切图自然尺寸）**按九宫格方案处理**：自动写 `sizeGrid`，取值优先 `rules/grid_db.json` 经验值、其次切图 `.meta` 的 `importer.sizeGrid`（`--no-grid` 可关），控制台 `grid=N` 计数。例外：透明留白素材（整张四周透明、内容区才是节点）按内容区 bbox 对齐（`_alpha_bbox`/`_bbox_fit`，`pxfit` 记录）。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、Box/List 宽高重算、半像素取整、根加边距——`build_lh.py` 按 spec 逐节点写回（幂等），prefab 实例走 `instantiatePrefab` 并写回 `_$child` overrides、`_$comp` 脚本、Button `selected`；清残留临时 `Root*`。
 
 ## 验收与汇报（每次生成完必须给）

@@ -1043,9 +1043,9 @@ class TestToSpecs(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.work, "specs.json")))
 
 
-    def test_pixel_layer_natural_fit_from_preview(self):
-        # pixel:true 层的 raw bbox 不可信时（设计稿实际按切图自然尺寸贴底摆放，raw 却给了被拉高的盒子），
-        # 用 preview 实测校正：拉伸摆放误差 47 vs 自然尺寸贴底 27 → 改成自然尺寸贴底（过关斩将2 img_ggzj_bjtu02 同款）
+    def test_pixel_layer_stretches_to_design_size(self):
+        # v1.6.5 定案：图片优先拉伸到设计稿尺寸（pixel:true 的 raw bbox 也不再被 preview 像素裁决改成自然尺寸）；
+        # 拉伸会变形时才按九宫格（grid_db / .meta sizeGrid）处理。这里 160x200 设计盒 + 160x100 切图 → 保持 160x200。
         from PIL import Image, ImageDraw
         d = os.path.join(self.proj, "assets", "atlas", "common")
         os.makedirs(d, exist_ok=True)
@@ -1054,20 +1054,18 @@ class TestToSpecs(unittest.TestCase):
         for i in range(0, 160, 20):
             dr.rectangle([i, 0, i + 9, 99], fill=(250, 120 + i // 4, 30, 255))
         tex.save(os.path.join(d, "px_tex.png"))
-        # 提前算好预览：整屏白底，切图按自然尺寸 160x100 贴底放在 (100, 1180)
         prev = Image.new("RGB", (720, 1280), (255, 255, 255))
         prev.paste(Image.open(os.path.join(d, "px_tex.png")).convert("RGB"), (100, 1180))
         prev.save(os.path.join(self.work, "preview.png"))
         self._write_raw([{"name": "px_tex", "type": "unknown", "x": 100, "y": 1080, "width": 160, "height": 200,
                           "visible": True, "pixel": True}])
-        # v1.6.1：默认全套（摆法拟合开），用 preview 实测裁决 -> 自然尺寸贴底
         r = self._run()
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
-        self.assertIn("pxfit=1", out)
+        self.assertNotIn("pxfit=1", out)
         idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
         p = idx["px_tex"]["props"]
-        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (100, 1180, 160, 100))
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (100, 1080, 160, 200))
 
     def test_label_linebreak_and_leading(self):
         # 文本两条规则：① 设计稿显式换行 → 硬换行（不 wordWrap）+ fitContent=yes；② 无换行但框高 > 字号×1.75 → wordWrap + fitContent=height
@@ -1421,9 +1419,9 @@ class TestToSpecs(unittest.TestCase):
         self.assertFalse(ix.fits(os.path.join(art, "切片库", "img_2x.png"), 40, 20))    # 放大 10 倍不认（只认 1.4~4.5 的 @2x/@3x/@4x 切片）
 
     # ---------------- v1.5.7：非 pixel 层 raw bbox 与素材宽高比不符 → 同样用 preview 实测校正 ----------------
-    def test_ratio_mismatch_button_natural_fit(self):
-        # 官职「锦带吴钩」页签 btn_jdwg：raw 154x131@558,1133（带外发光/阴影的图层 bbox 被撑大，素材 158x108 不含效果），
-        # 按 raw 拉伸会纵拉 1.21 倍、卡顶冒出高亮框；preview 实测自然尺寸贴底 158x108@558,1156 才像设计稿
+    def test_ratio_mismatch_button_keeps_design_bbox(self):
+        # v1.6.5 定案：宽高比与切图自然尺寸不符（如 btn_jdwg raw 154x131 / 素材 158x108）也按设计稿 bbox 出；
+        # 会变形 → 交给九宫格（grid_db / .meta sizeGrid）。_size_mismatch/_is_multistate 仍保留给九宫格/多态判定用。
         import to_specs as TS
         from PIL import Image, ImageDraw
         d = os.path.join(self.proj, "assets", "atlas", "common")
@@ -1432,7 +1430,7 @@ class TestToSpecs(unittest.TestCase):
         dr = ImageDraw.Draw(tex)
         for i in range(0, 158, 20):
             dr.rectangle([i, 0, i + 9, 107], fill=(250, 150 + i // 4, 40, 255))
-        dr.rectangle([0, 86, 157, 107], fill=(255, 255, 255, 255))            # 底部白色文字条（对位敏感）
+        dr.rectangle([0, 86, 157, 107], fill=(255, 255, 255, 255))
         tex.save(os.path.join(d, "btn_tabx.png"))
         prev = Image.new("RGB", (720, 1280), (255, 255, 255))
         prev.paste(Image.open(os.path.join(d, "btn_tabx.png")).convert("RGB"), (558, 1156))
@@ -1441,12 +1439,11 @@ class TestToSpecs(unittest.TestCase):
         r = self._run()
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
-        self.assertIn("pxfit=1", out)
+        self.assertNotIn("pxfit=1", out)
         idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
         p = idx["btn_tabx"]["props"]
-        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (558, 1156, 158, 108))
+        self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (558, 1133, 154, 131))
         self.assertEqual(idx["btn_tabx"]["type"], "Button")                   # btn_ 前缀 -> Button
-        # 只有宽高比变化才算不符：等比微缩 / @2x 切片 / 竖排两态按钮都不参与
         self.assertTrue(TS._size_mismatch((158, 108), 154, 131))
         self.assertFalse(TS._size_mismatch((158, 108), 154, 105))
         self.assertFalse(TS._size_mismatch((400, 200), 200, 100))
@@ -1456,7 +1453,7 @@ class TestToSpecs(unittest.TestCase):
     # ---------------- v1.5.9：时装设计稿暴露的三处 ----------------
     def test_pixel_multistate_tab_not_natural_fitted(self):
         # 时装「底部」页签 btn_wujsz：pixel:true 层 raw 120x95@600,1185，切图 120x204 是竖排两态整图（上暗态/下亮态）。
-        # 整图自然高 204 不是显示尺寸——不能被 pixel_natural_fit 拟合成 120x204@600,1076（页签被顶出屏外）。
+        # 整图自然高 204 不是显示尺寸——不能被当成 120x204 的整图拉伸（页签会被顶出屏外）。
         from PIL import Image, ImageDraw
         d = os.path.join(self.proj, "assets", "atlas", "common")
         os.makedirs(d, exist_ok=True)
@@ -1469,7 +1466,7 @@ class TestToSpecs(unittest.TestCase):
         prev.save(os.path.join(self.work, "preview.png"))
         self._write_raw([{"name": "btn_wujsz", "type": "unknown", "x": 600, "y": 1185, "width": 120, "height": 95,
                           "visible": True, "pixel": True}])
-        r = self._run()     # 默认拟合开着，也不会把竖排多态页签拟坏
+        r = self._run()     # 竖排多态页签按单态 120x102 归一（不受拉伸/拟合影响）
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
@@ -1478,7 +1475,7 @@ class TestToSpecs(unittest.TestCase):
         p = n["props"]
         self.assertEqual((p["x"], p["y"], p["width"], p["height"], p["stateNum"]), (600, 1178, 120, 102, 2))
         dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
-        self.assertNotIn("切图自然尺寸 120x204", dec)                       # 没被当自然尺寸拟合
+        self.assertNotIn("切图自然尺寸 120x204", dec)                       # 没被当自然尺寸整图
         self.assertIn("竖排两态页签", dec)
         # 纯函数：宽≈节点宽、整图高=节点高×2/3/4 视为竖排多态 → 不算宽高比不符、不拟合
         import to_specs as TS

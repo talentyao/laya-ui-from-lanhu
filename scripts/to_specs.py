@@ -12,7 +12,7 @@
   7) 切图名模糊归一化: img_mp_huang1 -> img_mp_huang, img_mp_lan缩放80 -> img_mp_lan,
      btn_zjm_zc选中 -> btn_zjm_zc, btn_com_huangs（缩放90） -> btn_com_huangs
      (只去「缩放/透明度/选中/改色」描述后缀或尾数字, 且必须 atlas 真有该文件)
-  8) 九宫格: 切图被拉伸/压缩(尺寸 != 切图自然尺寸)且 rules/grid_db.json 有该切图经验值时自动写 sizeGrid
+  8) 九宫格: 图片优先拉伸到设计稿尺寸；切图被拉伸/压缩(尺寸 != 切图自然尺寸)且有 rules/grid_db.json 经验值或 .meta sizeGrid 时自动写 sizeGrid
   9) 缺失清单分三类: 缺素材/位图 (PS 位图层 pixels:true, 或 >=100x100 且中文/默认名的大图)、
      疑似漏切图 (规范前缀 img_/btn_/bg_... 却不在 atlas)、动态/非规范 (其余)
  10) 缺失图片搜索: --asset-search 指定美术资源目录(可多次/分号分隔，如 .../ui_export)。
@@ -2077,79 +2077,6 @@ def _size_mismatch(nat, w, h):
     return abs(rx - ry) / max(rx, ry) >= 0.10
 
 
-def pixel_natural_fit(ctx, n, skin, w, h):
-    """pixel:true 像素层（或 raw bbox 与素材宽高比明显不符的图层）：raw bbox 偶尔不可信（设计稿实际把切图按
-    自然尺寸贴底/贴顶摆放，raw 却给了另一个盒子，如过关斩将2 主界面 img_ggzj_bjtu02 raw 720×535@y745，
-    切图自然 720×392 贴底 y=888；官职页签 btn_jdwg raw 154×131，切图 158×108 实际贴底 y=1156）。
-    用 preview.png 实测裁决：拉伸到 raw bbox vs 自然尺寸（x/y 各三种贴靠）谁更像设计稿。
-    返回 (abs_x, abs_y, nat_w, nat_h, how, e_nat, e_stretch) 或 None（维持 raw 摆法）。"""
-    prev = ctx.preview()
-    nat = ctx.atlas.natural_size(skin)
-    if prev is None or not nat:
-        return None
-    nw, nh = int(nat[0]), int(nat[1])
-    if _is_multistate((nw, nh), w, h):
-        return None                                        # 竖排两态/多态按钮：整图自然高不是显示尺寸（pixel:true 也一样，如时装页签 btn_wujsz 120x204）
-    if not n.get("pixel") and not _size_mismatch((nw, nh), w, h):
-        return None
-    if nw < 80 or nh < 80:
-        return None                                    # 小图标 / 进度条秒表之类不参与
-    if abs(nw - w) <= 1 and abs(nh - h) <= 1:
-        return None
-    ax, ay = n.get("x", 0), n.get("y", 0)
-    ox, oy = ctx.origin
-    try:
-        from PIL import Image
-        import numpy as np
-        im = Image.open(os.path.join(ctx.atlas.assets, skin.replace("/", os.sep))).convert("RGBA")
-    except Exception:
-        return None
-    P = getattr(ctx, "_prev_f32", None)
-    if P is None:
-        P = np.asarray(prev, dtype=np.float32)
-        ctx._prev_f32 = P
-
-    def err(rx, ry, tw, th):
-        if rx < 0 or ry < 0 or rx + tw > CANVAS_W or ry + th > CANVAS_H:
-            return None
-        if oy + ry + th > P.shape[0] or ox + rx + tw > P.shape[1]:
-            return None
-        a = np.asarray(im.resize((int(tw), int(th)), Image.LANCZOS), dtype=np.float32)
-        reg = P[oy + ry:oy + ry + int(th), ox + rx:ox + rx + int(tw)]
-        if reg.shape[:2] != a.shape[:2]:
-            return None
-        m = a[..., 3] > 235
-        if int(m.sum()) < 800:
-            return None
-        return float(np.abs(reg - a[..., :3])[m].mean())
-
-    e_s = err(ax, ay, w, h)
-    if e_s is None:
-        return None
-    # 候选尺寸：① 切图自然尺寸；② 等比缩放到节点宽度（设计稿常把切图等比微缩摆放，如 158x108 显示成 154x105）
-    cands = [(nw, nh)]
-    tw2 = int(round(w))
-    th2 = int(round(nh * w / float(nw)))
-    if tw2 >= 80 and th2 >= 80 and (abs(tw2 - nw) > 1 or abs(th2 - nh) > 1):
-        cands.append((tw2, th2))
-    best = None
-    for cw, ch in cands:
-        xs = [ax] if abs(cw - w) <= 1 else [ax, ax + (w - cw) // 2, ax + w - cw]
-        ys = [ay] if abs(ch - h) <= 1 else [ay, ay + (h - ch) // 2, ay + h - ch]
-        for cx in xs:
-            for cy in ys:
-                e = err(cx, cy, cw, ch)
-                if e is not None and (best is None or e < best[0] * 0.98):
-                    best = (e, cx, cy, cw, ch)
-    # 自然尺寸必须明显更像（误差 < 拉伸的 80%）才改，避免把真拉伸（整屏底图 / 九宫格框）误判
-    if best and best[0] < e_s * 0.8:
-        be, bx, by, bw, bh = best
-        how = "x:%s y:%s" % ("同左" if bx == ax else ("居中" if bx == ax + (w - bw) // 2 else "贴右"),
-                             "同顶" if by == ay else ("居中" if by == ay + (h - bh) // 2 else "贴底"))
-        return (bx, by, bw, bh, how, round(be, 1), round(e_s, 1))
-    return None
-
-
 def make_node(n, ox, oy, used, stats, ctx, parent=None):
     t = n.get("type")
     raw_nm = str(n.get("name") or "")
@@ -2280,14 +2207,6 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                  "width": num(bw_), "height": num(bh_), "skin": skin, "color": "#ffffff"}
         w, h = bw_, bh_
         base = os.path.splitext(os.path.basename(skin))[0]
-        if via != "cover" and not bbfit:
-            fit = pixel_natural_fit(ctx, n, skin, w, h)
-            if fit:
-                fx, fy, fw, fh, fhow, fen, fes = fit
-                props.update({"x": num(fx - ox), "y": num(fy - oy), "width": num(fw), "height": num(fh)})
-                stats.setdefault("pxfit", []).append("%s: raw %sx%s@%s,%s -> 切图自然尺寸 %sx%s@%s,%s（%s；preview 误差 拉伸 %s → 自然 %s）" % (
-                    props["name"], w, h, n.get("x", 0), n.get("y", 0), fw, fh, fx, fy, fhow, fes, fen))
-                w, h = fw, fh
         if base in ctx.bg_rules:
             r = ctx.bg_rules[base]
             props.update({"x": r.get("x", props["x"]), "y": r["y"], "width": r["w"], "height": r["h"], "useSourceSize": True})

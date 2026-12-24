@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.4** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.5** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **完整流程（v1.6.4）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group + preview 像素摆法拟合）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约十几秒，出完直接汇报。
+> **完整流程（v1.6.5）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png`）再汇报。
 
 ## 特性
 
@@ -35,7 +35,7 @@
 - **离线渲染按引擎语义**：用工程默认字体（`PlayerSettings.defaultFont` → `assets/subset.TTF`），文本框 + `align/valign` + `wordWrap` 折行 + leading 行推进与运行时同口径，并统计 `label_overflow`（放不下文本框的 Label，应为 0）。工程没配 `PlayerSettings.defaultFont` 时按平台找兜底字体（Windows msyh/simhei → Linux wqy-zenhei / Noto CJK → macOS PingFang，都没有再用 Pillow 内置字体），Linux 上同样可跑。
 - **素材搜索同名尺寸守卫**：`asset_search` 按名命中的候选要验尺寸——同尺寸 ±20%、等比放大 1.4~4.5（@2x/@3x/@4x 切片）、`btn_` 竖排多态按钮（宽≈节点宽，高=节点高×2/3/4）才导入；同名但对不上的（例：720×1279 背景层「聊天」撞上 4568×2591 的聊天界面拼图）不拷贝、不生成 Image，按缺图记入 `missing.json`（`rejected`）并在 `missing.md` 单列「已拒绝（疑似误配）」。
 - **缺失位图从 preview 裁切兜底（`--cover-missing`，默认关）**：设计稿把整屏/整块导出成一张位图（整屏拼合图、PSD 像素层 `图层 1266`/`白色块` 等）且工程 atlas 与素材目录都没有时，从整板 `preview.png` 按画板原点+节点坐标裁出存 `assets/<found-dir>/_pv/` 并生成 Image，让并排图可读；裁出的是设计稿最终画面（文字/头像/按钮已烤进图里），**只作视觉占位、不可上线**。占位图不会留在工程里：不带开关重跑 `to_specs` 自动清理 `_pv/`，`build_lh` 默认拒绝引用 `_pv/` 的 specs（exit 4，对照预览需 `--allow-placeholder`），`render_check` 输出 `placeholder` 计数（交付必须 0）。
-- **摆法校正（`pixel:true` + 宽高比不符图层）**：raw bbox 与设计稿实绘不符时（例：`img_ggzj_bjtu02` raw 720×535 被拉高，实际切图 720×392 贴底；`btn_jdwg` raw 154×131 被外发光边界撑大，实际切图 158×108 贴底），用 `preview.png` 实测比较「拉伸到 raw bbox」与「候选尺寸（切图自然尺寸 / 等比缩放到节点宽）× 九种贴靠」的像素误差，明显更像（< 拉伸的 80%）就改正并记入 `decisions.md`、控制台 `pxfit=N`。非 `pixel` 层只在切图与节点宽高比差 ≥10% 时参与（等比微缩、@2x 切片、竖排多态 `btn_` 不算）。
+- **图片尺寸规则（v1.6.5）**：图片优先**拉伸到设计稿尺寸**（不再做 preview 自然尺寸拟合，`pixel_natural_fit` 已删除）；拉伸会变形（节点尺寸 ≠ 切图自然尺寸）时走**九宫格**：有 `rules/grid_db.json` 经验值或切图 `.meta` 的 `sizeGrid` 就自动写 `sizeGrid`（`--no-grid` 可关）。透明留白素材仍按内容区 bbox 对齐（`pxfit`）。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、重算 Box/List 宽高、半像素取整——`build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 - **环境自举**：`bootstrap.py` 检查 Python 依赖、自动安装 `lanhu-mcp` fork（仓库自带 `vendor/lanhu-mcp` 源码）、登记 `mcp.json`（改前备份）、提醒登录蓝湖与打开 LayaAir IDE 的 AI/MCP 服务。
 
@@ -148,7 +148,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 宽高比不符图层摆法校正 / 用户配置，共 57 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置，共 60 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测（Ubuntu 上先装 `fonts-wqy-zenhei` 作为渲染兜底中文字体）、文本文件 LF 检查、常见密钥模式扫描。
@@ -163,7 +163,7 @@ scripts/
   user_config.py             用户配置：项目路径、UI 导出目录名、缺失图片搜索路径（~/.laya-ui-from-lanhu/config.json）
   lanhu_api.py               蓝湖 API 客户端 + Sketch JSON → raw-tree（raw.ts 的 Python 移植 + 平铺/散件屏/浮层归属）
   fetch_raw.py               链接 → raw-tree.json / meta.json / preview.png
-  to_specs.py                raw → specs.json（+ 模糊切图名 / 九宫格 / 折行 / 自动视觉分组 / 素材目录搜图补图与尺寸守卫 / 宽高比不符摆法校正 / 缺图清单与提醒）
+  to_specs.py                raw → specs.json（+ 模糊切图名 / 九宫格 / 折行 / 自动视觉分组 / 素材目录搜图补图与尺寸守卫 / 图片拉伸优先+九宫格 / 透明留白对齐 / 缺图清单与提醒）
   regroup.py                 模型视觉重分组工具：outline 出大纲 / apply 执行 plan（rename/group/ungroup/to_list）
   laya_mcp.py                LayaAir IDE MCP 最小客户端
   build_lh.py                specs → .lh（IDE 建树落盘 + 落盘校正 + VALID 校验 + 清理临时 Root）
@@ -197,6 +197,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.5 | 图片尺寸规则改为**拉伸优先**：删掉 `pixel_natural_fit` 自然尺寸拟合；拉伸变形（尺寸≠切图自然尺寸）走九宫格 `sizeGrid`；时装 `img_zqmj_kpxz` 194×384 按设计尺寸+九宫格出图（卡区 MAE 25.5→18.8）；出完必须展示对比图 |
 | v1.6.4 | 删掉 `--no-check` / `--no-fit` 跳过开关（属于完整流程的一部分，不提供跳过）；`LAYA_UI_DEV=1` 的长尾复核为 dev 专属 |
 | v1.6.3 | 出完 `.lh` 后的长尾复核/逐屏分析改为 **dev 模式**专属（`LAYA_UI_DEV=1`，开发打磨技能时用）；实际使用出完汇报即结束 |
 | v1.6.2 | 默认全套功能不变，但出完 `.lh`/并排图后直接汇报收工：不再自动逐屏放大分析、手改 specs 追像素偏差、重编重渲染 |

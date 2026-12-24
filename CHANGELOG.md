@@ -2,6 +2,19 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.5] - 2026-12-24
+
+图片尺寸规则改为「**拉伸优先，变形走九宫格**」（主人定案，一条规则替代 preview 像素拟合）：
+
+### Changed
+
+- `to_specs.py`：删除 `pixel_natural_fit()` 及其调用——图片一律按设计稿 raw bbox（x/y/宽/高）出，不再被 preview 像素误差改成切图自然尺寸。
+- 拉伸会变形（节点尺寸 ≠ 切图自然尺寸）时仍自动写九宫格 `sizeGrid`（`rules/grid_db.json` 经验值优先，其次切图 `.meta` 的 `importer.sizeGrid`）。
+- 保留透明留白素材的内容区 bbox 对齐（`_alpha_bbox`/`_bbox_fit`，服装卡牌名字底 `img_wjsz_szkpmzd` 同款）。
+- 背景：时装 `img_zqmj_kpxz`（设计 194×384 / 工程旧图 194×278 发光框）曾被拟合回 278，且 preview 比对被卡牌遮挡污染而判错。新规则下 194×384 + `sizeGrid: 124,0,129,0,0`，卡区局部 MAE 25.47→18.79，整屏 27.83→27.41 / 26.03→25.33（其余三屏也各降 0.7 左右）。
+- `SKILL.md` / `README.md`：写入「图片尺寸规则」；「出完就收工」补一条——**出完必须用 present_files 展示对比图**（`check_sheet.png` + 各屏 `check_NN_side.png`），方便主人一眼定位。
+- 单测 60 例更新（`test_pixel_layer_stretches_to_design_size`、`test_ratio_mismatch_button_keeps_design_bbox`）。
+
 ## [1.6.4] - 2026-12-24
 
 删掉 v1.6.0/v1.6.1 引入的 `--no-check` / `--no-fit`（及 `--fit` / `--check`）跳过开关：render_check、preview 像素实测摆法拟合本就是完整流程的一部分，不该开关化。
