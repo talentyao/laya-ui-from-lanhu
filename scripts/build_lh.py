@@ -162,6 +162,7 @@ class Fixer:
                     self.setk(actual, k, props[k])
             if props.get("selected"):
                 self.setk(actual, "selected", True)
+            # Button 的普通子节点（子 Label）走通用 children 校验（见方法末尾）；_$child 里只有它们
         elif typ == "List":
             for k in ("width", "height", "repeatX", "repeatY", "spaceX", "spaceY", "scrollType"):
                 if k in props:

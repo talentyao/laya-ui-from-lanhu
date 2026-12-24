@@ -13,7 +13,7 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.9：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.10：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -60,6 +60,7 @@ agent_created: true
    **`itemRender` 模板不默认挂 `Reddot.ts`**（工程事实：红点挂在具体按钮/图标上，不在模板根上）；要挂就自己写进 `props._comp`。通用 prefab 的运行时内容（`IconItem` 图标、`Button1` 文案、`SkinItem` spine）静态 `.lh` 里是空壳/设计稿占位，`render_check` 看到的占位壳差异不算错。
 2. **脚本组件**：所有 `btn_` 切图生成 `Button` 时自动挂 `Button.ts`（组件 uuid 取自项目事实）。**`Reddot.ts` 不按名字猜**——`specs.decisions.md` 会标出「工程里同皮肤按钮有红点先例 ×n」；由模型决定哪些按钮要红点：重跑时加 `--reddot 层名或切图基名,...`，或直接改 `specs.json` 里对应 Button 的 `props._comp` 追加 `{"_$type":"<Reddot.ts 的 uuid>","scriptPath":"../src/script/prefab/Reddot.ts","text":""}`。红点也可能挂在 Box/Image 上（工程事实 `reddot_on_plain_nodes` 有先例）。
 3. **两态/多态按钮与整图页签（按官方经典 UI 规范）**：`stateNum` 必须等于皮肤真实态数（1/2/3），两态皮肤竖直等比切分，上半 up、下半 down，选中态对应 `labelColors` 下标 2（down）。设计稿把两态竖排整图（如 120×204）当一层导出、或只露出局部高度（如 120×94）时，一律规范到**单态尺寸 `120×102` 并底对齐**，`stateNum=2`；整张两层导出标 `selected:true`，局部露出则由 preview 像素比判定当前态。多态按钮上的设计稿文字应吸收进 `Button.label` + `labelColors`/`labelSize`（未选 `#676989`，选中 `#fffdfa` 或设计稿字色），不再叠独立 Label；普通多态按钮的选中态由 preview 像素比对给出（`how` 列写明），模型看 `check_side.png` 确认。
+   **单态按钮（stateNum=1）上的设计稿文字同样属于按钮（v1.6.10）**：文字中心在按钮矩形正中 → `Button.label`（`labelColors` 取设计稿字色三连）；文字偏在按钮可见内容区（如切图带透明留白把节点矩形撑高 60、文字居药丸中：View01 `btn_bjxt_hynv02` 172×120@-60 的「积分排名」）→ 吸成 **Button 的子 Label**（设计稿坐标、anchor 0.5，随按钮移动；工程先例 `ChatItem.jtQzBtn`、`ConquestView.btnStory` 等 36 处 Button 带子节点），严禁留成按钮外同级独立 `txt`（会被按钮切图盖住、不随按钮走）。`render_check` 也画 Button 的子节点；`build_lh.py` 子 Label 走通用 children 写回。
 4. **prefab 里的设计值**：静态 `.lh` 里 prefab 实例的运行时内容（进度条 skin/已完成宽度、文本 `15/20`、标题、头像贴图）默认按设计稿填进 `overrides` 方便开发时预览；这靠实例节点的 `_$child: [{"_$override": <prefab 子节点 id>, ...props}]` 表达。想清空某处（让运行时自己填）就删掉对应 override。
 5. **多颗星星统一用 `HeroStarListItem`**：工程 30+ 处星条（`project_facts.md` 可查）都用 `pages/hero/item/HeroStarListItem.lh`（内部 `listStar` 是 `List`，`_$id=dcze8sc4`，`img_com_star` 48×48），而不是散排多张星图或把不等星数合并成重复 List。做法是实例带 `anchorX/Y=0.5`、`width/height`（星数总宽/48）、`scaleX/Y`（单星设计尺寸÷48），并用 `_$child` override `dcze8sc4` 设 `repeatX`（星数）、`spaceX`（步长/scale−48）、`width`；升星弹窗惯用名 `curStarList`/`nextStarList`，其余 `starList`。设计稿不等星数的两组（如 4 星 / 5 星）必须是两个独立实例，不能合并成一个 List 重复。
 6. **复杂列表项抽成独立 `.lh` + `List`**：底框+星级+多行描述这类复杂行（如天赋/技能效果说明，参考 `pages/lingqi/item/LingqiSkillItem.lh`、`LingqiSkillEffItem.lh` 与 `pages/lingqi/view/LingqiSkillView.lh`）不要逐行静态铺开：先建独立 item `.lh`（运行时字段标 `_$var:true`，底框用九宫格，星条用 `HeroStarListItem`，描述用 `wordWrap+fitContent=height`），再在视图里用 `List`（`repeatX/Y`、`spaceY`、`scrollType:2`、挂 `ItemListRenderHandler.ts`）且 `itemTemplate._$ref` 指向该 item 的 prefab 实例（带 `width/height`）。固定行高取能容纳最多文本行的折中值，逐行不同文本/星数由运行时 `array` 填。

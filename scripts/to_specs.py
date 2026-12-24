@@ -2291,7 +2291,7 @@ def detect_button_selected(ctx, n, skin, nat, states, w, h):
 
 
 def find_button_label(ctx, n, w, h):
-    """多态按钮内的设计稿文本层 → Button.label（工程标准 BagEquipView.barEquip/barHeroEquip 写法）。
+    """按钮（多态/单态）上的设计稿文本层 → Button.label 或 Button 子 Label（工程标准 BagEquipView.barEquip/barHeroEquip 写法及子 Label 先例）。
     返回 (text_node, txt, size, color)；中心在按钮矩形 ±12 内、非进度数字、未被吸收。"""
     bx, by = n.get("x", 0), n.get("y", 0)
     for t in getattr(ctx, "siblings", None) or []:
@@ -2514,14 +2514,18 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                           "labelAlign": "center", "labelVAlign": "middle"})
             if sn >= 2 and selected:
                 props["selected"] = True
-            # 多态按钮内设计稿文本 → Button.label + labelColors（up,over,down；selected 按下标 2 取色）
-            label_from = None
-            if sn >= 2:
-                hit = find_button_label(ctx, n, n.get("width", 0), n.get("height", 0))
-                if hit:
-                    tnode, txt, fsize, col = hit
+            # 按钮上的设计稿文本 → 跟着按钮走（v1.6.10）：
+            #   sn>=2 多态：Button.label + labelColors（up,over,down；selected 按下标 2 取色）
+            #   sn==1 单态：文字居中于按钮矩形 → Button.label；文字偏在可见内容区（如切图带透明留白把节点矩形撑高、
+            #     或按钮是选中页签药丸而文字在药丸中）→ Button 的子 Label（按设计稿坐标贴准，按钮移动文字跟着走）
+            #   任何一种都不再作为按钮外的独立 txt 留在同级（原来会被按钮切图盖住/不随按钮走）
+            label_from, label_mode, label_kids = None, None, None
+            hit = find_button_label(ctx, n, n.get("width", 0), n.get("height", 0))
+            if hit:
+                tnode, txt, fsize, col = hit
+                if sn >= 2:
                     ctx.absorbed.add(id(tnode))
-                    label_from = txt
+                    label_from, label_mode = txt, "label"
                     props["label"] = txt
                     props["labelSize"] = fsize
                     # 工程标准写法：未选 #676989，选中 #fffdfa；selected 时设计稿字色即 down(选中)色，反之即 up 色
@@ -2529,6 +2533,26 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                         props["labelColors"] = "#676989,#676989," + col
                     else:
                         props["labelColors"] = col + "," + col + ",#fffdfa"
+                else:
+                    tcx = tnode.get("x", 0) + tnode.get("width", 0) / 2.0
+                    tcy = tnode.get("y", 0) + tnode.get("height", 0) / 2.0
+                    bcx = ox + props.get("x", 0) + (props.get("width", 0) or 0) / 2.0
+                    bcy = oy + props.get("y", 0) + (props.get("height", 0) or 0) / 2.0
+                    ctx.absorbed.add(id(tnode))
+                    label_from = txt
+                    if abs(tcx - bcx) <= 6 and abs(tcy - bcy) <= 6:
+                        label_mode = "label"
+                        props["label"] = txt
+                        props["labelSize"] = fsize
+                        props["labelColors"] = col + "," + col + "," + col
+                    else:
+                        label_mode = "child"
+                        label_kids = [{"type": "Label", "props": {
+                            "name": dedup(used, "txt_label"), "x": num(tcx - (ox + props.get("x", 0))),
+                            "y": num(tcy - (oy + props.get("y", 0))),
+                            "width": num(tnode.get("width", 0)), "height": num(tnode.get("height", 0)),
+                            "anchorX": 0.5, "anchorY": 0.5, "text": txt, "fontSize": fsize,
+                            "color": col, "fitContent": "yes", "align": "center", "valign": "middle"}}]
             props["_comp"] = _button_comps(base, ctx)
             stats["button"] = stats.get("button", 0) + 1
             # ---- 决策记录（给模型复核用）：脚本/态/选中态都是可被模型推翻的判断 ----
@@ -2546,15 +2570,20 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                 dec["how"] = "多态按钮：用 preview.png 裁剪区域与各 state 切图比像素，判定为选中态"
             else:
                 dec["how"] = "按切图自然高/节点高推断 stateNum"
-            if label_from:
+            if label_from and label_mode == "label":
                 dec["how"] += "；吸收设计稿文本「%s」→ Button.label/labelColors" % label_from
+            elif label_from and label_mode == "child":
+                dec["how"] += "；吸收按钮上的设计稿文本「%s」→ Button 子 Label（文字不在按钮矩形正中/切图带透明留白，随按钮移动）" % label_from
             dec["note"] = ""
             if base in rd_names:
                 dec["note"] = "红点：模型通过 --reddot 指定挂 Reddot.ts"
             elif fac.get(base):
                 dec["note"] = "工程里同皮肤按钮有 Reddot.ts 先例 ×%d；本次未挂（要挂请加 --reddot %s）" % (fac.get(base), base)
             stats.setdefault("decisions", []).append(dec)
-            return {"type": "Button", "props": props}
+            btn_node = {"type": "Button", "props": props}
+            if label_kids:
+                btn_node["children"] = label_kids
+            return btn_node
         return {"type": "Image", "props": props}
 
     if t == "container":

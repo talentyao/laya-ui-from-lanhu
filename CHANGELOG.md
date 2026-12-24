@@ -2,6 +2,19 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.10] - 2026-12-24
+
+按钮上的设计稿文字必须跟着按钮走（单态按钮也吸收）。
+
+### Changed
+
+- `to_specs.py` 按钮文字吸收从「仅 `stateNum>=2` 多态 → `Button.label`」扩到单态（主人反馈 View01 底栏「积分排名」留成独立 `txt` 被按钮切图盖住、不随按钮走）：
+  - 文字中心在按钮节点矩形正中（±6px）→ `Button.label` + `labelSize` + `labelColors = 字色×3`（`sn>=2` 分支保持未选 `#676989`/选中 `#fffdfa` 规则不变）；
+  - 不居中（切图带透明留白把节点矩形撑高：`btn_bjxt_hynv02` 172×120@-60，可见药丸只有下半 60；或文字居中于药丸）→ 吸成 **Button 的子 Label**（设计稿相对坐标、`anchorX/Y=0.5`、`fitContent=yes`，工程先例 `ChatItem.jtQzBtn`/`ConquestView.btnStory` 等 36 处 Button 带子节点）；`decisions.md` 记「吸收按钮上的设计稿文本「X」→ Button 子 Label（…随按钮移动）」。
+- `render_check.py`：Button 画出普通子节点（`_$child` 里的 Label/Image/Box/Button），子 Label 跟着按钮画；`build_lh.py` 子 Label 走通用 children 写回（IDE `VALID`）。
+- 实测 breakThroughAI View01：`box_285` = `grp_bj_nvdizh{img_bj_nvdizh, txt「排名奖励」(未选页签文案，不在按钮上)}` + `btn_bjxt_hynv02{Button 172×120@-60, 子 Label txt_label「积分排名」26px #a25e1b @86,89.5 anchor 0.5}` → 渲染底栏黄色药丸上出现「积分排名」，与设计稿一致；View01 MAE 11.51→11.39；10 个 `.lh` 全 VALID。
+- 单测 65 例（新增 `test_button_text_follows_button`：透明留白单态按钮→子 Label、居中单态按钮→`Button.label`、两级都不留同级独立文本）。
+
 ## [1.6.9] - 2026-12-24
 
 List 区域校验：静态模拟 1 个 / N 个 item + 非联动层扫描；行内动态内容吸进 item。

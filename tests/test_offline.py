@@ -1606,6 +1606,70 @@ class TestToSpecs(unittest.TestCase):
         self.assertEqual((item["props"]["name"], item["props"]["width"], item["props"]["height"]), ("itemRender", 576, 85))
 
 
+    def test_button_text_follows_button(self):
+        # 按钮上的设计稿文本必须跟着按钮走（v1.6.10）：不能留成按钮外的独立 txt（被按钮切图盖住/不随按钮走）
+        # 1) 单态按钮切图带透明留白（172x120 只有底部 60 可见，节点 raw 是 172x60）→ 文字不在按钮矩形正中
+        #    → 吸成 Button 的子 Label（按设计稿坐标贴准可见药丸，随按钮移动）
+        from PIL import Image
+        d = os.path.join(self.proj, "assets", "atlas", "common")
+        im = Image.new("RGBA", (172, 120), (0, 0, 0, 0))
+        im.paste(Image.new("RGBA", (172, 60), (250, 220, 90, 255)), (0, 60))
+        im.save(os.path.join(d, "btn_tab_demo.png"))
+        Image.new("RGBA", (100, 50), (30, 120, 220, 255)).save(os.path.join(d, "btn_ok_demo.png"))
+        self._write_raw([
+            {"name": "积分排名", "type": "text", "x": 221, "y": 1040, "width": 102, "height": 25, "visible": True,
+             "textStyle": {"text": "积分排名", "size": 26, "color": "#A25E1B"}},
+            {"name": "btn_tab_demo", "type": "unknown", "x": 186, "y": 1023, "width": 172, "height": 60, "visible": True,
+             "pixel": True},
+            {"name": "确定", "type": "text", "x": 130, "y": 115, "width": 40, "height": 20, "visible": True,
+             "textStyle": {"text": "确定", "size": 22, "color": "#ffffff"}},
+            {"name": "btn_ok_demo", "type": "unknown", "x": 100, "y": 100, "width": 100, "height": 50, "visible": True},
+        ])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        tree = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]
+        btns = {}
+
+        def walk(n):
+            if n.get("type") == "Button":
+                btns[n["props"]["name"]] = n
+            for c in n.get("children") or []:
+                walk(c)
+        walk(tree)
+        # ① 透明留白按钮：文字 → Button 子 Label（坐标相对按钮：文字中心 (272,1052.5) - 按钮左上 (186,963) = (86,89.5)）
+        b1 = btns["btn_tab_demo"]
+        self.assertEqual((b1["props"]["x"], b1["props"]["y"], b1["props"]["width"], b1["props"]["height"]), (186, 963, 172, 120))
+        self.assertEqual(b1["props"]["label"], "")
+        kids = b1.get("children") or []
+        self.assertEqual(len(kids), 1)
+        lb = kids[0]
+        self.assertEqual((lb["type"], lb["props"]["text"], lb["props"]["x"], lb["props"]["y"]), ("Label", "积分排名", 86, 89.5))
+        self.assertEqual((lb["props"]["fontSize"], lb["props"]["color"], lb["props"]["anchorX"], lb["props"]["anchorY"]),
+                         (26, "#a25e1b", 0.5, 0.5))
+        # ② 文字正居中于单态按钮 → 直接 Button.label + labelColors
+        b2 = btns["btn_ok_demo"]
+        self.assertEqual((b2["props"]["label"], b2["props"]["labelSize"], b2["props"]["labelColors"]), ("确定", 22, "#ffffff,#ffffff,#ffffff"))
+        self.assertEqual((b2["props"]["x"], b2["props"]["y"], b2["props"]["width"], b2["props"]["height"]), (100, 100, 100, 50))
+        self.assertFalse(b2.get("children"))
+        # 两者都不再留同级独立文本
+        names = []
+
+        def names_of(n, inside_btn=False):
+            nm = (n.get("props") or {}).get("name")
+            if not inside_btn:
+                names.append((nm, n.get("type")))
+            for c in n.get("children") or []:
+                names_of(c, inside_btn or n.get("type") == "Button")
+        for c in tree["children"]:
+            names_of(c)
+        self.assertNotIn("txt_积分排名", [x[0] for x in names])
+        self.assertEqual([x for x in names if x[1] == "Label"], [])
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("Button 子 Label", dec)
+        self.assertIn("→ Button.label/labelColors", dec)
+
+
     def test_row_scoped_badges_absorbed_into_item(self):
         # 嵌套行（外层 组 253 + 内层 组 284）合并成 1 个滚动 List 后，整层落在某行 bbox 内的根层小层
         # （名次徽章 img_phb_mq01/mq02、名次数字 4）是「行内动态内容」→ 吸进该行成为 item 的一部分（v1.6.9）

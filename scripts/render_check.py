@@ -475,6 +475,12 @@ def render_lh(d_lh, assets):
                               "center", "middle") and pdepth == 0:
                     stat["label_overflow"] += 1
                     stat.setdefault("_ovf", []).append("btn:" + str(label)[:24])
+            # 按钮的普通子节点（如文字不在按钮矩形正中时的子 Label，随按钮一起画、一起动）
+            for c in node.get("_$child") or []:
+                if c.get("_$override"):
+                    continue
+                if c.get("_$type") in ("Label", "Image", "Box", "Button"):
+                    draw(c, left, top, pdepth, count, ovr, (sx1, sy1))
         elif typ == "Label":
             stat["label"] += 1
             text = node.get("text", "")
