@@ -13,7 +13,7 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.5：没有跳过开关）
+## 完整流程（v1.6.7：没有跳过开关）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -140,7 +140,14 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
 - **纯色块** `纯色：e1eef5` → `Box{bgColor:"#e1eef5"}`。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。
-- **图片尺寸规则（v1.6.5，主人定案，唯一规则）**：图片一律**优先拉伸到设计稿尺寸**（raw bbox 的宽高、位置照用，不再做 preview 自然尺寸拟合——`pixel_natural_fit` 已删除）。拉伸会变形时（节点尺寸 ≠ 切图自然尺寸）**按九宫格方案处理**：自动写 `sizeGrid`，取值优先 `rules/grid_db.json` 经验值、其次切图 `.meta` 的 `importer.sizeGrid`（`--no-grid` 可关），控制台 `grid=N` 计数。例外：透明留白素材（整张四周透明、内容区才是节点）按内容区 bbox 对齐（`_alpha_bbox`/`_bbox_fit`，`pxfit` 记录）。
+- **图片尺寸规则（v1.6.5，主人定案，唯一规则）**
+- **List 使用规则（v1.6.7，主人定案——做 UI 不只看设计稿，还要看实际动态应用）**：
+  1. List 主要用于**滚动**（长列表/可变条数）；
+  2. 也可用于**多个动态同类型资源**的排版（如星级行 `starList`）；
+  3. **List 区域严禁有多层叠加**：候选 List 矩形内压着不属于该组的兄弟层（如两星卡之间的箭头）→ 滚动不会联动，**拒绝成 List**（`拒绝成 List(区域叠加)`），退回普通 Box；
+  4. **item 高度可以不一致**：判据 = item 主图是不是同一张（整宽底图同名）+ 连续排布（同宽同左、不重叠、间隔一致 0..24px）→ 变高纵向 List（`find_vstack_groups`/`make_vlist`，模板取首项，`spaceY`=间隔，控制台 `变高[85,137,…]`）；
+  5. **itemRender 必须单独抽成独立 `.lh`**（工程惯例：`<View基名>Item.lh` 与 view 同目录，`List.itemTemplate = {_$ref: item 实例, _$tmpl: "itemRender"}`，View 里 List 的孩子是 item prefab 实例而不是内联 Box）——`build_lh.py` 自动把 specs 里的内联 Box itemRender 先建成独立 item `.lh`、读 `.meta` uuid 再实例化到 List 里；
+  6. 做成 List 的区域是**动态部分，不要求 MAE 下降/与设计稿逐像素一致**（render_check 静态按模板重复仅为近似）；**非动态部分仍必须与设计稿一致**。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、Box/List 宽高重算、半像素取整、根加边距——`build_lh.py` 按 spec 逐节点写回（幂等），prefab 实例走 `instantiatePrefab` 并写回 `_$child` overrides、`_$comp` 脚本、Button `selected`；清残留临时 `Root*`。
 
 ## 验收与汇报（每次生成完必须给）

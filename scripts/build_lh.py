@@ -215,6 +215,54 @@ def _num(v):
     return int(v) if v.is_integer() else v
 
 
+def _extract_item_units(specs, out_dir):
+    """List 的内联 itemRender(Box) → 独立 item unit：<View 基名>Item.lh（同 view 多个 List 再编号 Item2/Item3…）。
+    返回 item units 列表（每个带 parent unit / list node 引用），并把 list.children[0] 先记下原内联节点待建后替换。"""
+    units = []
+    used_names = set()
+    for u in specs:
+        stem = u["file"][:-3] if u["file"].endswith(".lh") else u["file"]
+        if stem.endswith("View"):
+            stem = stem[:-4]
+        n_item = 0
+        def walk(n):
+            nonlocal n_item
+            if not isinstance(n, dict):
+                return
+            if n.get("type") == "List":
+                ch = n.get("children") or []
+                it = ch[0] if len(ch) == 1 else None
+                if it and it.get("type") == "Box" and it.get("props", {}).get("name") == "itemRender" and not it.get("prefab"):
+                    n_item += 1
+                    nm = stem + ("Item" if n_item == 1 else "Item%d" % n_item)
+                    while nm in used_names:
+                        nm += "_"
+                    used_names.add(nm)
+                    iw = it["props"].get("width", 0)
+                    ih = it["props"].get("height", 0)
+                    itree = {"type": "Box", "props": {"name": "Root", "x": 0, "y": 0, "width": iw, "height": ih},
+                             "children": it.get("children") or []}
+                    units.append({"file": nm + ".lh", "index": -1, "tree": itree, "_parent": u, "_list": n,
+                                  "_item": it, "_iw": iw, "_ih": ih})
+            for c in n.get("children") or []:
+                walk(c)
+        walk(u.get("tree"))
+    return units
+
+
+def _build_one(mcp, tree, out_dir, file, abs_dir):
+    """建一个 .lh 并返回 (ok, node_count, msg)。"""
+    r = mcp.tool("ExecutePluginScript", {"editorCode": EDITOR_CODE, "timeoutMs": 120000,
+                                         "args": {"tree": tree, "savePath": out_dir, "saveName": file}})
+    val = r.get("data", r).get("value", r) if isinstance(r, dict) else r
+    if isinstance(val, dict) and val.get("error"):
+        return False, 0, val["error"][:300]
+    lh = os.path.join(abs_dir, file)
+    if not os.path.exists(lh):
+        return False, 0, "未找到落盘文件 %s" % lh
+    return True, 0, ""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--specs", required=True)
@@ -257,14 +305,62 @@ def main():
             print("cleanup warn:", str(e)[:120])
 
     clean_temp()
+    # v1.6.7：itemRender 抽独立 .lh（工程惯例：List.itemTemplate 指向独立 <Xxx>Item.lh，不把 item 内联在 View 里）
+    item_units = _extract_item_units(specs, out_dir)
+    built_items = []
+    for iu in item_units:
+        t0 = time.time()
+        ok, _nc, emsg = _build_one(mcp, iu["tree"], out_dir, iu["file"], abs_dir)
+        if not ok:
+            print("[item] %-24s BUILD FAIL %.1fs %s" % (iu["file"], time.time() - t0, emsg))
+            continue
+        lh = os.path.join(abs_dir, iu["file"])
+        d = json.load(open(lh, encoding="utf-8"))
+        nfix = 0
+        if not args.no_fix:
+            before = fixer.n
+            fixer.fix(d, iu["tree"])
+            nfix = fixer.n - before
+            with open(lh, "w", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(d, ensure_ascii=False, indent=2))
+        mcp.tool("Laya_RefreshAssetDatabase", {})
+        mpath = lh + ".meta"
+        if not os.path.exists(mpath):
+            mpath = os.path.splitext(lh)[0] + ".meta"
+        uuid = ""
+        try:
+            uuid = (json.load(open(mpath, encoding="utf-8")) or {}).get("uuid", "")
+        except Exception as e:
+            print("  item meta read warn:", str(e)[:120])
+        if not uuid:
+            print("[item] %-24s BUILD FAIL: 未取到 uuid (%s)" % (iu["file"], mpath))
+            continue
+        rel = "assets/" + out_dir + "/" + iu["file"]
+        nm = os.path.splitext(iu["file"])[0]
+        # 主树里该 List 的唯一孩子 → prefab 实例（itemTemplate 指向它）
+        iu["_list"]["children"] = [{"prefab": uuid, "prefab_path": rel,
+                                    "props": {"name": nm, "x": 0, "y": 0, "width": iu["_iw"], "height": iu["_ih"]}}]
+        node_count = _count_lh(d)
+        print("  [item] %-22s OK  nodes=%d fixed=%d uuid=%s  %.1fs  ← %s/%s" % (
+            iu["file"], node_count, nfix, uuid[:8], time.time() - t0, iu["_parent"]["file"], iu["_list"]["props"].get("name")))
+        built_items.append(iu)
+
     built = []
     for u in specs:
         if args.only and u["index"] not in args.only:
             continue
         t0 = time.time()
-        r = mcp.tool("ExecutePluginScript", {"editorCode": EDITOR_CODE, "timeoutMs": 120000,
-                                             "args": {"tree": u["tree"], "savePath": out_dir, "saveName": u["file"]}})
-        val = r.get("data", r).get("value", r) if isinstance(r, dict) else r
+        def _try_build():
+            rr = mcp.tool("ExecutePluginScript", {"editorCode": EDITOR_CODE, "timeoutMs": 120000,
+                                                  "args": {"tree": u["tree"], "savePath": out_dir, "saveName": u["file"]}})
+            vv = rr.get("data", rr).get("value", rr) if isinstance(rr, dict) else rr
+            return vv
+        val = _try_build()
+        if isinstance(val, dict) and val.get("error"):
+            # IDE 偶发把临时根挂到 3D 场景（不能插入2D节点到3D节点下）：清临时根后重试一次
+            clean_temp()
+            time.sleep(0.3)
+            val = _try_build()
         if isinstance(val, dict) and val.get("error"):
             print("[%d] %-24s BUILD FAIL %.1fs %s" % (u["index"], u["file"], time.time() - t0, val["error"][:300]))
             continue
@@ -290,7 +386,7 @@ def main():
     # 校验
     mcp.tool("Laya_RefreshAssetDatabase", {})
     bad = 0
-    for u in built:
+    for u in built_items + built:
         rel = "assets/" + out_dir + "/" + u["file"]
         vr = mcp.tool("Laya_ValidateLayaAsset", {"file_path": rel})
         valid = bool(vr.get("success")) and bool((vr.get("data") or {}).get("valid", True))

@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.5** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.7** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **完整流程（v1.6.5）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png`）再汇报。
+> **完整流程（v1.6.7）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png`）再汇报。
 
 ## 特性
 
@@ -35,7 +35,8 @@
 - **离线渲染按引擎语义**：用工程默认字体（`PlayerSettings.defaultFont` → `assets/subset.TTF`），文本框 + `align/valign` + `wordWrap` 折行 + leading 行推进与运行时同口径，并统计 `label_overflow`（放不下文本框的 Label，应为 0）。工程没配 `PlayerSettings.defaultFont` 时按平台找兜底字体（Windows msyh/simhei → Linux wqy-zenhei / Noto CJK → macOS PingFang，都没有再用 Pillow 内置字体），Linux 上同样可跑。
 - **素材搜索同名尺寸守卫**：`asset_search` 按名命中的候选要验尺寸——同尺寸 ±20%、等比放大 1.4~4.5（@2x/@3x/@4x 切片）、`btn_` 竖排多态按钮（宽≈节点宽，高=节点高×2/3/4）才导入；同名但对不上的（例：720×1279 背景层「聊天」撞上 4568×2591 的聊天界面拼图）不拷贝、不生成 Image，按缺图记入 `missing.json`（`rejected`）并在 `missing.md` 单列「已拒绝（疑似误配）」。
 - **缺失位图从 preview 裁切兜底（`--cover-missing`，默认关）**：设计稿把整屏/整块导出成一张位图（整屏拼合图、PSD 像素层 `图层 1266`/`白色块` 等）且工程 atlas 与素材目录都没有时，从整板 `preview.png` 按画板原点+节点坐标裁出存 `assets/<found-dir>/_pv/` 并生成 Image，让并排图可读；裁出的是设计稿最终画面（文字/头像/按钮已烤进图里），**只作视觉占位、不可上线**。占位图不会留在工程里：不带开关重跑 `to_specs` 自动清理 `_pv/`，`build_lh` 默认拒绝引用 `_pv/` 的 specs（exit 4，对照预览需 `--allow-placeholder`），`render_check` 输出 `placeholder` 计数（交付必须 0）。
-- **图片尺寸规则（v1.6.5）**：图片优先**拉伸到设计稿尺寸**（不再做 preview 自然尺寸拟合，`pixel_natural_fit` 已删除）；拉伸会变形（节点尺寸 ≠ 切图自然尺寸）时走**九宫格**：有 `rules/grid_db.json` 经验值或切图 `.meta` 的 `sizeGrid` 就自动写 `sizeGrid`（`--no-grid` 可关）。透明留白素材仍按内容区 bbox 对齐（`pxfit`）。
+- **图片尺寸规则（v1.6.5）**
+- **List 使用规则（v1.6.7）**：List 用于滚动与多个动态同类型资源排版（starList）；**List 区域严禁多层叠加**（矩形内有非组内兄弟层→拒绝成 List）；**item 高度可不同**（主图同一张整宽底图 + 连续排布/间隔一致 → 变高纵向 List）；**itemRender 抽独立 `.lh`**（`<View基名>Item.lh`，`itemTemplate` 指向该 prefab 实例；`build_lh.py` 自动建 item 文件并读 uuid）；做成 List 的动态区不看 MAE，非动态区仍与设计稿一致。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、重算 Box/List 宽高、半像素取整——`build_lh.py` 按 spec 逐节点写回（幂等），并清理场景里残留的临时 `Root*`（不保存场景）。
 - **环境自举**：`bootstrap.py` 检查 Python 依赖、自动安装 `lanhu-mcp` fork（仓库自带 `vendor/lanhu-mcp` 源码）、登记 `mcp.json`（改前备份）、提醒登录蓝湖与打开 LayaAir IDE 的 AI/MCP 服务。
 
@@ -197,6 +198,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.7 | List 使用规则：禁多层叠加（升星前后两卡+箭头 `gridList` 误用→退成普通 Box）；变高 item（主图同张+间隔一致）→垂直 `rowList`（天赋详情两屏 7 星级条）；itemRender 抽独立 `.lh`（`FashionSkillDetailItem.lh` / `FashionAttrDetailItem.lh`）；动态区不看 MAE |
 | v1.6.5 | 图片尺寸规则改为**拉伸优先**：删掉 `pixel_natural_fit` 自然尺寸拟合；拉伸变形（尺寸≠切图自然尺寸）走九宫格 `sizeGrid`；时装 `img_zqmj_kpxz` 194×384 按设计尺寸+九宫格出图（卡区 MAE 25.5→18.8）；出完必须展示对比图 |
 | v1.6.4 | 删掉 `--no-check` / `--no-fit` 跳过开关（属于完整流程的一部分，不提供跳过）；`LAYA_UI_DEV=1` 的长尾复核为 dev 专属 |
 | v1.6.3 | 出完 `.lh` 后的长尾复核/逐屏分析改为 **dev 模式**专属（`LAYA_UI_DEV=1`，开发打磨技能时用）；实际使用出完汇报即结束 |

@@ -2,6 +2,18 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.7] - 2026-12-24
+
+List 使用规则按主人定案重做（做 UI 不只看设计稿贴不贴合，还要看实际动态应用）：
+
+### Changed
+
+- `to_specs.py`：List 区严禁多层叠加——候选 List 矩形内有非组内兄弟层（如 FashionStarUpView 两卡之间的箭头 `img_wj_xiayjjt`）→ 拒绝成 List（日志 `拒绝成 List(区域叠加)`），退回普通 Box 组（`box_04`/`box_04_2`）。
+- `to_specs.py`：变高纵向 List——`find_vstack_groups()` 按「同宽同左、不重叠、相邻间隔一致 0..24px、主图（整宽底图）同名」识别多个 container；`make_vlist()` 生成垂直 List（模板取首项、`spaceY`=间隔、`repeatY`=项数）。天赋详情两屏的 7 个星级条（主图 `img_com_ejklsctd` 宽 576，高 85/85/85/137/85/165/165，间隔 7）→ `rowList r1x7 576x849 变高[85,85,85,137,85,165,165] spaceY=7`。
+- `build_lh.py`：**itemRender 抽成独立 `.lh`**（工程惯例，参考 `Act10010Item.lh` / `LingqiSkillItem.lh` 等）：先把内联 Box itemRender 建成同目录 `<View基名>Item.lh`（多 List 依次 `Item2`…），fix 后读 `.lh.meta` uuid 并校验 VALID，再把 View 里 List 的唯一孩子换成该 item 的 prefab 实例（`itemTemplate._$ref` 指向它）。本次产出 `FashionSkillDetailItem.lh`、`FashionAttrDetailItem.lh`（各 12 节点 VALID）。
+- 规则明确：做成 List 的区域是动态部分，**不看 MAE 下降**（静态渲染按模板重复，天赋两屏 MAE 24→31 属预期）；**非动态部分仍与设计稿一致**。
+- 单测 62 例（新增 `test_list_rejected_when_sibling_overlaps_area`、`test_variable_height_vertical_list`）。
+
 ## [1.6.5] - 2026-12-24
 
 图片尺寸规则改为「**拉伸优先，变形走九宫格**」（主人定案，一条规则替代 preview 像素拟合）：

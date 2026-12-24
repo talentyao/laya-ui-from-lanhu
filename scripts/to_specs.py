@@ -1200,6 +1200,60 @@ def _parent_info(parent):
     return d
 
 
+def _main_image(n):
+    """容器的「主图」：子层里宽度 ≥ 容器宽 90% 的图像层中面积最大的那张；返回 (规整基名, 宽) 或 None。"""
+    ex = extent(n)
+    cw = ex[2] - ex[0]
+    best = None
+    for c in n.get("children") or []:
+        if c.get("type") not in ("unknown", "image"):
+            continue
+        ce = extent(c)
+        w, h = ce[2] - ce[0], ce[3] - ce[1]
+        if cw <= 0 or w < 0.9 * cw:
+            continue
+        if best is None or w * h > best[0]:
+            best = (w * h, norm_base(str(c.get("name") or "")), w)
+    return (best[1], best[2]) if best else None
+
+
+def find_vstack_groups(nodes, exclude_ids=None):
+    """变高纵向 List：item 高度不必完全相同——判据按主人定的「item 主图是不是同一张 + 连续排布」：
+    同宽、同左、上下不重叠、相邻间隔一致（0..24px）、主图（整宽底图）规整名相同的多个 container → 一个垂直 List。"""
+    exclude_ids = exclude_ids or set()
+    conts = [n for n in nodes if n.get("type") == "container" and n.get("children") and id(n) not in exclude_ids]
+    buckets = defaultdict(list)
+    for n in conts:
+        mi = _main_image(n)
+        if not mi:
+            continue
+        ex = extent(n)
+        w = ex[2] - ex[0]
+        buckets[(mi[0], int(round(w)), int(round(ex[0])))].append(n)
+    out = []
+    for (mk, w, x), mem in buckets.items():
+        if len(mem) < 2:
+            continue
+        mem.sort(key=lambda n: extent(n)[1])
+        runs, cur, gaps = [], [mem[0]], []
+        for n in mem[1:]:
+            pb = extent(cur[-1])[3]
+            y = extent(n)[1]
+            gap = y - pb
+            ok = -2 <= gap <= 24 and (not gaps or abs(gap - gaps[0]) <= 4)
+            if ok:
+                gaps.append(gap)
+                cur.append(n)
+            else:
+                runs.append(cur)
+                cur, gaps = [n], []
+        runs.append(cur)
+        for run in runs:
+            if len(run) >= 2:
+                out.append({"members": run, "base": mk, "gap": gaps[0] if gaps else 0})
+    return out
+
+
 def find_flat_rows(nodes, exclude_ids=None):
     """识别「平铺散层」构成的等距列表：设计稿常把每行压成一张 550x153 位图（组 1 拷贝 9~12），
     而按钮/次数/价格等是同层散落的小图层，没有包在每行 container 里。find_groups 只认 container，
@@ -1252,6 +1306,26 @@ def find_flat_rows(nodes, exclude_ids=None):
         for m in g["members"]:
             taken.add(id(m))
     return out
+
+
+def make_vlist(g, ox, oy, used, stats, ctx, parent=None):
+    """变高纵向 List：itemRender 模板 = 第 1 个 container 的内容（Box 尺寸取其高度，运行时按数据改 item 高度）。"""
+    mem = g["members"]
+    tpl = mem[0]
+    tx, ty = extent(tpl)[0], extent(tpl)[1]
+    tw, th = extent(tpl)[2] - tx, extent(tpl)[3] - ty
+    totalH = extent(mem[-1])[3] - ty
+    item_kids = convert_children(tpl.get("children", []), tx, ty, stats, ctx,
+                                 {"name": "List", "w": num(tw), "h": num(th)})
+    item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
+                                     "width": num(tw), "height": num(th)}, "children": item_kids}
+    props = {"name": dedup(used, "rowList"), "x": num(tx - ox), "y": num(ty - oy),
+             "width": num(tw), "height": num(totalH),
+             "repeatX": 1, "repeatY": len(mem), "spaceX": 0, "spaceY": num(g["gap"]),
+             "scrollType": 2, "_comp": ITEM_LIST_COMP}
+    hs = [num(extent(m)[3] - extent(m)[1]) for m in mem]
+    stats["lists"].append("%s %s r1x%d %dx%d 变高[%s]" % (props["name"], g["base"], len(mem), num(tw), num(totalH), ",".join(str(h) for h in hs)))
+    return {"type": "List", "props": props, "children": [item]}
 
 
 def make_flat_list(f, ox, oy, used, stats, ctx, parent=None):
@@ -1847,11 +1921,39 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     ctx.prefab_absorbed = set(by_abs)   # 已被 prefab 吸收的层不再作为 Button.label 候选
     rest = [n for n in nodes if id(n) not in by_abs]
     groups = find_groups(rest)
+
+    def _grect(g):
+        rs = [extent(m) for m in g["members"]]
+        return (min(r[0] for r in rs), min(r[1] for r in rs), max(r[2] for r in rs), max(r[3] for r in rs))
+
+    # v1.6.6 List 区域严禁多层叠加：候选 List 范围内压着不属于该组的兄弟层（如两卡之间的箭头、行间独立小层）
+    # → 滚动时这些层不会跟着联动，不能做成 List，退回普通 Box 组
+    kept_groups = []
+    for g in groups:
+        gr = _grect(g)
+        mset = set(id(m) for m in g["members"])
+        overlap = [n for n in rest if id(n) not in mset and _rinter(gr, extent(n)) > 16
+                   and _rarea(extent(n)) < 0.9 * max(1, _rarea(gr))]
+        if overlap:
+            if stats is not None:
+                stats["lists"].append("拒绝成 List(区域叠加): %s 被 %s 压住" % (
+                    g["base"], "、".join(str(o.get("name")) for o in overlap[:3])))
+            continue
+        kept_groups.append(g)
+    groups = kept_groups
     gid = {}
     consumed = set()
     for g in groups:
         for m in g["members"]:
             gid[id(m)] = g
+            consumed.add(id(m))
+    # 变高纵向 List（同宽/同左/间隔一致/主图同一张）——item 高度可以不同
+    vgid = {}
+    for g in find_vstack_groups([n for n in rest if id(n) not in consumed], exclude_ids=set(by_abs)):
+        if any(id(m) in consumed for m in g["members"]):
+            continue
+        for m in g["members"]:
+            vgid[id(m)] = g
             consumed.add(id(m))
     # 平铺散层列表：在常规 container 分组之外再识别一轮
     flat = find_flat_rows([n for n in rest if id(n) not in consumed], exclude_ids=set(by_abs))
@@ -1885,6 +1987,15 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
                 continue
             g["done"] = True
             node = make_list(g, ox, oy, used, stats, ctx, parent)
+            if node:
+                out.append((None, node))
+            continue
+        vg = vgid.get(id(n))
+        if vg is not None:
+            if vg.get("done"):
+                continue
+            vg["done"] = True
+            node = make_vlist(vg, ox, oy, used, stats, ctx, parent)
             if node:
                 out.append((None, node))
             continue

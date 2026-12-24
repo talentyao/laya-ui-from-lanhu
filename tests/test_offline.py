@@ -1555,6 +1555,56 @@ class TestToSpecs(unittest.TestCase):
         p2 = idx2["img_wjsz_szkpmzd"]["props"]
         self.assertEqual((p2["x"], p2["y"], p2["width"], p2["height"]), (178, 906, 162, 245))
 
+    def test_list_rejected_when_sibling_overlaps_area(self):
+        # 两个同规格卡牌容器并排（find_groups 会想做成 gridList），但中间压着兄弟层箭头（不在 item 里）
+        # → 滚动时箭头不联动，禁止成 List，退回普通 Box
+        self._atlas_img("img_card.png", (162, 245))
+        self._atlas_img("img_arrow.png", (34, 34))
+        nodes = []
+        for nm, x in (("卡牌04", 107), ("卡牌04 拷贝", 427)):
+            nodes.append({"name": nm, "type": "container", "x": x, "y": 514, "width": 162, "height": 245, "visible": True, "children": [
+                {"name": "img_card", "type": "unknown", "x": x, "y": 514, "width": 162, "height": 245, "visible": True},
+            ]})
+        nodes.append({"name": "img_arrow", "type": "unknown", "x": 344, "y": 618, "width": 34, "height": 34, "visible": True})
+        self._write_raw(nodes)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertIn("拒绝成 List", out)
+        tree = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]
+        types = []
+        stack = [tree]
+        while stack:
+            n = stack.pop()
+            types.append(n.get("type"))
+            stack.extend(n.get("children") or [])
+        self.assertNotIn("List", types)
+
+    def test_variable_height_vertical_list(self):
+        # 纵向连续排布的多个 container：同宽同左、间隔一致、主图同一张（整宽底图），但高度不同 → 一个垂直 List
+        self._atlas_img("img_rowbg.png", (576, 85))
+        nodes = []
+        y = 257
+        for nm, h in (("01", 85), ("02", 137), ("03", 85)):
+            nodes.append({"name": nm, "type": "container", "x": 73, "y": y, "width": 576, "height": h, "visible": True, "children": [
+                {"name": "img_rowbg", "type": "unknown", "x": 73, "y": y, "width": 576, "height": h, "visible": True},
+                _rnode(_text("说明文字", 225, y + 20, 200, 22, "增伤+20%", 22, {"r": 51, "g": 51, "b": 55})),
+            ]})
+            y += h + 7
+        self._write_raw(nodes)
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        self.assertIn("变高[85,137,85]", out)
+        tree = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]
+        lists = [c for c in tree["children"] if c["type"] == "List"]
+        self.assertEqual(len(lists), 1, out)
+        p = lists[0]["props"]
+        self.assertEqual((p["repeatX"], p["repeatY"], p["spaceY"]), (1, 3, 7))
+        self.assertEqual((p["width"], p["height"]), (576, 85 + 7 + 137 + 7 + 85))
+        item = lists[0]["children"][0]
+        self.assertEqual((item["props"]["name"], item["props"]["width"], item["props"]["height"]), ("itemRender", 576, 85))
+
 
 class TestConfig(unittest.TestCase):
     def setUp(self):
