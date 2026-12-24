@@ -1715,19 +1715,23 @@ class TestToSpecs(unittest.TestCase):
                 _acc(c)
         _acc(item)
         self.assertIn("img_phb_mq01", names)                    # 首行徽章成为模板里的行内动态槽位
-        flat = []
+        # v1.6.11：名次数字 4 是首行模板没有的独有状态元素（徽章图 vs 名次数字 = 同一槽位的不同状态）→ 并入模板
+        self.assertIn("txt_4", names)
+        outside = []
 
-        def walk(n):
-            flat.append((n.get("props") or {}).get("name"))
+        def walk(n, inside_list=False):
+            if not inside_list:
+                outside.append((n.get("props") or {}).get("name"))
             for c in n.get("children") or []:
-                walk(c)
+                walk(c, inside_list or n.get("type") == "List")
         for c in tree["children"]:
             walk(c)
-        self.assertNotIn("img_phb_mq02", flat)                  # 其它行徽章是同槽位数据变体，不留在根层
-        self.assertNotIn("txt_4", flat)                         # 行内名次数字也不留在根层（不随 List 滚动=露馅）
+        self.assertNotIn("img_phb_mq02", outside)               # 其它行徽章是同槽位数据变体，不留在根层
+        self.assertNotIn("txt_4", outside)                      # 名次数字只在 item 模板里，不留在根层（不随 List 滚动=露馅）
         dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
         self.assertIn("List 区域（1）", dec)
         self.assertIn("行内动态层吸进 item", dec)
+        self.assertIn("合并 3 个 item 的状态特性", dec)
 
     def test_list_check_unlinked_overlay_and_sim(self):
         # list_check：模拟 1 个 / N 个静态 item 的输入采集 + 「画在 List 之上且压在区域里」的嫌疑层扫描
@@ -1808,3 +1812,101 @@ class TestConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestItemStateMergeAndTileGrid(unittest.TestCase):
+    """v1.6.11：List 的单个 item 模板要合并设计稿多个 item 的状态特性；规则网格（4x2 / 3x1）优先成 gridList。"""
+
+    def test_merge_row_variants_merges_states(self):
+        # 模板首行：行底图 + 徽章 img_phb_mq01缩放70%；其它行：徽章 02/03（同槽位皮肤变体）、名次文字 4/5（独有状态元素）
+        bg = {"name": "img_jbxt_klsdi", "type": "unknown", "x": 61, "y": 296, "width": 594, "height": 116, "visible": True}
+        mq01 = {"name": "img_phb_mq01缩放70%", "type": "unknown", "x": 83, "y": 315, "width": 78, "height": 75, "visible": True}
+        tpl = {"name": "组 253", "type": "container", "x": 61, "y": 296, "width": 594, "height": 116, "children": [bg, mq01]}
+
+        def row(y, kids):
+            return {"name": "行%d" % y, "type": "container", "x": 61, "y": y, "width": 594, "height": 116, "children": kids}
+
+        def numtxt(t, x, y, w, h):
+            return {"name": t, "type": "text", "x": x, "y": y, "width": w, "height": h, "visible": True,
+                    "textStyle": {"text": t, "size": 36, "color": "#333337"}}
+        others = [
+            row(418, [dict(bg, y=418), {"name": "img_phb_mq02缩放80%", "type": "unknown", "x": 88, "y": 444, "width": 68, "height": 65, "visible": True}]),
+            row(662, [dict(bg, y=662), numtxt("4", 112, 707, 20, 26)]),
+            row(784, [dict(bg, y=784), numtxt("5", 113, 829, 18, 27)]),
+        ]
+        stats = {}
+        extras, notes = to_specs.merge_row_variants(tpl["children"], others, (61, 296, 655, 412), stats, "r1x4")
+        self.assertEqual([e["name"] for e in extras], ["4"])          # 名次数字是模板没有的独有状态元素 → 并入模板
+        self.assertEqual((extras[0]["x"], extras[0]["y"]), (112, 707 - (662 - 296)))  # 换算到模板坐标系
+        self.assertTrue(any("img_phb_mq01缩放70%→img_phb_mq02缩放80" in x for x in notes), notes)
+        self.assertTrue(any("文本 '4'→'5'" in x for x in notes), notes)
+        ln = stats["list_notes"][-1]
+        self.assertIn("合并 4 个 item 的状态特性", ln)
+        self.assertIn("并入 1 个独有状态元素（4）", ln)
+        self.assertIn("同槽位变体", ln)
+
+    def test_promote_grids_4x2_and_3x1(self):
+        # ---- 4x2：8 个加成格（两个已镶嵌「图标+文字+角标」，六个空槽「20-10 解锁」）+ 压在上面的提示气泡
+        cells = []
+        xs = (24, 155, 286, 417)
+        for ri in (0, 1):
+            for ci, x in enumerate(xs):
+                occ = (ri == 0 and ci < 2)
+                if occ:
+                    y, w, h = 0, 103, 107
+                    kids = [
+                        {"type": "Image", "props": {"name": "img_mp_zi", "x": 0, "y": 4, "width": 102, "height": 103, "skin": "atlas/a/img_mp_zi.png"}},
+                        {"type": "Label", "props": {"name": "txt_br", "x": 51.5, "y": 55, "width": 77, "height": 26, "anchorX": 0.5, "anchorY": 0.5, "text": "暴击率", "fontSize": 22, "color": "#d94fd0"}},
+                        {"type": "Box", "props": {"name": "grp_sd_ptm", "x": 79, "y": 0, "width": 24, "height": 24}, "children": [
+                            {"type": "Image", "props": {"name": "img_sd_ptm", "x": 0, "y": 0, "width": 24, "height": 24, "skin": "atlas/a/img_sd_ptm.png"}},
+                            {"type": "Label", "props": {"name": "txt_3", "x": 12, "y": 12, "width": 10, "height": 16, "anchorX": 0.5, "anchorY": 0.5, "text": "3", "fontSize": 16, "color": "#ffffff"}}]}]
+                else:
+                    y, w, h = (4 if ri == 0 else 124), 102, 103
+                    kids = [
+                        {"type": "Image", "props": {"name": "img_ggzj_kd02", "x": 0, "y": 0, "width": 102, "height": 103, "skin": "atlas/a/img_ggzj_kd02.png"}},
+                        {"type": "Label", "props": {"name": "txt_20_10", "x": 50.5, "y": 51.5, "width": 69, "height": 51, "anchorX": 0.5, "anchorY": 0.5, "text": "20-10\n解锁", "fontSize": 22, "color": "#3f6ab8"}}]
+                cells.append({"type": "Box", "props": {"name": "grp_kd%d%d" % (ri, ci), "x": x, "y": y, "width": w, "height": h}, "children": kids})
+        tip = {"type": "Box", "props": {"name": "grp_tips", "x": 0, "y": 71, "width": 170, "height": 73}, "children": [
+            {"type": "Label", "props": {"name": "txt_tip", "x": 80, "y": 30, "width": 120, "height": 22, "text": "暴击率+15%", "fontSize": 20, "color": "#ffffff"}}]}
+        stats = {"lists": [], "list_notes": []}
+        out = to_specs.promote_grids(cells + [tip], stats)
+        lists = [n for n in out if n.get("type") == "List"]
+        self.assertEqual(len(lists), 1, stats)
+        p = lists[0]["props"]
+        self.assertEqual((p["name"], p["repeatX"], p["repeatY"], p["x"], p["y"]), ("gridList", 4, 2, 24, 0))
+        self.assertEqual((p["width"], p["height"]), (494.5, 223))
+        self.assertAlmostEqual(p["spaceX"], 28.83, places=1)
+        self.assertEqual(p["spaceY"], 17)
+        item = lists[0]["children"][0]
+        self.assertEqual((item["props"]["width"], item["props"]["height"]), (102, 103))     # 中位尺寸格当模板
+        inames = [c["props"]["name"] for c in item["children"]]
+        self.assertEqual(inames[0], "img_ggzj_kd02")
+        self.assertIn("grp_sd_ptm", inames)                    # 已镶嵌格的角标并入模板
+        self.assertIn("txt_br", inames)                        # 已镶嵌格的文字状态并入模板
+        self.assertNotIn("img_mp_zi", inames)                  # 同槽位皮肤变体只记账不重复加节点
+        self.assertEqual([n["props"]["name"] for n in out][-1], "grp_tips")   # 气泡留作上层叠加层且排在 List 之后
+        self.assertTrue(any("叠加层" in x for x in stats["lists"]), stats)
+
+        # ---- 3x1：三张选择卡，第一张外套高亮框（拆壳：内层卡当格子，外壳只留边框叠在 List 之后）
+        def card(nm, x, y, txt="暴击率"):
+            return {"type": "Box", "props": {"name": nm, "x": x, "y": y, "width": 141, "height": 165}, "children": [
+                {"type": "Image", "props": {"name": "img_card", "x": 0, "y": 0, "width": 141, "height": 165, "skin": "atlas/a/img_card.png"}},
+                {"type": "Box", "props": {"name": "box_in", "x": 17, "y": 9, "width": 107, "height": 141}, "children": [
+                    {"type": "Label", "props": {"name": "txt", "x": 53, "y": 20, "width": 77, "height": 26, "text": txt, "fontSize": 22, "color": "#ffffff"}}]}]}
+        wrap = {"type": "Box", "props": {"name": "grp_hl", "x": 0, "y": 41, "width": 169, "height": 188}, "children": [
+            {"type": "Image", "props": {"name": "img_hl", "x": 0, "y": 0, "width": 169, "height": 188, "skin": "atlas/a/img_hl.png"}},
+            card("card", 14, 13)]}
+        kids = [wrap, card("card_2", 204, 54), card("card_3", 394, 54),
+                {"type": "Label", "props": {"name": "txt_title", "x": 273.5, "y": 11.5, "width": 95, "height": 23, "anchorX": 0.5, "text": "选择加成", "fontSize": 22, "color": "#333333"}}]
+        st2 = {"lists": [], "list_notes": []}
+        out2 = to_specs.promote_grids(kids, st2)
+        ls2 = [n for n in out2 if n.get("type") == "List"]
+        self.assertEqual(len(ls2), 1, st2)
+        p2 = ls2[0]["props"]
+        self.assertEqual((p2["repeatX"], p2["repeatY"], p2["x"], p2["y"], p2["width"], p2["height"], p2["spaceX"], p2["spaceY"]),
+                         (3, 1, 14, 54, 521, 165, 49, 0))
+        self.assertEqual([n["props"]["name"] for n in out2], ["gridList", "grp_hl", "txt_title"])   # 高亮外壳在 List 之上
+        self.assertEqual([c["props"]["name"] for c in out2[1]["children"]], ["img_hl"])           # 外壳已拆出卡，只留边框
+        # 单行 2 格不成网格（太像普通两按钮并排）
+        two = [card("c", 0, 0), card("c_2", 190, 0)]
+        self.assertEqual(len(to_specs.promote_grids(two, {"lists": [], "list_notes": []})), 2)

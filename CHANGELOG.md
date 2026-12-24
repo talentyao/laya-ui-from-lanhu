@@ -2,6 +2,34 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.11] - 2026-12-24
+
+List 的单个 item 模板要合并设计稿多个 item 的**状态特性**；规则网格（4x2 / 3x1）大胆优先成 `gridList`。
+
+### Added
+
+- `to_specs.py` `merge_row_variants(tpl_children, other_items, tb, stats, list_label)`（`make_list`/`make_vlist` 共用）：设计稿同一 List 里各 item 长得不一样，只是告诉开发「这个 item 会有这些状态」——做单个 item 模板（itemRender）时合并各 item 的特性：
+  - **同槽位同类变体**（`img_phb_mq01缩放70%`→`02/03` 皮肤、`img_ggzj_wdd`→`ywch` 状态章、名次文本 `4`→`5`（同字号同色））不重复加节点，只记入 decisions `同槽位变体 …`（运行时换 skin/text）；
+  - 模板没有的**独有状态元素**（同槽位不同元素：名次徽章图 vs 名次数字 `4`；`领取` 按钮 vs `未达成/已完成` 状态章）并进模板（`并入 N 个独有状态元素（…）`）；设计稿调色/调整层（色相/饱和度/曲线/色阶…）不是状态元素，忽略；
+  - 并入的 extras 放在 raw 列表**最前**（=绘制最上层）——放末尾会被行底图 `img_jbxt_klsdi` 盖住，单 item 模拟图里徽章与名次数字整块消失；`others` 改为「除模板节点自身外的全部 item」（网格模板不一定是首格）。
+- `to_specs.py` `promote_grids`（`convert_children` 末尾，`auto_group` 之后）：**规格层的规则网格 → `gridList`**（`repeatX=列数 repeatY=行数`，`spaceX/Y` 按格心距，`x/y`=网格左上）：
+  - 同层 ≥3 个尺寸相近的 Box 格子/卡片排成规则网格：尺寸容差 `max(8, 12%)`（角标/光效让格子 bbox 差几像素）；行内列距 `max(4, 6%)`、列对齐 `±max(8, 5% 列距)`、行距一致；单行 ≥3 列，多行每行等列；
+  - 模板取「中位尺寸里最靠左上」的一格（避免被光效撑大的格子当模板），`_merge_spec_variants` 合并其余格子的状态特性（同槽位皮肤/文本变体只记账——`img_ggzj_kd02→img_mp_zi`、`20-10解锁→暴击率` 等；独有元素如角标 `grp_sd_ptm_80` 并入模板）；
+  - **高亮框拆壳**：外层 Box（2~3 孩子、含 1 个 ≥50% 面积的子 Box，且子 Box 的归一名也是同层某个 Box 的名字族——防把卡片自身「底图+内容 Box」误拆）→ 子 Box 当格子，外壳只留边框当叠加层；
+  - 网格上的**叠加层**（外壳/提示气泡，与网格区交集 ≤30% 网格局面积）保留为兄弟并**挪到 List 之后画在上层**（否则高亮框被卡片盖住只剩暗边）；>30% 压住就不算网格；同屏多个网格自动 `gridList` / `gridList_2`（`stats["_grid_names"]` 页内去重）；
+  - decisions 记 `网格 r4x2 合并 8 个格子的状态特性：并入 N 个独有元素（…）；同槽位变体 …` 与 `叠加层保留: …`。
+- `build_lh.py` 无需改：`View06Item.lh` / `View06Item2.lh` 两个 item 自动建出并实例化。
+
+### Changed
+
+- 实测 breakThroughAI（`jun02/skilltest/bt_cc03_v170`，重跑 to_specs + View03 复核补丁 + build + render_check + list_check）：
+  - View01 `rowList r1x5`：模板并入名次数字 `4`（徽章图 `img_phb_mq01` 在上、`4` 叠在上层可见），`mq02/03`、`4→5` 只记变体；单 item 模拟图不再「露馅」；MAE 11.43。
+  - View02 `rowList r1x4`：模板并入 `img_ggzj_wdd` 状态章，`img_ggzj_ywch` 记变体；单 item 模拟里 `领取` 按钮 + `未达成` 章都在；MAE 11.67。
+  - View06（散件屏@2300）：`box_12` → **`gridList_2 r4x2 494.5x223`**（8 个加成格：空槽「20-10 解锁」与已镶嵌「图标+暴击率+角标 3」合并成一个模板，提示气泡 `grp_com_tipsak` 保留为上层叠加层）；`box_273_2` → **`gridList r3x1 521x165`**（3 张选择卡，首张高亮框 `grp_zz_rwxz` 拆壳只留边框叠在 List 上）；新出 `View06Item.lh`（7 节点）/`View06Item2.lh`（9 节点）；12 个 `.lh` 全 VALID，View06 MAE 14.33（原静态 39.21→14.2 区间，因模板重复渲染与设计稿个别格状态不同属正常）。
+  - `list_check`：View06 两个网格进表（`gridList r3x1` / `gridList_2 r4x2`，嫌疑层为气泡/高亮框，属可接受固定浮动层）。
+- 单测 67 例（新增 `test_merge_row_variants_merges_states`、`test_promote_grids_4x2_and_3x1`；`test_row_scoped_badges_absorbed_into_item` 更新：名次数字 `4` 现在并进 item 模板、只在 List 内不在根层）。
+- `SKILL.md` / `README.md`：List 使用规则新增 4d「单个 item 模板合并各 item 状态特性」、4e「规则网格大胆优先成 gridList」；「List 区域校验」实测沉淀更新 View06 已由 `promote_grids` 自动成网格。
+
 ## [1.6.10] - 2026-12-24
 
 按钮上的设计稿文字必须跟着按钮走（单态按钮也吸收）。

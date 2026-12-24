@@ -25,6 +25,7 @@
   python to_specs.py --raw <dir或raw-tree.json> --names "组 249=MailDetailView" [--name X] [--out specs.json]
 """
 import argparse
+import copy
 import glob
 import hashlib
 import io
@@ -939,6 +940,318 @@ def tidy(ents):
     return out
 
 
+def _srect(n):
+    """规格节点在父坐标系里的矩形（考虑 anchorX/Y：x/y 是锚点位置）。"""
+    p = n.get("props") or {}
+    x, y = num(p.get("x", 0) or 0), num(p.get("y", 0) or 0)
+    w, h = num(p.get("width", 0) or 0), num(p.get("height", 0) or 0)
+    ax, ay = num(p.get("anchorX", 0) or 0), num(p.get("anchorY", 0) or 0)
+    return (x - w * ax, y - h * ay, x - w * ax + w, y - h * ay + h)
+
+
+def _spec_kind(n):
+    t = n.get("type")
+    if t == "Label":
+        return "text"
+    if t == "Box" and (n.get("children") or []):
+        return "container"
+    return "image"
+
+
+def _spec_des(n):
+    """变体/去重用的描述：皮肤或文本。"""
+    p = n.get("props") or {}
+    if n.get("type") == "Label":
+        return "文本 %r" % (p.get("text") or "")
+    return str(p.get("skin") or p.get("name") or "")
+
+
+def _merge_spec_variants(tpl_children, other_cells, stats=None, label=""):
+    """网格单元格状态合并（v1.7.0）：单个格子模板要合并设计稿多个格子的状态特性——
+    同槽位同类的变体（不同皮肤/不同文本）不重复加节点、记进 decisions；没有同槽位的独有元素（如已镶嵌格的角标/图标组合）
+    并进模板 children 末尾（绘制在上层）。返回 (extra_children, notes)。"""
+    entries = [{"node": c, "kind": _spec_kind(c), "rect": _srect(c)} for c in tpl_children]
+    extras, notes, seen_extra = [], [], set()
+
+    def same_dup(c):
+        k, r = _spec_kind(c), _srect(c)
+        key = (k, _spec_des(c), round(r[0]), round(r[1]), round(r[2] - r[0]), round(r[3] - r[1]))
+        if key in seen_extra:
+            return True
+        for e in entries:
+            if e["kind"] != k or not _isame_slot(e["rect"], r):
+                continue
+            if _spec_des(e["node"]) == _spec_des(c):
+                return True
+        return False
+
+    for kids in other_cells:
+        for c in kids or []:
+            k, r = _spec_kind(c), _srect(c)
+            hit = None
+            if k == "text":
+                for e in entries:
+                    if e["kind"] == "text" and _isame_slot(e["rect"], r) and \
+                            (e["node"].get("props") or {}).get("text", "") == (c.get("props") or {}).get("text", ""):
+                        hit = e
+                        break
+            if hit is not None:
+                continue                       # 同槽位同文本：数据变体，忽略
+            if k == "text":
+                p1, p2 = entries, c.get("props") or {}
+                for e in entries:
+                    q = e["node"].get("props") or {}
+                    if e["kind"] == "text" and _isame_slot(e["rect"], r) and \
+                            abs(num(q.get("fontSize", 0) or 0) - num(p2.get("fontSize", 0) or 0)) <= 2 and \
+                            str(q.get("color") or "").lower() == str(p2.get("color") or "").lower():
+                        hit = e
+                        break
+            elif k == "image":
+                for e in entries:
+                    if e["kind"] != "image" or not _isame_slot(e["rect"], r):
+                        continue
+                    er = e["rect"]
+                    w1, h1, w2, h2 = er[2] - er[0], er[3] - er[1], r[2] - r[0], r[3] - r[1]
+                    if str((e["node"].get("props") or {}).get("skin") or "") == str((c.get("props") or {}).get("skin") or ""):
+                        hit = e
+                        break
+                    if abs(w1 - w2) <= max(6, 0.12 * max(w1, w2)) and abs(h1 - h2) <= max(6, 0.12 * max(h1, h2)):
+                        hit = e
+                        break
+            elif k == "container":
+                for e in entries:
+                    if e["kind"] == "container" and _isame_slot(e["rect"], r) and \
+                            _vbase((e["node"].get("props") or {}).get("name", "")) == _vbase((c.get("props") or {}).get("name", "")):
+                        hit = e
+                        break
+            if hit is not None:
+                d1, d2 = _spec_des(hit["node"]), _spec_des(c)
+                if d2 and d2 != d1:
+                    notes.append("%s 变体[%s→%s]" % (_vbase((hit["node"].get("props") or {}).get("name", "")) or hit["kind"], d1, d2))
+                continue
+            if same_dup(c):
+                continue
+            nc = copy.deepcopy(c)
+            extras.append(nc)
+            entries.append({"node": nc, "kind": k, "rect": r})
+            er = _srect(nc)
+            seen_extra.add((k, _spec_des(nc), round(er[0]), round(er[1]), round(er[2] - er[0]), round(er[3] - er[1])))
+    return extras, notes
+
+
+def promote_grids(children, stats=None):
+    """规格层网格 → gridList（v1.7.0）：同层 ≥3 个「尺寸相近的 Box 格子/卡片」排成规则网格
+    （行内等距、列对齐、行距一致；单行 ≥3 列，多行每行等列）→ 提升为一个 gridList（repeatX=列数 repeatY=行数），
+    模板取中位尺寸里最靠左上的一格，并合并其余格子的状态特性（_merge_spec_variants）。
+    高亮框/光效包壳：Box（2~3 孩子、含 1 个 ≥50% 面积的子 Box）→ 子 Box 当格子，外壳只留边框当叠加层；
+    压在网格上的浮动层（提示气泡等，与网格区交集 ≤30%）保留为上层兄弟并记 decisions，>30% 压住就不算网格。"""
+    if not children or len(children) < 3:
+        return children
+
+    def cxy(r):
+        return ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0)
+
+    used = set((c.get("props") or {}).get("name") for c in children if isinstance(c, dict))
+    box_bases = set(norm_base(((c.get("props") or {}).get("name")) or "") for c in children
+                    if isinstance(c, dict) and c.get("type") == "Box" and (c.get("children") or []))
+    cells, wrappers = [], set()
+    for n in children:
+        if not isinstance(n, dict) or n.get("type") != "Box" or not (n.get("children") or []):
+            continue
+        r = _srect(n)
+        w, h = r[2] - r[0], r[3] - r[1]
+        if w < 48 or h < 48:
+            continue
+        ch = n.get("children") or []
+        inner = None
+        if 2 <= len(ch) <= 3:
+            for c in ch:
+                if not isinstance(c, dict) or c.get("type") != "Box" or not (c.get("children") or []):
+                    continue
+                cr = _srect(c)
+                cw, chh = cr[2] - cr[0], cr[3] - cr[1]
+                # 只拆「高亮框/光效外壳包着另一张同名族卡片」：内层 Box 的归一名必须也是同层某个 Box 的名字族
+                # （否则卡片自身「底图 + 内容 Box」也会被误拆成内容 Box）
+                if norm_base(((c.get("props") or {}).get("name")) or "") not in box_bases:
+                    continue
+                if cw * chh >= 0.5 * w * h and cr[0] >= -1 and cr[1] >= -1 and cr[2] <= w + 1 and cr[3] <= h + 1:
+                    inner = (c, (r[0] + cr[0], r[1] + cr[1], r[0] + cr[2], r[1] + cr[3]))
+                    break
+        if inner is not None:
+            cells.append({"n": inner[0], "r": inner[1], "wrap": n})
+            wrappers.add(id(n))
+        else:
+            cells.append({"n": n, "r": r, "wrap": None})
+    if len(cells) < 3:
+        return children
+    wmed = sorted(c["r"][2] - c["r"][0] for c in cells)[len(cells) // 2]
+    hmed = sorted(c["r"][3] - c["r"][1] for c in cells)[len(cells) // 2]
+    fam = [c for c in cells
+           if abs((c["r"][2] - c["r"][0]) - wmed) <= max(8, 0.12 * wmed)
+           and abs((c["r"][3] - c["r"][1]) - hmed) <= max(8, 0.12 * hmed)]
+    if len(fam) < 3:
+        return children
+    mw = sorted(c["r"][2] - c["r"][0] for c in fam)[len(fam) // 2]
+    mh = sorted(c["r"][3] - c["r"][1] for c in fam)[len(fam) // 2]
+    tol_y = max(6.0, 0.10 * mh)
+    rows = []
+    for c in sorted(fam, key=lambda c: cxy(c["r"])[1]):
+        cy = cxy(c["r"])[1]
+        if rows and abs(cy - rows[-1]["cy"]) <= tol_y:
+            rows[-1]["cells"].append(c)
+        else:
+            rows.append({"cy": cy, "cells": [c]})
+    runs = []
+    for ri, row in enumerate(rows):
+        cs = sorted(row["cells"], key=lambda c: cxy(c["r"])[0])
+        if len(cs) < 2:
+            continue
+        seg = [cs[0], cs[1]]
+        for c in cs[2:]:
+            p0 = cxy(seg[-1]["r"])[0] - cxy(seg[-2]["r"])[0]
+            p1 = cxy(c["r"])[0] - cxy(seg[-1]["r"])[0]
+            if abs(p1 - p0) <= max(4.0, 0.06 * max(p0, p1)):
+                seg.append(c)
+            else:
+                runs.append((ri, seg))
+                seg = [seg[-1], c]
+        runs.append((ri, seg))
+
+    cands = []
+    for ri, seg in runs:
+        k = len(seg)
+        xs = [cxy(c["r"])[0] for c in seg]
+        pitchX = (xs[-1] - xs[0]) / float(k - 1)
+        tol_x = max(8.0, 0.05 * pitchX)
+
+        def compat(rj):
+            ocs = sorted(rows[rj]["cells"], key=lambda c: cxy(c["r"])[0])
+            if len(ocs) != k:
+                return None
+            ox = [cxy(c["r"])[0] for c in ocs]
+            if any(abs(ox[i] - xs[i]) > tol_x for i in range(k)):
+                return None
+            return ocs
+
+        above, last_cy, gap0 = [], rows[ri]["cy"], None
+        for rj in range(ri - 1, -1, -1):
+            ocs = compat(rj)
+            if ocs is None:
+                break
+            gap = last_cy - rows[rj]["cy"]
+            if gap < mh * 0.8 or (gap0 is not None and abs(gap - gap0) > max(4.0, 0.10 * gap0)):
+                break
+            above.append((rj, ocs))
+            last_cy, gap0 = rows[rj]["cy"], gap
+        below, last_cy, gap0 = [], rows[ri]["cy"], None
+        for rj in range(ri + 1, len(rows)):
+            ocs = compat(rj)
+            if ocs is None:
+                break
+            gap = rows[rj]["cy"] - last_cy
+            if gap < mh * 0.8 or (gap0 is not None and abs(gap - gap0) > max(4.0, 0.10 * gap0)):
+                break
+            below.append((rj, ocs))
+            last_cy, gap0 = rows[rj]["cy"], gap
+        grid = list(reversed(above)) + [(ri, seg)] + below
+        if len(grid) == 1 and k < 3:
+            continue
+        cys = [rows[rj]["cy"] for rj, _ in grid]
+        if len(cys) >= 3:
+            ds = [cys[i + 1] - cys[i] for i in range(len(cys) - 1)]
+            if max(ds) - min(ds) > max(4.0, 0.06 * max(ds)):
+                continue
+        cells_g = [c for _, sg in grid for c in sg]
+        grect = (min(c["r"][0] for c in cells_g), min(c["r"][1] for c in cells_g),
+                 max(c["r"][2] for c in cells_g), max(c["r"][3] for c in cells_g))
+        ga = max(1.0, _rarea(grect))
+        mids = set(id(c["n"]) for c in cells_g)
+        # 高亮框/光效外壳也是叠加层（要画在 List 之上，别被格子卡盖住）
+        overlays, bad = [c["wrap"] for c in cells_g if c["wrap"] is not None], False
+        for n in children:
+            if id(n) in mids or id(n) in wrappers:
+                continue
+            inter = _rinter(grect, _srect(n))
+            if inter <= 16:
+                continue
+            if inter > 0.30 * ga:
+                bad = True
+                break
+            overlays.append(n)
+        if bad:
+            continue
+        cands.append({"grid": grid, "cells": cells_g, "grect": grect, "overlays": overlays,
+                      "pitchX": pitchX, "k": k})
+    if not cands:
+        return children
+    cands.sort(key=lambda c: -_rarea(c["grect"]) * len(c["cells"]))
+    cur, used_ids = list(children), set()
+    for cd in cands:
+        grid, cells_g, k = cd["grid"], cd["cells"], cd["k"]
+        if any(id(c["n"]) in used_ids for c in cells_g):
+            continue
+        used_ids.update(id(c["n"]) for c in cells_g)
+        grect = cd["grect"]
+        ox, oy = grect[0], grect[1]
+        tps = [c for c in cells_g if abs((c["r"][2] - c["r"][0]) - mw) <= 1 and abs((c["r"][3] - c["r"][1]) - mh) <= 1]
+        tp = (tps or cells_g)[0]
+        tpl_children = [copy.deepcopy(c) for c in tp["n"].get("children") or []]
+        others = [[copy.deepcopy(c) for c in (cc["n"].get("children") or [])] for cc in cells_g if cc is not tp]
+        nrows = len(grid)
+        label = "r%dx%d" % (k, nrows)
+        extras, notes = _merge_spec_variants(tpl_children, others, stats, label)
+        tpl_children = tpl_children + extras
+        _gnames = stats.setdefault("_grid_names", set()) if stats is not None else set()
+        nm = dedup(used | _gnames, "gridList")
+        used.add(nm)
+        _gnames.add(nm)
+        cys2 = []
+        for rj, sg in grid:
+            cs = sorted(cxy(c["r"])[1] for c in sg)
+            cys2.append(cs[len(cs) // 2])
+        pitchY = (cys2[-1] - cys2[0]) / float(nrows - 1) if nrows > 1 else float(mh)
+        pitchX = cd["pitchX"]
+        sx, sy = pitchX - mw, pitchY - mh
+        W, totalH = pitchX * (k - 1) + mw, pitchY * (nrows - 1) + mh
+        item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
+                                         "width": num(mw), "height": num(mh)}, "children": tpl_children}
+        lst = {"type": "List", "props": {"name": nm, "x": num(ox), "y": num(oy),
+                                         "width": num(W), "height": num(totalH),
+                                         "repeatX": k, "repeatY": nrows, "spaceX": num(sx), "spaceY": num(sy),
+                                         "scrollType": 2, "_comp": ITEM_LIST_COMP}, "children": [item]}
+        for c in cells_g:
+            if c["wrap"] is not None:
+                c["wrap"]["children"] = [x for x in c["wrap"].get("children") or [] if x is not c["n"]]
+        # 叠加层（高亮框/气泡）挪到 List 之后（画在上层）；成员格删掉，在首格位置放 List
+        mem_ids = set(id(c["n"]) for c in cells_g)
+        ov_ids = set(id(o) for o in cd["overlays"])
+        ov_nodes = [ch for ch in cur if id(ch) in ov_ids]
+        out, placed = [], False
+        for ch in cur:
+            if id(ch) in mem_ids:
+                if not placed:
+                    out.append(lst)
+                    out.extend(ov_nodes)
+                    placed = True
+                continue
+            if id(ch) in ov_ids:
+                continue
+            out.append(ch)
+        if not placed:
+            out.extend([lst] + ov_nodes)
+        cur = out
+        if stats is not None:
+            stats["lists"].append("%s %s r%dx%d %dx%d%s" % (
+                nm, "tile", k, nrows, num(W), num(totalH),
+                ("（叠加层保留: " + "、".join(str((o.get("props") or {}).get("name")) for o in cd["overlays"]) + "）")
+                if cd["overlays"] else ""))
+            stats.setdefault("list_notes", []).append("%s %s 网格合并 %d 个格子的状态特性：并入 %d 个独有元素（%s）%s" % (
+                nm, label, len(cells_g), len(extras),
+                "、".join(str((x.get("props") or {}).get("name")) for x in extras) if extras else "",
+                ("；同槽位变体 " + "，".join(dict.fromkeys(notes))[:160]) if notes else ""))
+    return cur
+
+
 def find_groups(nodes):
     conts = [n for n in nodes if n.get("type") == "container" and n.get("children")]
     by = defaultdict(list)
@@ -1428,7 +1741,9 @@ def make_vlist(g, ox, oy, used, stats, ctx, parent=None):
     tx, ty = extent(tpl)[0], extent(tpl)[1]
     tw, th = extent(tpl)[2] - tx, extent(tpl)[3] - ty
     totalH = extent(mem[-1])[3] - ty
-    item_kids = convert_children(tpl.get("children", []), tx, ty, stats, ctx,
+    extras, _vn = merge_row_variants(tpl.get("children", []), mem[1:], (tx, ty, tx + tw, ty + th), stats, "r1x%d" % len(mem))
+    # raw 列表是「上层在前」（convert_children 会 reversed 成绘制序）；并进来的状态元素要画在行底图等之上 → 放最前
+    item_kids = convert_children(extras + list(tpl.get("children") or []), tx, ty, stats, ctx,
                                  {"name": "List", "w": num(tw), "h": num(th)})
     item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
                                      "width": num(tw), "height": num(th)}, "children": item_kids}
@@ -2144,17 +2459,183 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
     res = [s for rid, s in out if rid is None or rid not in ctx.absorbed]
     ctx.siblings, ctx.absorbed = prev_siblings, prev_absorbed
     # 视觉上在一起的兄弟层自动收进 Box 组（底板吸收 / 托盘拆分 / 相交合并 / 行带）
-    return auto_group(res, ctx, stats)
+    res = auto_group(res, ctx, stats)
+    # v1.7.0：规格层的规则网格（4x2 格子 / 3x1 卡片…）就地提升为 gridList（模板合并各格状态特性）
+    return promote_grids(res, stats)
+
+
+def _ibox(n):
+    """节点 bbox（绝对坐标）：raw 节点用 x/y/width/height。"""
+    x, y = n.get("x", 0) or 0, n.get("y", 0) or 0
+    w, h = n.get("width", 0) or 0, n.get("height", 0) or 0
+    return (x, y, x + w, y + h)
+
+
+def _isame_slot(a, b):
+    """两个节点是否占据同一槽位（位置/尺寸近似，含轻微位移的缩放态变体）。"""
+    ax0, ay0, ax1, ay1 = a
+    bx0, by0, bx1, by1 = b
+    aw, ah, bw, bh = ax1 - ax0, ay1 - ay0, bx1 - bx0, by1 - by0
+    if aw <= 0 or ah <= 0 or bw <= 0 or bh <= 0:
+        return False
+    if abs((ax0 + ax1) / 2.0 - (bx0 + bx1) / 2.0) > 12 or abs((ay0 + ay1) / 2.0 - (by0 + by1) / 2.0) > 12:
+        return False
+    iw = min(ax1, bx1) - max(ax0, bx0)
+    ih = min(ay1, by1) - max(ay0, by0)
+    if iw <= 0 or ih <= 0:
+        return False
+    inter = iw * ih
+    return inter / float(min(aw * ah, bw * bh)) >= 0.55 or inter / float(max(aw * ah, bw * bh)) >= 0.45
+
+
+def _vkind(n):
+    t = n.get("type")
+    if t == "text":
+        return "text"
+    if t == "container":
+        return "container"
+    return "image"
+
+
+_EFFECT_RE = re.compile(r"(色相|饱和度|色阶|曲线|亮度|对比度|Levels|Curves|Hue)", re.I)
+
+
+def _vbase(nm):
+    """变体归族键：去拷贝/缩放NN%/括号描述/尾数字、手滑下划线（img_phb_mq01缩放70% -> img_phb_mq）。"""
+    x = re.sub(r"[_\s]+", "_", clean_name(nm or ""))
+    x = re.sub(r"缩放\d+%?$", "", x)
+    x = re.sub(r"\d+%$", "", x)
+    return norm_base(x).lower()
+
+
+def _compat(e, c):
+    """同类同槽位但不同名的两个元素能否算同一元素的变体（不同状态皮肤/文本），而不是两个独立元素。"""
+    k = e["kind"]
+    n1 = str(e["node"].get("name") or "")
+    n2 = str(c.get("name") or "")
+    if k == "text":
+        s1, s2 = e["node"].get("textStyle") or {}, c.get("textStyle") or {}
+        return abs((s1.get("size") or 0) - (s2.get("size") or 0)) <= 2 and \
+            (s1.get("color") or "").lower() == (s2.get("color") or "").lower()
+    if k == "image":
+        if n1.startswith("btn_") != n2.startswith("btn_"):
+            return False                       # 按钮 vs 状态章/图标：同槽位不同状态元素（都要进模板）
+        b1, b2 = e["rel"], c["_rel"]
+        w1, h1, w2, h2 = b1[2] - b1[0], b1[3] - b1[1], b2[2] - b2[0], b2[3] - b2[1]
+        return abs(w1 - w2) <= max(6, 0.12 * max(w1, w2)) and abs(h1 - h2) <= max(6, 0.12 * max(h1, h2))
+    return False
+
+
+def merge_row_variants(tpl_children, other_items, tb, stats, list_label):
+    """List 区域设计稿各 item 画得不一样——不是多个 item，而是同一 item 的**各种状态**（名次徽章 1/2/3 与名次数字 4/5、
+    领取按钮与未达成/已完成状态章…），只为告诉开发「这个 item 会有这些状态」。做单个 item 模板时要**合并各 item 的特性**（v1.6.11）：
+      - 模板先按首项建；其它 item 中首项没有的独有状态元素（同槽位不同元素：徽章图 vs 名次数字、按钮 vs 状态章）
+        → 按相对位置并进模板（运行时按数据切显隐）；
+      - 同槽位同类的变体（不同皮肤：img_phb_mq01→02/03、img_ggzj_wdd→ywch；不同文本：4→5、同字号同色）
+        不重复加节点，记进 decisions（代表节点 + 变体清单，运行时换 skin/text）；
+      - 设计稿的调色/调整层（色相/饱和度、曲线…）不是状态元素，忽略。
+    返回 (extra_children, notes)：extra 已换算成模板坐标系（并入 tpl_children 一起 convert_children）。"""
+    tpl_children = list(tpl_children or [])
+    tx0, ty0 = tb[0], tb[1]
+    entries = []                     # 模板侧槽位表
+    for c in tpl_children:
+        b = _ibox(c)
+        entries.append({"node": c, "kind": _vkind(c), "key": _vbase(c.get("name")) if _vkind(c) != "text" else "",
+                        "rel": (b[0] - tx0, b[1] - ty0, b[2] - tx0, b[3] - ty0), "variants": []})
+    extras, rows_n = [], 0
+    for it in other_items:
+        if not isinstance(it, dict) or it.get("type") != "container":
+            continue
+        rows_n += 1
+        ob = extent(it)
+        dx, dy = ob[0] - tx0, ob[1] - ty0
+        todo = []
+        for c in it.get("children") or []:
+            if not isinstance(c, dict) or _EFFECT_RE.search(str(c.get("name") or "")):
+                continue
+            cb = _ibox(c)
+            if cb[2] <= cb[0] or cb[3] <= cb[1] or cb[0] >= 720 * 2 and False:
+                continue
+            c2 = dict(c)
+            c2["_rel"] = (cb[0] - ob[0], cb[1] - ob[1], cb[2] - ob[0], cb[3] - ob[1])
+            todo.append(c2)
+        # 第一轮：同名/同族（_vbase）同槽位 → 变体
+        rest = []
+        for c in todo:
+            ck = _vkind(c)
+            hit = None
+            if ck != "text":
+                kb = _vbase(c.get("name"))
+                if kb:
+                    for e in entries:
+                        if e["kind"] == ck and e.get("key") == kb and _isame_slot(e["rel"], c["_rel"]):
+                            hit = e
+                            break
+            if hit is None and ck == "text":
+                for e in entries:
+                    if e["kind"] == "text" and _isame_slot(e["rel"], c["_rel"]) and \
+                            ((e["node"].get("textStyle") or {}).get("text") or "").strip() == (c.get("textStyle") or {}).get("text", "").strip():
+                        hit = e
+                        break
+            if hit is not None:
+                _rec_variant(hit, c)
+            else:
+                rest.append(c)
+        # 第二轮：同槽位同类兼容 → 变体；否则作为「独有状态元素」并进模板
+        for c in rest:
+            ck = _vkind(c)
+            hit = None
+            for e in entries:
+                if e["kind"] == ck and _isame_slot(e["rel"], c["_rel"]) and _compat(e, c):
+                    hit = e
+                    break
+            if hit is not None:
+                _rec_variant(hit, c)
+                continue
+            nc = {k: v for k, v in c.items() if k != "_rel"}
+            nc["x"], nc["y"] = c.get("x", 0) - dx, c.get("y", 0) - dy
+            extras.append(nc)
+            nb = _ibox(nc)
+            entries.append({"node": c, "kind": ck, "added": True,
+                            "rel": (c["_rel"][0], c["_rel"][1], c["_rel"][2], c["_rel"][3]),
+                            "key": _vbase(c.get("name")) if ck != "text" else "", "variants": []})
+    notes = []
+    for e in entries:
+        if e.get("variants"):
+            nm = clean_name(e["node"].get("name", "")) or e["node"].get("type")
+            notes.append("%s 变体[%s]" % (nm, "；".join(dict.fromkeys(e["variants"]))[:70]))
+    if extras or notes:
+        if stats is not None:
+            stats.setdefault("list_notes", []).append(
+                "%s item 合并 %d 个 item 的状态特性：并入 %d 个独有状态元素%s%s" % (
+                    list_label, rows_n + 1, len(extras),
+                    ("（" + "、".join(clean_name(x.get("name", "")) or str(x.get("type")) for x in extras) + "）") if extras else "",
+                    ("；同槽位变体 " + "，".join(notes)) if notes else ""))
+    return extras, notes
+
+
+def _rec_variant(e, c):
+    ck = e["kind"]
+    rep = e["node"]
+    if ck == "text":
+        t1 = ((rep.get("textStyle") or {}).get("text") or "").strip()
+        t2 = ((c.get("textStyle") or {}).get("text") or "").strip()
+        if t2 and t2 != t1:
+            e["variants"].append("文本 %r→%r" % (t1, t2))
+    elif ck == "image":
+        n1, n2 = clean_name(rep.get("name", "")), clean_name(c.get("name", ""))
+        if n2 and n2 != n1:
+            e["variants"].append("%s→%s" % (n1, n2))
 
 
 def make_list(g, ox, oy, used, stats, ctx, parent=None):
     rows = g["rows"]
     nrows = len(rows)
     cols = max(len(r["items"]) for r in rows)
-    tpl = rows[0]["items"][0]
+    tpl = g.get("tmpl") or rows[0]["items"][0]
     tb = extent(tpl)
-    itemW = tb[2] - tb[0]
-    itemH = tb[3] - tb[1]
+    itemW = g.get("cellW") or (tb[2] - tb[0])      # v1.7.0 网格：中位格尺寸（被光效撑大的格子不当模板）
+    itemH = g.get("cellH") or (tb[3] - tb[1])
     if cols <= 1:
         bs = [extent(r["items"][0]) for r in rows]
         pitchY = (bs[-1][1] - bs[0][1]) / (nrows - 1) if nrows > 1 else itemH
@@ -2168,6 +2649,8 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
         bxs = [extent(m) for m in row0]
         pitchX = (bxs[-1][0] - bxs[0][0]) / (cols - 1) if cols > 1 else 0
         pitchY = (extent(rows[-1]["items"][0])[1] - extent(rows[0]["items"][0])[1]) / (nrows - 1) if nrows > 1 else itemH
+        if g.get("pitchX") is not None:            # v1.7.0 网格：按格心距算（格子 bbox 尺寸略有差异时不偏）
+            pitchX, pitchY = g["pitchX"], g["pitchY"]
         spaceX = pitchX - itemW
         spaceY = pitchY - itemH
         W = pitchX * (cols - 1) + itemW
@@ -2175,6 +2658,9 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
         rx, ry, sx, sy = cols, nrows, spaceX, spaceY
         kind = "gridList"
     x, y = tb[0], tb[1]
+    if g.get("origin"):
+        x, y = g["origin"]
+    nm_merge = "r%dx%d" % (cols, nrows)
     item = None
     # 奖励/道具格（102×102 左右的格子，格内是道具图+数量）→ itemRender 直接用公共 IconItem 预制体，
     # 工程惯例是 List 名 listAward、repeatX=列数、spaceX=列距-格宽（IconTweenItem 13 处是同款入场动画变体）
@@ -2191,7 +2677,11 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
             "absorbed": ["(格内 %d 个道具图层)" % len(tpl.get("children") or [])], "overrides": [], "note": ir.get("why", "")[:60]})
     nm = dedup(used, (ir.get("list_name") if item is not None and ir.get("list_name") else kind))
     if item is None:
-        item_kids = convert_children(tpl.get("children", []), x, y, stats, ctx,
+        # v1.6.11：合并各 item 的状态特性（独有的状态元素并进模板、同槽位变体记账）
+        others = [m for r in rows for m in r["items"] if m is not tpl]   # v1.7.0 模板不一定是首格（网格取中位格）
+        extras, _vn = merge_row_variants(tpl.get("children", []), others, (x, y, x + itemW, y + itemH), stats, nm_merge)
+        # raw 列表是「上层在前」；并进来的状态元素要画在行底图等之上 → 放最前（放末尾会被底图盖住看不见）
+        item_kids = convert_children(extras + list(tpl.get("children") or []), x, y, stats, ctx,
                                      {"name": "List", "w": num(itemW), "h": num(itemH)})
         item = {"type": "Box", "props": {"name": "itemRender", "x": 0, "y": 0,
                                          "width": num(itemW), "height": num(itemH)}, "children": item_kids}
