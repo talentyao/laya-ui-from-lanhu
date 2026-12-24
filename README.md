@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.22** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.23** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -201,6 +201,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.23 | 位图数字条 `FontClip` / prefab 实例隐藏态 `visible:false` / 根 `bgColor` 三类模型可写结构：`build_lh` 透传 prefab `visible`，`render_check` 支持 `FontClip`（按 `sheet` 切字形格画 `value`，`align` 居中）与根 `bgColor` 铺底；秘境冲榜两屏实测 MAE 109.99→34.78、85.13→37.72；单测 86 例 |
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
 | v1.6.22 | 自动更新（模型执行、不写死脚本）：新增 `VERSION` 作为本地版本事实源；`SKILL.md` 顶部「自动更新」节规定每对话首次启用时模型查 GitHub `releases/latest` 对比 `VERSION`，新版才更新（git 干净快进 / 压缩包备份后覆盖 / 有本地改动不动文件 / 离线不重试 / 更新后 compileall 自检失败回滚）；脚本不联网不改文件；单测 84 例 |
 | v1.6.21 | item 模板同屏 + 跨屏共用（`plan_item_reuse`：结构一致的同构 List 模板/散放 Box 共用先登记的 `XxxItem.lh`，不再出 `XxxItem2.lh`）；含 v1.6.19 `IconItem` 语义格（≈102×102 底框+右下数量 → `IconItem` 实例）与 v1.6.20 同屏 item 模板复用；单测 82 例 |

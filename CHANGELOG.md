@@ -2,6 +2,24 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.23] - 2026-12-24
+
+秘境冲榜稿（`image_id=5b2b42a7-…`）模型复核时撞到的三类结构，脚本侧原来要么落错、要么画不出：位图数字条被当普通 `Image` 压成花字、找不到办法把「另一种行状态」的按钮并进 item 模板、整屏大背景缺图时渲染黑底。本版把这三类做成**模型可手写、落盘与渲染都支持**的能力（自动识别未做，仍由模型对着渲染图判断并改 `specs.json`）。
+
+### Added
+
+- **`FontClip` 支持（`render_check.py`）**：`render_lh` 新增 `FontClip` 分支——按 `sheet`（默认 `"0123456789"`）把 `skin` 位图条等分成字形格，按 `value` 逐字取格、按 `align` 在 `width` 内居中/左/右排，字高取节点 `height`×纵向缩放；`skin` 同时支持 `atlas/...` 路径与 `res://uuid`；缺图照旧进 `missing`。`build_lh` 经 IDE `scene.createNode("FontClip", props)` 直接落盘（秘境冲榜实测保存 `interval/sheet/value/align/spaceX/spaceY/skin` 完整、`Laya_ValidateLayaAsset` VALID；注意 `skin` 与 `Image` 一样保存为 `atlas/...` 路径）。
+- **prefab 实例 `visible`（`build_lh.py`）**：`EDITOR_CODE` 的 prefab 分支加 `if (p.visible !== undefined) n.props.visible = p.visible;`；`Fixer` prefab 分支写回 `visible:false`（`visible:true`/未写时移除，保持缺省即可见）。用于 item 模板里并入的隐藏状态控件（Button2「前往」按钮 `visible:false`）。
+- **根节点 `bgColor` 渲染（`render_check.py`）**：`render_lh` 起始画布由固定黑底改为按 `d_lh["bgColor"]` 铺底色（`build_lh` 原本就会写回根 `bgColor`）。
+- `SKILL.md` 新增「v1.6.23 模型可手写的三类结构」节（写在「改 specs.json 的格式速查」之前）：位图数字条→`FontClip`（照抄 `Act10006RankItem.fcRank` 属性）、item 模板状态变体控件→`visible:false`、整屏大背景缺图→根 `bgColor` 取设计稿底色且不拿截断同名图充数；`VERSION`/`README`/`SKILL.md` 标题升到 1.6.23。
+
+### 实测（秘境冲榜两屏，模型复核重建 `assets/pages/mojinRank`）
+
+- `MojinRankItem.lh`：`img_phb_sz01`（原 30×34 Image）→ `FontClip fcRank`（63×36、value `4`）；`myRankBar` 内 `img_phb_sz02` → `fcMyRank`（value `5`）；离线渲染 `fontclip=4`（2 屏 × 模板+实例展开），名次数字由花字恢复为清晰 `4`/`5`。
+- `MojinRankGiftItem.lh`：模板 `actionArea` 新增 `btnGo`（`Button2.lh`，label「前往」，`visible:false`），`imgClaimed` 设 `visible:false`，默认态 `btnAction`（Button1「免费领取」）可见——三行不再叠在一起显示「免费领取 + 已领取」。
+- 两屏根 `bgColor` 分别写 `#f5fffe`/`#f7fffe` 后 MAE：Gift **109.99 → 34.78**、Rank **85.13 → 37.72**（剩余差异主要是 5 张缺图：两张整屏底图、`拆分`、`组 1`、`渐变底`）。
+- 单测 84 → 86 例：`TestV1623RuntimeSupport.test_fixer_prefab_visible_variant`（false 落盘/true 移除）、`test_render_bgcolor_and_fontclip`（320×36 假数字条：`value="3"` 取第 3 格并居中、隐藏态不画、底色按 `bgColor`）。
+
 ## [1.6.22] - 2026-12-24
 
 新增**技能自动更新**——按主人要求「更新交给大模型来做，不要用脚本写死」：更新检查/比较/应用全部由模型按 `SKILL.md` 的步骤执行，**不加任何更新脚本、入口脚本不做网络副作用**（脚本仍只出确定性事实）。仓库根新增 `VERSION` 作为本地版本唯一事实源。

@@ -221,7 +221,9 @@ def _project_font(assets):
 
 
 def render_lh(d_lh, assets):
-    canvas = Image.new("RGBA", (W, H), (0, 0, 0, 255))
+    # v1.6.23：根节点 bgColor 先铺底色（设计稿大背景缺图时模型会按取样色写 root.bgColor）
+    _bg = _color(d_lh.get("bgColor"), (0, 0, 0, 255)) if d_lh.get("bgColor") else (0, 0, 0, 255)
+    canvas = Image.new("RGBA", (W, H), _bg)
     stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "label_overflow": 0, "placeholder": 0}
     missing = []
     index = AssetIndex(assets)
@@ -469,6 +471,43 @@ def render_lh(d_lh, assets):
                     continue
                 if c.get("_$type") in ("Label", "Image", "Box", "Button"):
                     draw(c, left, top, pdepth, count, ovr, (sx1, sy1))
+        elif typ == "FontClip":
+            # v1.6.23：位图数字条（skin=0-9 字形横条，sheet="0123456789"）按字形格切出来画 value
+            stat["fontclip"] = stat.get("fontclip", 0) + 1
+            skin = node.get("skin")
+            sheet = node.get("sheet") or "0123456789"
+            val = str(node.get("value", ""))
+            if not skin or not val:
+                return
+            p = index.lookup(skin[6:]) if skin.startswith("res://") else os.path.join(assets, skin.replace("/", os.sep))
+            if not p or not os.path.exists(p):
+                missing.append(skin)
+                return
+            im = Image.open(p).convert("RGBA")
+            n = max(1, len(sheet))
+            cw = im.width / float(n)
+            ch = im.height
+            adv = cw * (sy1 if sy1 else 1)
+            total = adv * len(val)
+            left, top = x - (w or 0) * ax, y - (h or 0) * ay
+            al = node.get("align") or "left"
+            if al == "center":
+                cur = left + ((w or 0) - total) / 2.0
+            elif al == "right":
+                cur = left + (w or 0) - total
+            else:
+                cur = left
+            for c in val:
+                i = sheet.find(c)
+                if i < 0:
+                    cur += adv
+                    continue
+                g = im.crop((int(round(i * cw)), 0, int(round((i + 1) * cw)), ch))
+                gh = (h or ch) * (sy1 if sy1 else 1)
+                gw = cw * (sy1 if sy1 else 1)
+                g = g.resize((max(1, int(round(gw))), max(1, int(round(gh)))), Image.LANCZOS)
+                paste(g, cur, top)
+                cur += adv
         elif typ == "Label":
             stat["label"] += 1
             text = node.get("text", "")

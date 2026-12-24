@@ -2306,6 +2306,57 @@ class TestModuleSplit(unittest.TestCase):
         self.assertIn("C.AUTO_NODE_IDS.clear()", src)
 
 
+class TestV1623RuntimeSupport(unittest.TestCase):
+    """v1.6.23：FontClip 位图数字条、prefab 实例隐藏态（visible:false）、root bgColor 的落盘/渲染支持。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="laya_skill_1623_")
+        self.assets = os.path.join(self.tmp, "assets")
+        os.makedirs(os.path.join(self.assets, "atlas", "rank"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_fixer_prefab_visible_variant(self):
+        import build_lh as BL
+        self.assertIn("if (p.visible !== undefined) n.props.visible = p.visible;", BL.EDITOR_CODE)
+        fx = BL.Fixer(self.assets)
+        # visible:false → 落盘节点写 visible:false（item 模板里并入的另一种状态按钮，如「前往」）
+        actual = {"_$prefab": "u-btn2", "name": "btnGo", "active": True, "x": 90, "y": 48.5}
+        spec = {"type": "Prefab", "prefab": "u-btn2", "props": {"name": "btnGo", "x": 90, "y": 48.5, "visible": False}}
+        fx.fix(actual, spec, "/card/actionArea/btnGo")
+        self.assertIs(actual.get("visible"), False)
+        # visible:true / 未写 → 不落 visible:false（缺省即可见）
+        spec2 = {"type": "Prefab", "prefab": "u-btn2", "props": {"name": "btnGo", "x": 90, "y": 48.5, "visible": True}}
+        fx.fix(actual, spec2, "/card/actionArea/btnGo")
+        self.assertNotIn("visible", actual)
+
+    def test_render_bgcolor_and_fontclip(self):
+        from PIL import Image
+        import render_check as RC
+        # 位图数字条：320×36 = 10 个字形格；第 i 格涂成 (i*20+10, 0, 0)
+        strip = Image.new("RGBA", (320, 36), (0, 0, 0, 255))
+        for i in range(10):
+            for xx in range(i * 32, i * 32 + 32):
+                for yy in range(36):
+                    strip.putpixel((xx, yy), (i * 20 + 10, 0, 0, 255))
+        strip.save(os.path.join(self.assets, "atlas", "rank", "img_phb_sz01.png"))
+        lh = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Root", "width": 720, "height": 1280,
+              "bgColor": "#102030", "_$child": [
+                  {"_$id": "fc", "_$type": "FontClip", "name": "fcRank", "x": 10, "y": 10, "width": 63, "height": 36,
+                   "interval": 50, "skin": "atlas/rank/img_phb_sz01.png", "sheet": "0123456789",
+                   "spaceX": 0, "spaceY": 0, "align": "center", "value": "3"},
+                  {"_$id": "hid", "_$type": "FontClip", "name": "fcHide", "x": 10, "y": 60, "width": 63, "height": 36,
+                   "visible": False, "skin": "atlas/rank/img_phb_sz01.png", "sheet": "0123456789", "value": "9"}]}
+        im, stat, missing = RC.render_lh(lh, self.assets)
+        self.assertEqual(missing, [])
+        self.assertEqual(stat.get("fontclip"), 1)                     # 隐藏态不画
+        self.assertEqual(im.getpixel((0, 0)), (16, 32, 48))          # root bgColor 先铺底色
+        # value="3" → 第 3 格 (70,0,0)，63 宽内居中：x=10+(63-32)/2=25.5 → 字形落在 26..57
+        self.assertEqual(im.getpixel((30, 20)), (70, 0, 0))
+        self.assertEqual(im.getpixel((5, 20)), (16, 32, 48))         # 字形外仍是底色
+
+
 class TestVersionAndUpdateContract(unittest.TestCase):
     """v1.6.22：自动更新交给模型按 SKILL.md 执行，脚本不写死更新逻辑；VERSION 是本地版本事实源。"""
 

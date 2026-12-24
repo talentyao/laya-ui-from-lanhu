@@ -47,6 +47,7 @@ export async function main(args) {
             for (const k of ["scaleX", "scaleY", "anchorX", "anchorY", "centerX", "centerY"]) {
                 if (p[k] !== undefined) n.props[k] = p[k];
             }
+            if (p.visible !== undefined) n.props.visible = p.visible;
             await scene.syncNode(n);
             return n;
         }
@@ -132,6 +133,14 @@ class Fixer:
             for k in ("scaleX", "scaleY", "anchorX", "anchorY", "centerX", "centerY"):
                 if k in props:
                     self.setk(actual, k, _num(props[k]))
+            # 隐藏态变体（v1.6.23：item 模板里并入的另一种状态控件，如「前往」按钮默认 visible:false）
+            if props.get("visible") is not None:
+                if bool(props["visible"]):
+                    if actual.get("visible") is False:
+                        actual.pop("visible", None)
+                        self.n += 1
+                else:
+                    self.setk(actual, "visible", False)
             # prefab 实例的设计值覆盖（进度条 skin/宽度、占位文本、头像贴图…）：.lh 里是 _$child: [{"_$override": <子节点id>, ...}]
             ovs = spec.get("overrides")
             if ovs:
