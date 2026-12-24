@@ -2304,3 +2304,42 @@ class TestModuleSplit(unittest.TestCase):
         # AUTO_NODE_IDS 存 id(node)，跨画板不清理会被上一画板释放对象的复用地址误伤 -> 输出不确定
         src = io.open(os.path.join(SCRIPTS, "to_specs.py"), encoding="utf-8").read()
         self.assertIn("C.AUTO_NODE_IDS.clear()", src)
+
+
+class TestVersionAndUpdateContract(unittest.TestCase):
+    """v1.6.22：自动更新交给模型按 SKILL.md 执行，脚本不写死更新逻辑；VERSION 是本地版本事实源。"""
+
+    ROOT = os.path.dirname(SCRIPTS)
+
+    def _read(self, name):
+        path = os.path.join(self.ROOT, name)
+        self.assertTrue(os.path.exists(path), name)
+        return io.open(path, encoding="utf-8").read()
+
+    def test_version_is_single_source_of_truth(self):
+        import re
+        ver = self._read("VERSION").strip()
+        self.assertRegex(ver, r"^\d+\.\d+\.\d+$")
+        self.assertIn("当前版本 **v%s**" % ver, self._read("README.md"))
+        m = re.search(r"^## \[([0-9]+\.[0-9]+\.[0-9]+)\]", self._read("CHANGELOG.md"), re.M)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), ver, "CHANGELOG 最新一段应与 VERSION 一致")
+        skill = self._read("SKILL.md")
+        self.assertIn("## 完整流程（v%s：" % ver, skill)
+
+    def test_skill_routes_update_to_model(self):
+        skill = self._read("SKILL.md")
+        block = skill[skill.index("## 自动更新"):skill.index("## 完整流程")]
+        for kw in ("releases/latest", "git ls-remote --tags", "merge --ff-only origin/main",
+                   "archive/refs/tags", "status --porcelain", "compileall"):
+            self.assertIn(kw, block, kw)
+        self.assertIn("脚本不写死", block)
+        # 入口脚本不联网自更新：scripts/ 下没有更新脚本、也没有脚本 import 更新模块
+        names = os.listdir(SCRIPTS)
+        for bad in ("self_update.py", "auto_update.py", "updater.py"):
+            self.assertNotIn(bad, names)
+        for fn in names:
+            if not fn.endswith(".py"):
+                continue
+            src = io.open(os.path.join(SCRIPTS, fn), encoding="utf-8").read()
+            self.assertNotRegex(src, r"(?m)^\s*(?:import|from)\s+(?:self_update|auto_update|updater)\b", fn)

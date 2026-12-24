@@ -2,6 +2,25 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.22] - 2026-12-24
+
+新增**技能自动更新**——按主人要求「更新交给大模型来做，不要用脚本写死」：更新检查/比较/应用全部由模型按 `SKILL.md` 的步骤执行，**不加任何更新脚本、入口脚本不做网络副作用**（脚本仍只出确定性事实）。仓库根新增 `VERSION` 作为本地版本唯一事实源。
+
+### Added
+
+- `VERSION`：单行 `1.6.22`，本地版本事实源（`CHANGELOG` 最新段 / `README` 徽标 / `SKILL.md` 标题与之一致，由离线单测守门）。
+- `SKILL.md` 新增「自动更新（v1.6.22：模型检查并执行，脚本不写死）」节（放在完整流程之前）：每段对话首次启用技能时模型做一次检查——读 `VERSION` → 查 `releases/latest` 的 `tag_name`（API 不可用时退 `git ls-remote --tags` 取最高 semver tag）→ 按数字段比版本；有新版本才更新：git clone 且工作树干净可快进 → `git fetch origin --tags && git merge --ff-only origin/main`（Windows git 报 schannel 握手失败时加 `-c http.proxy="$HTTPS_PROXY" -c http.sslBackend=openssl`）；压缩包安装且无本地改动 → 下载 `archive/refs/tags/v<新版>.tar.gz` 解到临时目录覆盖（覆盖前备份到 `~/.laya-ui-from-lanhu/backup-v<旧版>`）；工作树有未提交改动 / 本地领先 / detached HEAD → 不动文件并告知用户；更新后 `compileall` 自检、失败回滚；离线或检查失败不重试、不阻塞主流程；用户说别更新就不查。用户配置 `~/.laya-ui-from-lanhu/` 在技能目录之外，更新不影响。
+- `README.md`：特性列表加自动更新一条、安装节补「更新技能」说明、版本表补 v1.6.19–v1.6.22 行；`SKILL.md` 标题升到 v1.6.22、目录示例补 `VERSION`、单测例数 79→84。
+
+### 设计取舍（为什么不是脚本）
+
+- 更新要判断「要不要更新、当前目录是 git clone 还是压缩包、有没有本地改动、网络/代理能不能通、失败要不要回滚」——都是看现场再决定的事；写成后台脚本既要在每个入口埋钩子又容易覆盖用户的未提交改动（本仓库本身就是主人的开发工作树，经常有未提交的改动）。交给模型按事实判断更稳，脚本侧只保留「`VERSION` 写清本地版本」这一件确定性事实。
+- 未引入任何自动联网/自动改文件的代码路径：`pipeline.py` 等脚本的行为与 v1.6.21 完全一致（仅文档与 `VERSION` 新增）。
+
+### 测试
+
+- `tests/test_offline.py` 新增 `TestVersionAndUpdateContract`：`VERSION` 为 `X.Y.Z` 且与 `CHANGELOG` 最新段标题、`README` 「当前版本 **vX**」、`SKILL.md` 版本标注一致；`SKILL.md` 的自动更新节含 `releases/latest`、`merge --ff-only`、`archive/refs/tags` 与「未提交改动不覆盖」约定；`scripts/` 下不存在更新脚本（`self_update.py` / `auto_update.py`），入口脚本也不 import 它们——守住「更新由模型做、不写死进脚本」。
+
 ## [1.6.21] - 2026-12-24
 
 把 v1.6.20 的「同屏 item 模板共用」放宽为 **同屏 + 跨屏（同一批画板）都共用**：结构完全一致的 item 模板只留一份，先登记者为准。来源：主人指出「如果是同结构的 xxxItem 跨屏也是可以共用的」。

@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.18** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.22** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -21,6 +21,7 @@
 ## 特性
 
 - **直连蓝湖 API**：只复用 `~/.lanhu-mcp/cookie.json` 登录态，不依赖 MCP 工具是否已注册到当前会话；`tid/pid/image_id` 链接和 `detailDetach` 的 `child=` 链接都支持。
+- **自动更新（v1.6.22，模型执行、不写死脚本）**：本目录 `VERSION` 是本地版本事实源；每段对话首次启用技能时，智能体按 `SKILL.md`「自动更新」节查 GitHub `releases/latest` 并与 `VERSION` 比较，有新版本才更新（git clone 且干净 → `merge --ff-only origin/main`；压缩包安装 → 下载新 tag 归档覆盖并备份；有未提交改动不动文件并提示）；脚本不做联网更新。
 - **三种排版 + 浮层都能识别**：多画板（`board.visible` 下多个 720×1280 画板组，被溢出撑到 803 宽也算一屏）、散件平铺（整块 board 就是一屏，如签到福利/限时礼包）、散件屏（多屏里某屏没有画板组，靠整屏位图定界，自动补「散件屏@x(位图名)」）；挂在 board 顶层的共享浮层（弹窗/按钮/整屏位图）按距离归属到最近一屏并保持 z 序；坐标方言 `bounds > flat > _orgBounds`。
 - **用户配置（启用时收集一次）**：项目路径、UI 导出目录名、缺失图片搜索路径存 `~/.laya-ui-from-lanhu/config.json`；`.lh` 统一落 `assets/pages/<导出目录名>`。
 - **缺失图片自动补齐 + 缺图提醒**：工程 atlas 没有的切图，先按「图层名+尺寸」查 `rules/name_alias.json` 认到工程已有切图/预制体/纯色块（`底`/`返回按钮`/`组 266`/`顶部` 等），再按名到美术资源目录递归查找，命中就拷到 `assets/atlas/<与导出目录同名>/` 并直接生成 Image；**真正两边都没有的（缺素材/位图、疑似漏切图、整屏/拼合截图位图）才会进 `specs.missing.md` 顶部「⚠️ 需要补图」和控制台 `!! 提醒`**（其中整屏/拼合截图位图单独归为「向美术确认底图」），预制体/动态道具头像/形状等占位单独归入「不算缺图」。素材库命中的同名图还要过尺寸守卫（见下）；没开 `--copy-found` 时命中的只列入 `specs.missing.md`「素材目录里有、但没有导入工程」节，不拷贝不建节点。
@@ -77,6 +78,8 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/user_config.py show
 | 缺失图片搜索路径 | `--asset-search` | 美术资源导出目录，可多个（多次传或分号分隔）；`--no-copy-found` 可关自动补齐（只定位不拷贝） |
 
 配置存 `~/.laya-ui-from-lanhu/config.json`（每台机器各自一份，不进仓库）。
+
+**更新技能**：本地版本看技能目录的 `VERSION`；在 WorkBuddy / 智能体里由模型按 `SKILL.md`「自动更新」节检查并执行（`git merge --ff-only origin/main` 或下载新 tag 归档覆盖，未提交改动不覆盖）。纯命令行用户手动 `git -C ~/.workbuddy/skills/laya-ui-from-lanhu pull --ff-only`，或重新下载最新 Release 解压覆盖即可（`~/.laya-ui-from-lanhu/` 里的用户配置不受影响）。
 
 `bootstrap.py` 的待办清单会告诉你还差什么：`~/.lanhu-mcp/cookie.json` 不存在 → 让助手调用一次 `lanhu_login`；`127.0.0.1:18090` 不可达 → 打开 LayaAir IDE 3.3+、打开工程、启用 AI/MCP 服务。体检通过输出 `全部就绪 ✔`（退出码 0；有待办为 4）。
 
@@ -149,7 +152,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置，共 79 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置 / 版本与自动更新契约，共 84 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测（Ubuntu 上先装 `fonts-wqy-zenhei` 作为渲染兜底中文字体）、文本文件 LF 检查、常见密钥模式扫描。
@@ -199,6 +202,8 @@ tests/
 | 版本 | 要点 |
 |---|---|
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
+| v1.6.22 | 自动更新（模型执行、不写死脚本）：新增 `VERSION` 作为本地版本事实源；`SKILL.md` 顶部「自动更新」节规定每对话首次启用时模型查 GitHub `releases/latest` 对比 `VERSION`，新版才更新（git 干净快进 / 压缩包备份后覆盖 / 有本地改动不动文件 / 离线不重试 / 更新后 compileall 自检失败回滚）；脚本不联网不改文件；单测 84 例 |
+| v1.6.21 | item 模板同屏 + 跨屏共用（`plan_item_reuse`：结构一致的同构 List 模板/散放 Box 共用先登记的 `XxxItem.lh`，不再出 `XxxItem2.lh`）；含 v1.6.19 `IconItem` 语义格（≈102×102 底框+右下数量 → `IconItem` 实例）与 v1.6.20 同屏 item 模板复用；单测 82 例 |
 | v1.6.18 | 修复公共 prefab 实例 image overrides 漏写九宫格导致的拉伸形变：`PanelProgressBar` 的 `bgImg`/`pbImg` 被拉宽时补写 `sizeGrid`（`grid_db` 优先、切图 `.meta` 兜底，新增 `_stretch_grid`）；邀请好友稿进度条 56×18→664×18 恢复端头尖角与描边，3 个 `.lh` VALID、MAE 16.16→16.13；单测 79 例 |
 | v1.6.17 | 修复变高 List 的 item 模板合并：同基名/同类/同字号同对齐的元素随行高挪位置时记为数据变体，不再重复并进模板（时装天赋详情两屏从 32 节点嵌套重复恢复为 9 节点干净模板，MAE 34.1→30.97，5 屏 VALID）；单测 79 例 |
 | v1.6.16 | 可维护性重构（行为零变化）：`to_specs.py` 3629 → 421 行，实现拆到 `ts_config`/`ts_names`/`ts_assets`/`ts_geom`/`ts_layout`/`ts_lists`/`ts_build` 七个模块并保持入口 re-export 兼容；`main`(331)、`auto_group`(278)、`promote_grids`(231)、`make_node`(278)、`convert_children`(130) 全部拆成阶段函数；修复 `AUTO_NODE_IDS` 跨画板 `id()` 复用导致的输出不确定；实测 `specs.json` 逐字节一致、MAE 不变；单测 79 例 |
