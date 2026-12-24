@@ -2025,10 +2025,15 @@ class TestConfigDriven(unittest.TestCase):
             shutil.rmtree(d)
 
     def test_no_hardcoded_business_fallbacks(self):
+        # v1.6.16：to_specs 已拆成 ts_* 模块，扫描整个 scripts/ 防止旧业务名从子模块溜回来
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        src = io.open(os.path.join(root, "scripts", "to_specs.py"), encoding="utf-8").read()
-        for token in ('"img_zjm_txk2"', '"img_wj_head', '"img_com_star"', 'nm.startswith("img_wj_")'):
-            self.assertNotIn(token, src)
+        sdir = os.path.join(root, "scripts")
+        for f in sorted(os.listdir(sdir)):
+            if not f.endswith(".py"):
+                continue
+            src = io.open(os.path.join(sdir, f), encoding="utf-8").read()
+            for token in ('"img_zjm_txk2"', '"img_wj_head', '"img_com_star"', 'nm.startswith("img_wj_")'):
+                self.assertNotIn(token, src, "%s 含写死的业务名 %s" % (f, token))
 
     def test_default_project_single_source(self):
         import common
@@ -2053,3 +2058,58 @@ class TestConfigDriven(unittest.TestCase):
         self.assertIn("SCENE_GUARD_CODE", src)
         self.assertIn("closeScene", src)
         self.assertIn("scene guard warn", src)
+
+
+class TestModuleSplit(unittest.TestCase):
+    """v1.6.16：to_specs.py 按职责拆成 ts_* 模块，入口保持兼容；长函数拆成阶段函数。"""
+
+    MODS = ("ts_config", "ts_names", "ts_assets", "ts_geom", "ts_layout", "ts_lists", "ts_build")
+
+    def test_modules_exist_and_reexport(self):
+        import ts_config
+        import ts_names
+        import ts_assets
+        import ts_geom
+        import ts_layout
+        import ts_lists
+        import ts_build
+        mods = {"ts_config": ts_config, "ts_names": ts_names, "ts_assets": ts_assets,
+                "ts_geom": ts_geom, "ts_layout": ts_layout, "ts_lists": ts_lists, "ts_build": ts_build}
+        for m in self.MODS:
+            self.assertIn(m, mods)
+        # 对外契约：老调用方仍能 to_specs.<symbol> 拿到同一个对象
+        owners = {
+            "Atlas": ts_assets, "load_asset_rules": ts_config, "clean_name": ts_names,
+            "_size_mismatch": ts_geom, "promote_grids": ts_layout, "auto_group": ts_layout,
+            "make_node": ts_build, "convert_children": ts_build,
+        }
+        for sym, owner in owners.items():
+            self.assertTrue(hasattr(to_specs, sym), sym)
+            self.assertIs(getattr(to_specs, sym), getattr(owner, sym), sym)
+
+    def test_mutable_config_single_source(self):
+        # 可变配置只在 ts_config 一处定义，其余模块通过 C.X 读写（不能再各自复制一份全局）
+        import ts_config
+        for name in ("ALIAS_CFG", "ASSET_RULES", "ATLAS_ORDER", "AUTO_GROUP",
+                     "AUTO_NODE_IDS", "MISSING_PREFIX", "PREFAB_CFG", "SURFACE_MAX_FRAC"):
+            self.assertTrue(hasattr(ts_config, name), name)
+        for m in self.MODS:
+            if m == "ts_config":
+                continue
+            src = io.open(os.path.join(SCRIPTS, m + ".py"), encoding="utf-8").read()
+            for name in ("AUTO_NODE_IDS", "ALIAS_CFG", "PREFAB_CFG"):
+                self.assertNotRegex(src, r"(?m)^%s\s*=" % name, "%s 自行定义了 %s" % (m, name))
+
+    def test_entry_and_long_functions_stay_short(self):
+        import inspect
+        lines = io.open(os.path.join(SCRIPTS, "to_specs.py"), encoding="utf-8").read().splitlines()
+        self.assertLess(len(lines), 700, "to_specs.py 又变胖了，逻辑应放进 ts_* 模块")
+        limits = {"main": 120, "auto_group": 80, "promote_grids": 80, "make_node": 80, "convert_children": 80}
+        for fn, lim in limits.items():
+            n = len(inspect.getsource(getattr(to_specs, fn)).splitlines())
+            self.assertLess(n, lim, "%s 有 %d 行（上限 %d）" % (fn, n, lim))
+
+    def test_auto_node_ids_reset_per_artboard(self):
+        # AUTO_NODE_IDS 存 id(node)，跨画板不清理会被上一画板释放对象的复用地址误伤 -> 输出不确定
+        src = io.open(os.path.join(SCRIPTS, "to_specs.py"), encoding="utf-8").read()
+        self.assertIn("C.AUTO_NODE_IDS.clear()", src)

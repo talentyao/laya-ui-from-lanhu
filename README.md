@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.15** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.16** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **完整流程（v1.6.15）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格 + 行内动态层吸进 item + item 模板合并多个 item 的状态特性（含选中态高亮框并入模板）+ 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
+> **完整流程（v1.6.16）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格 + 行内动态层吸进 item + item 模板合并多个 item 的状态特性（含选中态高亮框并入模板）+ 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
 
 ## 特性
 
@@ -199,6 +199,7 @@ tests/
 | 版本 | 要点 |
 |---|---|
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
+| v1.6.16 | 可维护性重构（行为零变化）：`to_specs.py` 3629 → 421 行，实现拆到 `ts_config`/`ts_names`/`ts_assets`/`ts_geom`/`ts_layout`/`ts_lists`/`ts_build` 七个模块并保持入口 re-export 兼容；`main`(331)、`auto_group`(278)、`promote_grids`(231)、`make_node`(278)、`convert_children`(130) 全部拆成阶段函数；修复 `AUTO_NODE_IDS` 跨画板 `id()` 复用导致的输出不确定；实测 `specs.json` 逐字节一致、MAE 不变；单测 79 例 |
 | v1.6.15 | 代码体检整改（减少写死、保持准确与效率）：项目专属目录顺序/前缀/阈值集中到 `rules/asset_rules.json`（`--rules` 可覆盖），删掉脚本内旧业务皮肤名 fallback 与 4 处重复 `_default_project`（统一到 `scripts/common.py`）；`build_lh.py` 加 IDE 预制体场景守卫，自动避开「不能将预制体加入自身」；单测 75 例、实测 12 `.lh` 数值不变 |
 | v1.6.14 | 纠正 v1.6.13：**恢复共用 `Button1/Button2` prefab**（`btn_com_huangs/lans` 仍按 prefab 实例 + `btn.label` override 装配，外层实例由模型语义命名如 `btnCancel/btnConfirm`，避免与 prefab 内部固有 `btn` 重复；单孩子纯 Box 塌缩只作用于脚本生成的纯 Box 容器，不拆共用 prefab）；保留 v1.6.13 的「命名交回模型 + 结构整理」与 `.lh` 语义名，实测 12 `.lh` VALID、单测 71 例 |
 | v1.6.13 | 命名交回模型 + 层级整理：`to_specs.py` 不再按文案/皮肤猜语义名（撤掉 `txt_rank`/`txt_attrValue`/`box_color` 这类同构名），只做结构整理（空 Box 删、单孩子纯 Box 组塌缩、Root 唯一纯 Box 外壳拆掉）并把占位名记进 decisions.md「待语义命名」；语义名由模型写 `regroup_plan.json` 经 `regroup.py apply` 落地（`.lh` 名同样用模型给的 PascalCase 语义名，第一版 BreakThrough*View 风格）；（`btn_com_huangs/lans` 取消 plain Button 改动见 v1.6.14）；实测 12 `.lh` VALID、单测 69 例；按钮 plain 方案已由 v1.6.14 撤销 |

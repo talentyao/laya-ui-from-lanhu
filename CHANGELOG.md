@@ -2,6 +2,38 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.16] - 2026-12-24
+
+`to_specs.py` 从 3629 行单文件拆成 **7 个按职责分层的 `ts_*` 模块 + 精简入口**，并把 5 个最难读的长函数拆成阶段函数；**行为零变化**（真实工程 `specs.json` 逐字节一致、端到端 MAE 不变）。同时修掉一个跨画板 `id()` 复用导致的输出不确定隐患。
+
+### Changed
+
+- **模块拆分（入口兼容）**：`scripts/to_specs.py` 只保留 CLI、阶段编排与 re-export（3629 → 421 行），实现按职责分到：
+  - `ts_config.py`（187 行）：规则加载（`load_asset_rules` / `load_alias` / `load_prefab_rules` / `load_rules`）+ **唯一可变配置源**（`ALIAS_CFG` / `ASSET_RULES` / `ATLAS_ORDER` / `AUTO_GROUP` / `AUTO_NODE_IDS` / `MISSING_PREFIX` / `PREFAB_CFG` / `SURFACE_MAX_FRAC`），`--rules` 覆盖由 `to_specs.setup_config` 写回本模块，其余模块统一 `import ts_config as C` 经 `C.X` 读写；
+  - `ts_names.py`（213 行）：ASCII 清洗、占位名登记、`polish_tree`；
+  - `ts_assets.py`（258 行）：`Atlas` 索引与素材检索 `SearchIndex`；
+  - `ts_geom.py`（363 行）：几何/判定纯函数（`_rect`/`_rarea`/`_vkind`/`_size_mismatch`/按钮选中检测等）；
+  - `ts_layout.py`（664 行）：自动分组 `auto_group` 与网格提升 `promote_grids`；
+  - `ts_lists.py`（597 行）：List 区识别与 item 变体合并（`find_groups`/`find_vstack_groups`/`find_flat_rows`/`merge_contained_stacks`/`merge_row_variants`）；
+  - `ts_build.py`（1126 行）：节点构造、prefab 绑定、List 合成。
+  外部 `import to_specs` 的符号全部保持同一对象（`Atlas`/`_size_mismatch`/`promote_grids`/`load_asset_rules`/`make_node`…），既有调用方与测试不用改。
+- **长函数缩短（只拆阶段、不改逻辑）**：
+  - `main`：331 → 47 行，拆出 `parse_args` / `setup_config` / `build_context` / `check_view_names` / `build_unit` / `write_decisions` / `write_missing_md` / `print_missing_report`；
+  - `auto_group`：278 → 27 行（`_ag_surface_absorb` / `_ag_collapse` / `_ag_dissolve` / `_ag_merge_grid_lists` / `_ag_merge_overlap` / `_ag_band_leaves`）+ `promote_grids`：231 → 27 行（`_pg_collect` / `_pg_fam` / `_pg_rows_runs` / `_pg_cands` / `_pg_emit`）；
+  - `make_node`：278 → 31 行（`_solid_color_node` / `_text_node` / `_lookup_image_skin` / `_image_props` / `_button_state` / `_button_label` / `_button_decision` / `_button_from_image` / `_image_node`）；
+  - `convert_children`：130 → 17 行（`_prefab_and_merge` / `_interleave_nodes` / `_collect_list_groups` / `_emit_nodes`）。
+
+### Fixed
+
+- **`AUTO_NODE_IDS` 跨画板 `id()` 复用导致输出不确定**：该集合存 `id(node)`，上一画板节点释放后地址被下一画板新节点复用，`tidy()` 排序会误判为自动分组节点，`BreakThroughBuffPresetView.lh` 的 `txt_2` 与 `grp_jbxt_klsdi_2` 顺序随机互换。改为 `build_unit` 开头 `C.AUTO_NODE_IDS.clear()`，每画板独立；连续 3 次运行 `specs.json` 逐字节一致（`make_naming_plan.py` 中该屏路径映射同步更新）。
+
+### 准确度 / 效率保障
+
+- 拆分分 4 个阶段（拆分 → `main` 重构 → `ts_layout` 重构 → `ts_build` 重构）逐步验证，每阶段用 `bt_cc03_v1613` 真实 raw-tree 重跑 `to_specs` 并与基线 `cmp`：`specs.json` 逐字节一致、日志一致。
+- 端到端 `run_v1613.sh` 全绿：`built=7 invalid=0`、12 `.lh` VALID、`label_overflow=0`、`placeholder=0`，MAE 11.43 / 11.67 / 16.18 / 13.78 / 13.75 / 14.63 / 39.21（与 v1.6.15 完全一致）；`list_check` 5 个 List、嫌疑 2（固定栏 + 提示气泡，可接受）。
+- 单测 79 例全过（新增 `TestModuleSplit` 4 例：模块与 re-export 契约、可变配置单源、入口与长函数长度上限防反弹、每画板清理 `AUTO_NODE_IDS`；并把 v1.6.15「无写死业务名」扫描从只看 `to_specs.py` 扩到全部 `scripts/*.py`，防止旧业务名从子模块溜回来）。
+- `SKILL.md` / `README.md` 同步 v1.6.16（模块结构与「改哪类逻辑去哪个模块」速查）。
+
 ## [1.6.15] - 2026-12-24
 
 代码体检：**把项目专属写死点从脚本挪到 rules 配置，语义判断继续交模型；同时去掉重复/死代码并加固 IDE 构建**（准确度与效率不降）。

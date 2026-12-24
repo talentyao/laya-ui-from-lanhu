@@ -13,7 +13,7 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.15：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.16：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -217,7 +217,20 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 laya-ui-from-lanhu/
   SKILL.md
   scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py regroup.py laya_mcp.py build_lh.py render_check.py pipeline.py
+           ts_config.py ts_names.py ts_assets.py ts_geom.py ts_layout.py ts_lists.py ts_build.py（to_specs 的按职责拆分子模块）
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（60 例离线单测）
+  tests/    test_offline.py（79 例离线单测）
 ```
+
+`to_specs.py` 是对外入口（CLI + 阶段编排 + 兼容 re-export，约 420 行），实现按职责在 `scripts/ts_*.py`，**改代码先看表**：
+
+| 想改什么 | 去哪个模块 |
+|---|---|
+| 规则文件加载 / 可调阈值 / 可变全局（`AUTO_GROUP`、`AUTO_NODE_IDS`、`ALIAS_CFG`…） | `ts_config.py`（唯一可变配置源，其它模块 `import ts_config as C` 经 `C.X` 读写） |
+| ASCII 命名清洗、占位名登记、`polish_tree` 层级整理 | `ts_names.py` |
+| atlas 索引（`Atlas`）、素材目录散图检索（`SearchIndex`） | `ts_assets.py` |
+| 几何/判定纯函数（`_rect`/`_rarea`/`_vkind`/`_size_mismatch`/按钮选中检测…） | `ts_geom.py` |
+| 自动分组 `auto_group`、网格成 List `promote_grids` | `ts_layout.py` |
+| List 区识别与 item 变体合并（`find_*` / `merge_*`） | `ts_lists.py` |
+| 节点构造 `make_node`、prefab 绑定、`convert_children` 串联 | `ts_build.py` |
