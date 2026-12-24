@@ -2,7 +2,28 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.12] - 2026-12-24
+
+纠正 v1.6.11 对选中态高亮框的处理：**高亮框属于 item 内部的状态特性**，不得作为压在 List 上的叠加层（「List 区域严禁多层叠加」）。
+
+### Fixed
+
+- **选中态高亮框并进 item 模板，不再是 List 上的叠加层**（主人纠正：v1.6.11「首张高亮框拆壳只留边框叠在 List 上」明显不符合「List 区域严禁多层叠加」，高亮选中也属于 item 内部特性）：
+  - `to_specs.py` `promote_grids`：wrap 外壳（`grp_zz_rwxz` 这类包着格子 + 边框的盒子）**不再记作 overlay**；把 wrap 里除格子本身外的边框/光效子节点按「wrap 原点 − 格子原点」平移（新增 `_shift_spec`：深拷贝规格节点并平移 `props.x/y`）后 append 到模板 children **最后**（= 绘制最上层，盖在卡片/角标之上，运行时按选中态显隐）；wrap 外壳整块从兄弟节点移除（`mem_ids` 同时排除格子与 wrap）。
+  - 记账：`并入 N 个独有元素（…、高亮框名）`、`选中态高亮框并进模板（随 item 状态显隐，不压在 List 上）`、`stats["lists"]` 追加「选中态高亮框并入 item: …」。
+  - 仍保留为叠加层的只有真正浮动的外部提示（气泡 `grp_com_tipsak` 等，与网格区交集 ≤30%），挪到 List 之后画在上层，`list_check` 列为嫌疑层由模型判可接受。
+  - 实测 `jun02/skilltest/bt_cc03_v1612`（从 v1611 复制 raw，重跑 to_specs + View03 复核补丁 + build_lh + render_check + list_check）：
+    - View06 `gridList r3x1 521x165`：高亮框 `img_zz_rwxz` 169×188@(−14,−13) 并入模板最上层（`View06Item.lh` 7 节点），wrap 外壳 `grp_zz_rwxz` 整块移除；`gridList_2 r4x2` 模板并入 3 个独有元素（`txt_暴击率`、`grp_sd_ptm_缩放80%`、`txt_20-10解锁`），`View06Item2.lh` 10 节点。
+    - View03 `buffGridList r4x2`（复核补丁换成 `patch_v1612_view03.py`）：选中框 `img_com_djxz` 从 `box_275→grp_com_djxz` 平移（−10,−7）后插进模板 `grp_mp_zi2` 的 `grp_sd_ptm1_80` 之前（角标/图标之上、文本之下），`box_275_3` 外壳整块移除，`txt_3000` 提为 `box_273_2` 子节点；`View03Item.lh` 8 节点。
+    - 12 个 `.lh` 全 VALID；render_check MAE 11.43 / 11.67 / 16.18 / 13.78 / 13.75 / 14.63 / 39.21（View03/View06 是动态区，按模板重复渲染时每格都画出选中态框，不看 MAE）。
+    - `list_check`：View03 `buffGridList` **OK**（原 `img_com_djxz` 叠加嫌疑消失）、View06 `gridList` **OK**（原 `img_zz_rwxz` 叠加嫌疑消失）、View06 `gridList_2` 仍 REVIEW 3 层（提示气泡 `img_com_tipsak`/`txt_3`/`txt_15`，固定提示、可接受）、View01 `rowList` REVIEW 2 层（固定栏 `img_phb_kls`/`txt`，可接受）、View02 OK → 「List 5 个，嫌疑 2 个」均为可接受固定层。
+    - 模拟图确认：`list_03_buffGridList.png` / `list_06_gridList.png` 的「只放 1 个 item」与「N 项静态」每项都自带高亮框叠在卡片上、角标在其上（高亮框随 item 复制，不再是全局一层）。
+- 单测 67 例全过（`test_promote_grids_4x2_and_3x1` 更新：3×1 输出 `["gridList","txt_title"]` 无外壳兄弟、item children `["img_card","box_in","img_hl"]`、`img_hl` −14,−13 169×188、记账含「选中态高亮框并进模板」「选中态高亮框并入 item」）。
+- `SKILL.md` / `README.md`：4e 改为「高亮框/光效外壳 = 选中态 → 边框子节点并进 item 模板最上层、外壳整块移除、不得作叠加层」；List 区域校验嫌疑层分类同步（选中高亮框不再算可接受固定层，必须并进 item）；版本 v1.6.12。
+
 ## [1.6.11] - 2026-12-24
+
+> 注：本节「高亮框拆壳只留边框叠在 List 上 / 外壳作叠加层」的做法已在 [1.6.12] 纠正——高亮框属于 item 内部状态特性，应并进模板、不作叠加层。
 
 List 的单个 item 模板要合并设计稿多个 item 的**状态特性**；规则网格（4x2 / 3x1）大胆优先成 `gridList`。
 

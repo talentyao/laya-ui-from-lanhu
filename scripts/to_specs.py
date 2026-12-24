@@ -949,6 +949,16 @@ def _srect(n):
     return (x - w * ax, y - h * ay, x - w * ax + w, y - h * ay + h)
 
 
+def _shift_spec(n, dx, dy):
+    """深拷贝规格节点并把 props.x/y 平移 (dx,dy)（子节点是相对父坐标不动）。"""
+    m = copy.deepcopy(n)
+    p = dict(m.get("props") or {})
+    p["x"] = num(num(p.get("x", 0) or 0) + dx)
+    p["y"] = num(num(p.get("y", 0) or 0) + dy)
+    m["props"] = p
+    return m
+
+
 def _spec_kind(n):
     t = n.get("type")
     if t == "Label":
@@ -1043,8 +1053,9 @@ def promote_grids(children, stats=None):
     """规格层网格 → gridList（v1.7.0）：同层 ≥3 个「尺寸相近的 Box 格子/卡片」排成规则网格
     （行内等距、列对齐、行距一致；单行 ≥3 列，多行每行等列）→ 提升为一个 gridList（repeatX=列数 repeatY=行数），
     模板取中位尺寸里最靠左上的一格，并合并其余格子的状态特性（_merge_spec_variants）。
-    高亮框/光效包壳：Box（2~3 孩子、含 1 个 ≥50% 面积的子 Box）→ 子 Box 当格子，外壳只留边框当叠加层；
-    压在网格上的浮动层（提示气泡等，与网格区交集 ≤30%）保留为上层兄弟并记 decisions，>30% 压住就不算网格。"""
+    高亮框/光效包壳（v1.6.12）：Box（2~3 孩子、含 1 个 ≥50% 面积的同族子 Box）→ 子 Box 当格子，
+    外壳整块移除，边框/光效子节点平移并进模板最上层（item 选中态特性，不作 List 叠加层）；
+    压在网格上的浮动提示（气泡等，与网格区交集 ≤30%）保留为上层兄弟并记 decisions，>30% 压住就不算网格。"""
     if not children or len(children) < 3:
         return children
 
@@ -1166,8 +1177,8 @@ def promote_grids(children, stats=None):
                  max(c["r"][2] for c in cells_g), max(c["r"][3] for c in cells_g))
         ga = max(1.0, _rarea(grect))
         mids = set(id(c["n"]) for c in cells_g)
-        # 高亮框/光效外壳也是叠加层（要画在 List 之上，别被格子卡盖住）
-        overlays, bad = [c["wrap"] for c in cells_g if c["wrap"] is not None], False
+        # 高亮框/光效外壳（wrap）不是叠加层：它是 item 的「选中」状态特性，之后并进 item 模板（v1.6.12）
+        overlays, bad = [], False
         for n in children:
             if id(n) in mids or id(n) in wrappers:
                 continue
@@ -1200,7 +1211,26 @@ def promote_grids(children, stats=None):
         nrows = len(grid)
         label = "r%dx%d" % (k, nrows)
         extras, notes = _merge_spec_variants(tpl_children, others, stats, label)
-        tpl_children = tpl_children + extras
+        # v1.6.12：选中态高亮框/光效外壳（wrap）→ 并进 item 模板（相对格子左上平移，叠在内容之上；运行时按选中态显隐）
+        halo, seen_halo = [], set()
+        for cc in cells_g:
+            wr = cc["wrap"]
+            if wr is None:
+                continue
+            wl = _srect(wr)
+            dxh, dyh = wl[0] - cc["r"][0], wl[1] - cc["r"][1]
+            for hc in wr.get("children") or []:
+                if hc is cc["n"]:
+                    continue
+                nh = _shift_spec(hc, dxh, dyh)
+                hr = _srect(nh)
+                hk = (str((nh.get("props") or {}).get("skin") or (nh.get("props") or {}).get("name")),
+                      round(hr[0]), round(hr[1]))
+                if hk in seen_halo:
+                    continue
+                seen_halo.add(hk)
+                halo.append(nh)
+        tpl_children = tpl_children + extras + halo
         _gnames = stats.setdefault("_grid_names", set()) if stats is not None else set()
         nm = dedup(used | _gnames, "gridList")
         used.add(nm)
@@ -1219,11 +1249,8 @@ def promote_grids(children, stats=None):
                                          "width": num(W), "height": num(totalH),
                                          "repeatX": k, "repeatY": nrows, "spaceX": num(sx), "spaceY": num(sy),
                                          "scrollType": 2, "_comp": ITEM_LIST_COMP}, "children": [item]}
-        for c in cells_g:
-            if c["wrap"] is not None:
-                c["wrap"]["children"] = [x for x in c["wrap"].get("children") or [] if x is not c["n"]]
-        # 叠加层（高亮框/气泡）挪到 List 之后（画在上层）；成员格删掉，在首格位置放 List
-        mem_ids = set(id(c["n"]) for c in cells_g)
+        # 成员格 + 其外层高亮框包装整块删掉（内容都已进 item 模板）；其余浮动叠加层（提示气泡等）挪到 List 之后
+        mem_ids = set(id(c["n"]) for c in cells_g) | set(id(c["wrap"]) for c in cells_g if c["wrap"] is not None)
         ov_ids = set(id(o) for o in cd["overlays"])
         ov_nodes = [ch for ch in cur if id(ch) in ov_ids]
         out, placed = [], False
@@ -1241,13 +1268,16 @@ def promote_grids(children, stats=None):
             out.extend([lst] + ov_nodes)
         cur = out
         if stats is not None:
-            stats["lists"].append("%s %s r%dx%d %dx%d%s" % (
+            stats["lists"].append("%s %s r%dx%d %dx%d%s%s" % (
                 nm, "tile", k, nrows, num(W), num(totalH),
                 ("（叠加层保留: " + "、".join(str((o.get("props") or {}).get("name")) for o in cd["overlays"]) + "）")
-                if cd["overlays"] else ""))
-            stats.setdefault("list_notes", []).append("%s %s 网格合并 %d 个格子的状态特性：并入 %d 个独有元素（%s）%s" % (
-                nm, label, len(cells_g), len(extras),
-                "、".join(str((x.get("props") or {}).get("name")) for x in extras) if extras else "",
+                if cd["overlays"] else "",
+                ("（选中态高亮框并入 item: " + "、".join(str((x.get("props") or {}).get("name")) for x in halo) + "）")
+                if halo else ""))
+            stats.setdefault("list_notes", []).append("%s %s 网格合并 %d 个格子的状态特性：并入 %d 个独有元素（%s）%s%s" % (
+                nm, label, len(cells_g), len(extras) + len(halo),
+                "、".join(str((x.get("props") or {}).get("name")) for x in (extras + halo)),
+                "；选中态高亮框并进模板（随 item 状态显隐，不压在 List 上）" if halo else "",
                 ("；同槽位变体 " + "，".join(dict.fromkeys(notes))[:160]) if notes else ""))
     return cur
 

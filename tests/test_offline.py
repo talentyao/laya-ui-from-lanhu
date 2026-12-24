@@ -1887,7 +1887,7 @@ class TestItemStateMergeAndTileGrid(unittest.TestCase):
         self.assertEqual([n["props"]["name"] for n in out][-1], "grp_tips")   # 气泡留作上层叠加层且排在 List 之后
         self.assertTrue(any("叠加层" in x for x in stats["lists"]), stats)
 
-        # ---- 3x1：三张选择卡，第一张外套高亮框（拆壳：内层卡当格子，外壳只留边框叠在 List 之后）
+        # ---- 3x1：三张选择卡，第一张外套高亮框（v1.6.12：高亮框是 item 选中态特性 → 外壳移除、边框平移并进模板最上层）
         def card(nm, x, y, txt="暴击率"):
             return {"type": "Box", "props": {"name": nm, "x": x, "y": y, "width": 141, "height": 165}, "children": [
                 {"type": "Image", "props": {"name": "img_card", "x": 0, "y": 0, "width": 141, "height": 165, "skin": "atlas/a/img_card.png"}},
@@ -1905,8 +1905,16 @@ class TestItemStateMergeAndTileGrid(unittest.TestCase):
         p2 = ls2[0]["props"]
         self.assertEqual((p2["repeatX"], p2["repeatY"], p2["x"], p2["y"], p2["width"], p2["height"], p2["spaceX"], p2["spaceY"]),
                          (3, 1, 14, 54, 521, 165, 49, 0))
-        self.assertEqual([n["props"]["name"] for n in out2], ["gridList", "grp_hl", "txt_title"])   # 高亮外壳在 List 之上
-        self.assertEqual([c["props"]["name"] for c in out2[1]["children"]], ["img_hl"])           # 外壳已拆出卡，只留边框
+        # v1.6.12：高亮选中框是 item 内部的状态特性（不是压在 List 上的叠加层）——
+        # 外壳整块从兄弟移除，边框 img_hl 并进 item 模板（相对格子左上 (-14,-13)，叠在内容之上，运行时按选中态显隐）
+        self.assertEqual([n["props"]["name"] for n in out2], ["gridList", "txt_title"])
+        it2 = ls2[0]["children"][0]
+        self.assertEqual([c["props"]["name"] for c in it2["children"]], ["img_card", "box_in", "img_hl"])
+        hl = it2["children"][-1]
+        self.assertEqual((hl["type"], hl["props"]["x"], hl["props"]["y"], hl["props"]["width"], hl["props"]["height"]),
+                         ("Image", -14, -13, 169, 188))
+        self.assertTrue(any("选中态高亮框并进模板" in x for x in st2["list_notes"]), st2)
+        self.assertTrue(any("选中态高亮框并入 item" in x for x in st2["lists"]), st2)
         # 单行 2 格不成网格（太像普通两按钮并排）
         two = [card("c", 0, 0), card("c_2", 190, 0)]
         self.assertEqual(len(to_specs.promote_grids(two, {"lists": [], "list_notes": []})), 2)

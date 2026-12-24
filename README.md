@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.11** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.12** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **完整流程（v1.6.11）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格 + 行内动态层吸进 item + item 模板合并多个 item 的状态特性 + 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
+> **完整流程（v1.6.12）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格 + 行内动态层吸进 item + item 模板合并多个 item 的状态特性（含选中态高亮框并入模板）+ 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
 
 ## 特性
 
@@ -26,7 +26,7 @@
 - **缺失图片自动补齐 + 缺图提醒**：工程 atlas 没有的切图，先按「图层名+尺寸」查 `rules/name_alias.json` 认到工程已有切图/预制体/纯色块（`底`/`返回按钮`/`组 266`/`顶部` 等），再按名到美术资源目录递归查找，命中就拷到 `assets/atlas/<与导出目录同名>/` 并直接生成 Image；**真正两边都没有的（缺素材/位图、疑似漏切图、整屏/拼合截图位图）才会进 `specs.missing.md` 顶部「⚠️ 需要补图」和控制台 `!! 提醒`**（其中整屏/拼合截图位图单独归为「向美术确认底图」），预制体/动态道具头像/形状等占位单独归入「不算缺图」。素材库命中的同名图还要过尺寸守卫（见下）；没开 `--copy-found` 时命中的只列入 `specs.missing.md`「素材目录里有、但没有导入工程」节，不拷贝不建节点。
 - **切图名模糊归一化**：`img_mp_huang1→img_mp_huang`、`img_mp_lan缩放80→img_mp_lan`、`btn_zjm_zc选中→btn_zjm_zc`、`btn_com_huangs（缩放90）→btn_com_huangs`；只去描述后缀/尾数字且 atlas 必须真有该文件（不同款式 `dz1` 不会误配到 `dz4`）。
 - **九宫格经验库**：`rules/grid_db.json` 收录 301 种切图的真实 `sizeGrid`（从 1000+ 已实现 `.lh` 统计），仅当切图被拉伸/压缩时自动套用。
-- **重复行/网格 → `List`**：① 规则排列的兄弟容器（含 v1.6.11 规格层 `promote_grids`：≥3 个尺寸相近的 Box 格子排成等距网格→`gridList`，高亮框拆壳、气泡保留为上层叠加层；模板合并各格状态特性）；② 平铺散层等距行（每行压成一张 ~550×153 位图、按钮/次数/价格散在同层）——同基名+同尺寸+同 x+等距 y ≥3 行即生成 `List`，以第 1 行（含 ±12px 内按钮/文本）作 `itemRender`，`spaceY = 行距-行高`（`scrollType:2`、挂 `ItemListRenderHandler.ts`）；行模板命中 `rules/prefab_rules.json` 的 `list_items` 时 `itemRender` 直接用工程 prefab 实例（如 `组 1` 550×153 → `LimitGiftItem.lh`），否则内联在当前 `.lh`；不规则布局保持静态。
+- **重复行/网格 → `List`**：① 规则排列的兄弟容器（含 v1.6.11 规格层 `promote_grids`：≥3 个尺寸相近的 Box 格子排成等距网格→`gridList`，模板合并各格状态特性；v1.6.12 起选中态高亮框并进 item 模板最上层、外壳整块移除，只有提示气泡等外部浮层保留为上层叠加层）；② 平铺散层等距行（每行压成一张 ~550×153 位图、按钮/次数/价格散在同层）——同基名+同尺寸+同 x+等距 y ≥3 行即生成 `List`，以第 1 行（含 ±12px 内按钮/文本）作 `itemRender`，`spaceY = 行距-行高`（`scrollType:2`、挂 `ItemListRenderHandler.ts`）；行模板命中 `rules/prefab_rules.json` 的 `list_items` 时 `itemRender` 直接用工程 prefab 实例（如 `组 1` 550×153 → `LimitGiftItem.lh`），否则内联在当前 `.lh`；不规则布局保持静态。
 - **按钮生成 `Button`**：切图名 `btn_` 开头且 ≥40×30 → `Button`，`stateNum` 按切图自然高 ÷ 节点高推断（两态合并图如 `btn_com_mzmy` 190×124 放 176×62 → 2）；竖排两态页签（整图 `120×204` 或局部露出 `120×94`）统一规范到单态 `120×102` 底对齐 + `stateNum=2`；多态按钮上的设计稿文字吸收进 `Button.label` + `labelColors`，不另叠 Label；单态按钮上的文字同样吸收——居中→`Button.label`，偏在可见内容区（切图带透明留白/选中页签药丸）→Button 的子 Label（随按钮移动，v1.6.10）。
 - **公共 prefab 自动装配**：`rules/prefab_rules.json` 登记「设计稿特征 → 工程 prefab」（uuid 从 `<项目>/assets/<prefab>.meta` 读）——`顶部` 693×124 → `HomeHeadResourceView.lh`（放 0,0）；`元宝资源`+`铜钱资源` 顶层散件 → `CommonTopResItem.lh`（放 176,26，连同 `微信关闭` 一起吸收）；`组 1` 550×153 平铺行 → List.itemRender 用 `LimitGiftItem.lh`。`build_lh.py` 走 IDE `scene.instantiatePrefab` 落盘，结果与工程里手工摆的 prefab 实例同构（`_$prefab`+`name`+`x/y`+`active/visible`）。
 - **自动视觉分组（`to_specs.py` 末尾 `auto_group`，`--no-group` 关闭）**：把视觉上同属一体的兄弟层自动收进 `Box` 组——底板（Image ≤ 画布 15%）吸收压在其上的文字/小图/小角标成「格/卡/气泡」；设计稿用一个托盘容器装多格的（`组 11` 233×103）拆回独立格组；相交 Box 合并（带面积比下限防小卡被大容器吞）；含按钮/预制体的操作行带成组（底栏）；同规格的单行 List 上下等距排列合成一个网格 List（`4×1 + 4×1 → 4×2`，行间夹东西不合并）；浮层组（气泡）按 z 序垫后。`specs.decisions.md` 有「自动分组」节、控制台 `group=N`。
@@ -199,6 +199,7 @@ tests/
 | 版本 | 要点 |
 |---|---|
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
+| v1.6.12 | 纠正 v1.6.11：选中态高亮框属于 item 内部状态特性、不作 List 叠加层——`promote_grids` 把高亮/光效外壳整块移除、边框子节点平移并进 item 模板最上层（`_shift_spec`）；View03 补丁 `patch_v1612_view03.py` 把 `img_com_djxz` 并进模板 `grp_mp_zi2`；View03 `buffGridList` 与 View06 `gridList` 的叠加嫌疑消失，`list_check` 剩气泡/固定栏可接受（v1612，67 例单测） |
 | v1.6.11 | item 模板合并多个 item 的状态特性（`merge_row_variants`：同槽位变体只记账，独有状态元素并进模板，并放在绘制最上层）；规则网格大胆优先成 `gridList`（`promote_grids`：4x2 加成格 / 3x1 选择卡，高亮框拆壳、气泡/外框作上层叠加层；View06 两个网格自动成 List，新出 `View06Item.lh`/`View06Item2.lh`） |
 | v1.6.10 | 按钮上的设计稿文字跟着按钮走：单态 `sn==1` 也吸收——文字居中→`Button.label`（`labelColors` 字色三连）；不居中（切图透明留白把节点撑高，如 View01 `btn_bjxt_hynv02` 172×120@-60 的「积分排名」）→Button 子 Label（设计稿坐标、anchor 0.5）；不再留成同级独立 `txt` 被按钮盖住；render_check 画 Button 子节点 |
 | v1.6.9 | List 区域校验：`absorb_inside_rows` 把整层落在合并行内的根层动态层（名次徽章/数字/角标）吸进 item；新增 `list_check.py`（模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，`list_check.md` + `list_NN_<name>.png`）接入 pipeline；模型逐区复核（View03 修正为 `buffGridList` 4×2） |
