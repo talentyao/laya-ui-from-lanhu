@@ -22,19 +22,7 @@ sys.path.insert(0, HERE)
 sys.stdout.reconfigure(encoding="utf-8")
 from laya_mcp import LayaMcp, ping
 
-def _default_project():
-    """LayaAir 工程根目录：优先 $LAYA_PROJECT，其次从当前目录向上找含 assets/atlas 的目录。"""
-    p = os.environ.get("LAYA_PROJECT")
-    if p:
-        return p
-    cur = os.getcwd()
-    while True:
-        if os.path.isdir(os.path.join(cur, "assets", "atlas")):
-            return cur
-        nxt = os.path.dirname(cur)
-        if nxt == cur:
-            return os.getcwd()
-        cur = nxt
+from common import default_project as _default_project
 
 
 DEFAULT_PROJECT = _default_project()
@@ -81,6 +69,24 @@ export async function main(args) {
     return { ok: true, file: saved && saved.asset && saved.asset.file };
 }
 '''
+
+SCENE_GUARD_CODE = r'''
+export async function main(args) {
+    const sm = Editor.sceneManager;
+    const a = sm.activeScene;
+    const asset = a && a._sceneAsset;
+    const file = (asset && asset.file) || "";
+    const prefabMode = !!(a && a._prefabRootNode);
+    if (!prefabMode && !/\.lh$/i.test(file)) return { switched: false };
+    if (prefabMode && a && a.sceneId) { try { await sm.closeScene(a.sceneId); } catch (e) {} }
+    const ids = Object.keys(sm._scenes || {}).filter(k => k !== (a && a.sceneId));
+    const blank = ids.find(k => !(sm._scenes[k]._sceneAsset && sm._scenes[k]._sceneAsset.file));
+    if (blank) await sm.setActiveScene(blank);
+    else await sm.createScene();
+    return { switched: true, from: file, prefabMode };
+}
+'''
+
 
 CLEANUP_CODE = r'''
 export async function main(args) {
@@ -305,6 +311,14 @@ def main():
         except Exception as e:
             print("cleanup warn:", str(e)[:120])
 
+    # IDE 若停在某个 prefab 的编辑场景（如 Button1.lh），实例化同一 prefab 会报「不能将预制体加入自身」→ 先切回普通场景
+    try:
+        gr = mcp.tool("ExecutePluginScript", {"editorCode": SCENE_GUARD_CODE, "args": {}, "timeoutMs": 60000})
+        gv = gr.get("data", gr).get("value", gr) if isinstance(gr, dict) else gr
+        if isinstance(gv, dict) and gv.get("switched"):
+            print("IDE 场景守卫：已从%s切回普通场景（%s）" % ("预制体编辑" if gv.get("prefabMode") else "皮肤场景", gv.get("from")))
+    except Exception as e:
+        print("scene guard warn:", str(e)[:120])
     clean_temp()
     # v1.6.7：itemRender 抽独立 .lh（工程惯例：List.itemTemplate 指向独立 <Xxx>Item.lh，不把 item 内联在 View 里）
     item_units = _extract_item_units(specs, out_dir)

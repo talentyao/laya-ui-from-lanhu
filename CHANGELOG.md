@@ -2,6 +2,27 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.15] - 2026-12-24
+
+代码体检：**把项目专属写死点从脚本挪到 rules 配置，语义判断继续交模型；同时去掉重复/死代码并加固 IDE 构建**（准确度与效率不降）。
+
+### Changed
+
+- **配置驱动（减少写死）**：新增 `rules/asset_rules.json`（`atlas_order` 目录优先级、`missing_prefix`、`asset_search_pref`、`icon_exclude_prefix`、`surface_max_frac`）；`to_specs.py` 新增 `load_asset_rules()`，`--rules <dir>` 可整体覆盖（原先只在导入时读技能自带 rules）。脚本默认只保留通用值，项目专属目录顺序/前缀/阈值全在配置里。
+- **删除业务名 fallback**：`head_cluster` 的 `img_zjm_txk2` / `img_mp_*` / `img_wj_head*`、`star_row` 的 `img_com_star`、`classify_missing` 的 `img_wj_/img_com_/btn_` 白名单等代码内硬编码全部移除（规则文件 `rules/prefab_rules.json` / `rules/asset_rules.json` 已有对应项）；规则缺项时跳过装配并记账，不让旧游戏名在别的项目里幽灵生效。
+- **单源公共函数**：`scripts/common.py` 提供 `default_project()`，替换 `to_specs.py` / `render_check.py` / `build_lh.py` / `pipeline.py` 中 4 份逐字重复的 `_default_project`。
+- **死代码清理**：删除未被调用（含测试）的 `_reddot_comp`；`_size_mismatch` 被 2 个单测直接调用，保留。
+
+### Fixed
+
+- `build_lh.py` 新增 `SCENE_GUARD_CODE`：构建前检测 IDE `activeScene` 是否停在 prefab 编辑模式（如 `pages/common/Button1.lh`），若是则自动 `closeScene` 并切回普通空白场景，避免「不能将预制体加入自身」导致整批 BUILD FAIL（v1.6.14 实测踩坑）。
+
+### 准确度 / 效率保障
+
+- 单测 75 例全过（新增 `TestConfigDriven` 4 例：`load_asset_rules` 覆盖、无业务名 fallback、`default_project` 单源、`build_lh` 场景守卫）。
+- 实测 `jun02/skilltest/bt_cc03_v1613` 全流水线重跑：12 `.lh` VALID；MAE 11.43 / 11.67 / 16.18 / 13.78 / 13.75 / 14.63 / 39.21；`label_overflow=0`、`placeholder=0`；`list_check` 5 个 List、嫌疑 2（固定栏 + 提示气泡，可接受）——与 v1.6.14 完全一致，零回归。
+- `SKILL.md` / `README.md` 同步 v1.6.15，并写明「写死点与模型判断边界」。
+
 ## [1.6.14] - 2026-12-24
 
 纠正 [1.6.13] 对共用 `Button1/Button2` prefab 的误判：**共用 Button1/2 必须保留**（主人：「Button1/2 被我理解为 box 只有一个节点的模式，是我理解错误导致的，还是改回来」）。

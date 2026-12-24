@@ -14,19 +14,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 sys.stdout.reconfigure(encoding="utf-8")
-def _default_project():
-    """LayaAir 工程根目录：优先 $LAYA_PROJECT，其次从当前目录向上找含 assets/atlas 的目录。"""
-    p = os.environ.get("LAYA_PROJECT")
-    if p:
-        return p
-    cur = os.getcwd()
-    while True:
-        if os.path.isdir(os.path.join(cur, "assets", "atlas")):
-            return cur
-        nxt = os.path.dirname(cur)
-        if nxt == cur:
-            return os.getcwd()
-        cur = nxt
+from common import default_project as _default_project
 
 
 DEFAULT_PROJECT = _default_project()

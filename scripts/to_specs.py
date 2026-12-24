@@ -40,19 +40,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(HERE)
-def _default_project():
-    """LayaAir 工程根目录：优先 $LAYA_PROJECT，其次从当前目录向上找含 assets/atlas 的目录。"""
-    p = os.environ.get("LAYA_PROJECT")
-    if p:
-        return p
-    cur = os.getcwd()
-    while True:
-        if os.path.isdir(os.path.join(cur, "assets", "atlas")):
-            return cur
-        nxt = os.path.dirname(cur)
-        if nxt == cur:
-            return os.getcwd()
-        cur = nxt
+from common import default_project as _default_project
 
 
 DEFAULT_PROJECT = _default_project()
@@ -62,9 +50,27 @@ ITEM_LIST_COMP = [{"_$type": "8880cee8-37d5-453a-97d6-63294b3faec4",
 # 工程脚本组件（与已实现 .lh 里的 scriptPath / uuid 一致）
 BUTTON_SCRIPT = {"_$type": "6efc0bff-dcfd-4946-a4a3-4514bedd16e8", "scriptPath": "../src/script/Button.ts"}
 REDDOT_SCRIPT = {"_$type": "dab216fb-3ecf-492b-ad7c-6a08b016aec2", "scriptPath": "../src/script/prefab/Reddot.ts", "text": ""}
-ATLAS_ORDER = ["common", "btnTab", "avatar", "item_frame", "corps", "conquest", "mojin"]
+def load_asset_rules(rules_dir):
+    """确定性素材/几何参数（rules/asset_rules.json）；缺省通用值，不含业务语义名。
+    项目专属目录顺序/前缀/阈值都走配置，模型可改规则文件而不动脚本。"""
+    d = {"atlas_order": ["common"],
+         "missing_prefix": r"^(img_|btn_|bg_|icon_|title_|progress_|mg_|pic_|tab_|bar_|mask_|frame_|box_|txt_|lab_)",
+         "asset_search_pref": [], "icon_exclude_prefix": [], "surface_max_frac": 0.15}
+    p = os.path.join(rules_dir, "asset_rules.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                d.update(json.load(f))
+        except Exception:
+            pass
+    return d
+
+
+ASSET_RULES = load_asset_rules(os.path.join(SKILL_DIR, "rules"))
+ATLAS_ORDER = ASSET_RULES["atlas_order"]
+SURFACE_MAX_FRAC = float(ASSET_RULES["surface_max_frac"])
 BG_RULES = {}          # 由项目 rules/bg_rules.json 提供（可选）
-MISSING_PREFIX = re.compile(r"^(img_|btn_|bg_|icon_|title_|progress_|mg_|pic_|tab_|bar_|mask_|frame_|box_|txt_|lab_)")
+MISSING_PREFIX = re.compile(ASSET_RULES["missing_prefix"])
 # 设计稿里 PS 位图层的默认名（中文名/未标题/纯色块/形状等），不在 atlas 里通常是「素材还没出」
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 DEFAULT_NAME_RE = re.compile(r"^(图层|未标题|纯色|形状|椭圆|矩形|路径|编组|组|Rectangle|Ellipse|Layer)")
@@ -358,7 +364,7 @@ def _bbox_fit(bb, sz, w, h):
 class SearchIndex:
     """美术资源目录（如 .../ui_export）里的散图索引：切图名 -> 绝对路径。"""
     EXTS = (".png", ".jpg", ".jpeg", ".webp")
-    PREF = ("切片库", "通用", "按钮", "图标", "页签", "进度条", "艺术字", "效果图")
+    PREF = tuple(ASSET_RULES["asset_search_pref"])
 
     def __init__(self, dirs):
         self.dirs = [os.path.abspath(d) for d in dirs if d and os.path.isdir(d)]
@@ -671,7 +677,6 @@ def _off_canvas(n):
 
 # ============ 自动分组：把「视觉上在一起」的兄弟层收进 Box 组 ============
 CANVAS_W, CANVAS_H = 720.0, 1280.0
-SURFACE_MAX_FRAC = 0.15   # 底板面积 ≤ 画布 15% 才当「小底板」吸收（加成格/卡片/气泡）；整块面板（img_com_kls 等）不吸
 AUTO_GROUP = True         # main 里 --no-group 可关
 AUTO_NODE_IDS = set()     # auto_group 造出来的 Box 组（按 id 记）：跨层级识别「散装托盘」用
 
@@ -2075,12 +2080,12 @@ def find_head_binds(nodes, ctx, rule):
     pd = ctx.prefab_def(rel)
     if not uuid or not pd:
         return []
-    fb = pd["by_name"].get(rule.get("frame_target") or "img_zjm_txk2")
-    hb = pd["by_name"].get(rule.get("head_target") or "headImg")
-    if not fb or not hb:
+    fb = pd["by_name"].get(rule.get("frame_target"))
+    hb = pd["by_name"].get(rule.get("head_target"))
+    if not fb or not hb or not rule.get("frame_name_re") or not rule.get("head_name_re"):
         return []
-    fre = re.compile(rule.get("frame_name_re") or r"^(img_zjm_txk\d*|img_mp_(lan|huang|bai|zi|cheng|hong)|img_mpfj_mpptm)$")
-    hre = re.compile(rule.get("head_name_re") or r"^(img_wj_head\d*|head_|img_head|角色头像|头像)")
+    fre = re.compile(rule["frame_name_re"])
+    hre = re.compile(rule["head_name_re"])
     out, claimed = [], set()
     for fr in nodes:
         nm = clean_name(fr.get("name", ""))
@@ -2136,10 +2141,12 @@ def find_star_rows(nodes, ctx, claimed):
     pd = ctx.prefab_def(rel) if uuid else None
     if not uuid or not pd:
         return []
-    lc = pd["by_name"].get(cfg.get("list_child") or "listStar")
+    lc = pd["by_name"].get(cfg.get("list_child"))
     if not lc or not lc.get("id"):
         return []
-    skin = cfg.get("skin") or "img_com_star"
+    skin = cfg.get("skin")
+    if not skin:
+        return []
     cands = []
     for n in nodes:
         if id(n) in claimed or n.get("type") not in ("unknown", "image", "shape"):
@@ -2273,7 +2280,7 @@ def find_cost_binds(nodes, ctx, claimed):
         if not (20 <= w <= maxi and 20 <= h <= maxi):
             continue
         nm = clean_name(n.get("name", ""))
-        if nm.startswith("img_wj_") or nm.startswith("img_com_") or nm.startswith("btn_"):
+        if any(nm.startswith(pre) for pre in ASSET_RULES["icon_exclude_prefix"]):
             continue
         icons.append((n, ex))
     out, used = [], set()
@@ -2854,10 +2861,6 @@ def _button_comps(base, ctx=None):
     return comps
 
 
-def _reddot_comp(ctx=None):
-    return [_fact_script(ctx, "reddot")]
-
-
 def detect_button_selected(ctx, n, skin, nat, states, w, h):
     """双态/多态按钮：拿设计稿预览图里该按钮区域和各 state 切图比，判断当前显示的是第 2 态（选中/按下）。
     例：装备/专武切换（btn_com_qh01/qh03 140x120），设计稿里「装备」是蓝色选中态。"""
@@ -3311,10 +3314,15 @@ def main():
     ap.add_argument("--cover-missing", action="store_true",
                     help="缺图兜底：atlas 和素材目录都没有的位图（整屏拼合图/PSD 像素层）从整板 preview.png 裁出当占位图，存 assets/<found-dir>/_pv/；仅供视觉对照，含已烤进的字/头像，不可直接上线")
     args = ap.parse_args()
-    global ALIAS_CFG, PREFAB_CFG, AUTO_GROUP
+    global ALIAS_CFG, PREFAB_CFG, AUTO_GROUP, ASSET_RULES, ATLAS_ORDER, MISSING_PREFIX, SURFACE_MAX_FRAC
     AUTO_GROUP = not args.no_group
     ALIAS_CFG = load_alias(args.rules)
     PREFAB_CFG = load_prefab_rules(args.rules)
+    ASSET_RULES = load_asset_rules(args.rules)   # --rules 覆盖全部确定性参数（目录顺序/前缀/阈值）
+    ATLAS_ORDER = ASSET_RULES["atlas_order"]
+    MISSING_PREFIX = re.compile(ASSET_RULES["missing_prefix"])
+    SURFACE_MAX_FRAC = float(ASSET_RULES["surface_max_frac"])
+    SearchIndex.PREF = tuple(ASSET_RULES["asset_search_pref"])
 
     raw_path = os.path.join(args.raw, "raw-tree.json") if os.path.isdir(args.raw) else args.raw
     raw_dir = os.path.dirname(os.path.abspath(raw_path))

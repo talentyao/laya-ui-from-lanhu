@@ -2003,3 +2003,53 @@ class TestNamingContract(unittest.TestCase):
         src = open(os.path.join(root, "scripts", "to_specs.py"), encoding="utf-8").read()
         self.assertIn("待语义命名", src)
         self.assertIn("polish_tree", src)
+
+
+class TestConfigDriven(unittest.TestCase):
+    """v1.6.15：项目专属参数走 rules 配置，脚本不留业务名 fallback，公共函数不重复实现。"""
+
+    def test_asset_rules_override(self):
+        import shutil
+        d = tempfile.mkdtemp()
+        try:
+            json.dump({"atlas_order": ["zzz", "common"], "missing_prefix": "^zz_",
+                       "icon_exclude_prefix": ["zz_"], "surface_max_frac": 0.2,
+                       "asset_search_pref": ["自定义"]},
+                      open(os.path.join(d, "asset_rules.json"), "w", encoding="utf-8"))
+            r = to_specs.load_asset_rules(d)
+            self.assertEqual(r["atlas_order"], ["zzz", "common"])
+            self.assertEqual(r["icon_exclude_prefix"], ["zz_"])
+            self.assertAlmostEqual(r["surface_max_frac"], 0.2)
+            self.assertEqual(r["asset_search_pref"], ["自定义"])
+        finally:
+            shutil.rmtree(d)
+
+    def test_no_hardcoded_business_fallbacks(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        src = io.open(os.path.join(root, "scripts", "to_specs.py"), encoding="utf-8").read()
+        for token in ('"img_zjm_txk2"', '"img_wj_head', '"img_com_star"', 'nm.startswith("img_wj_")'):
+            self.assertNotIn(token, src)
+
+    def test_default_project_single_source(self):
+        import common
+        old = os.environ.get("LAYA_PROJECT")
+        os.environ["LAYA_PROJECT"] = "X:/fake/proj"
+        try:
+            self.assertEqual(common.default_project(), "X:/fake/proj")
+        finally:
+            if old is None:
+                os.environ.pop("LAYA_PROJECT", None)
+            else:
+                os.environ["LAYA_PROJECT"] = old
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for f in ("to_specs.py", "render_check.py", "build_lh.py", "pipeline.py"):
+            src = io.open(os.path.join(root, "scripts", f), encoding="utf-8").read()
+            self.assertIn("from common import default_project", src)
+            self.assertNotIn("def _default_project():", src)
+
+    def test_build_lh_has_scene_guard(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        src = io.open(os.path.join(root, "scripts", "build_lh.py"), encoding="utf-8").read()
+        self.assertIn("SCENE_GUARD_CODE", src)
+        self.assertIn("closeScene", src)
+        self.assertIn("scene guard warn", src)

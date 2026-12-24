@@ -13,7 +13,7 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.14：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.15：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -66,6 +66,7 @@ agent_created: true
 6. **复杂列表项抽成独立 `.lh` + `List`**：底框+星级+多行描述这类复杂行（如天赋/技能效果说明，参考 `pages/lingqi/item/LingqiSkillItem.lh`、`LingqiSkillEffItem.lh` 与 `pages/lingqi/view/LingqiSkillView.lh`）不要逐行静态铺开：先建独立 item `.lh`（运行时字段标 `_$var:true`，底框用九宫格，星条用 `HeroStarListItem`，描述用 `wordWrap+fitContent=height`），再在视图里用 `List`（`repeatX/Y`、`spaceY`、`scrollType:2`、挂 `ItemListRenderHandler.ts`）且 `itemTemplate._$ref` 指向该 item 的 prefab 实例（带 `width/height`）。固定行高取能容纳最多文本行的折中值，逐行不同文本/星数由运行时 `array` 填。
 7. **组件名只用 ASCII 标识符**（`^[A-Za-z_][A-Za-z0-9_]*$`，Laya 代码里直接 `view.xxx` 取节点，中文/全角符号没法当属性名）：`to_specs.py` 会先清洗——中文名的 Image/Button 用切图的 ASCII 基名（如 `底`→`img_com_yqqhd`），Label 用 `txt`、容器用 `box` 等兜底占位名、同级重名 `_2`，改名明细写在 `specs.decisions.md`「节点名 ASCII 化」。**模型复核时把这些占位名改成贴切的英文语义名**（参考工程习惯：`card01`、`titleBox`、`skillBox`、`bottomBox`、`txt_name`、`txt_default`、`txt_atk/hp/pdef`、`txt_skillName`、`txt_bonusTitle`、`cardLeft/cardRight`、`skinBonusBox`、`bonusContent`），保留设计稿文本在 `props.text` 里、`name` 不动中文。
 8. **从视觉上重新分组、语义命名与 item 化（1:1 还原之后做）**：`auto_group` 只按几何给出第一版分组，名字是 `grp_*`/`box_*` 占位。落盘并看过 `check_NN_side.png` 之后，模型做一次语义重分组：
+   - **写死点与模型判断边界（v1.6.15）**：项目专属目录顺序、前缀、阈值放 `rules/asset_rules.json`（`--rules <dir>` 整体覆盖），prefab 分派/别名/九宫格放 `rules/prefab_rules.json`、`rules/name_alias.json`、`rules/grid_db.json`；**脚本里不留业务皮肤名/正则 fallback**，规则缺项就跳过并记账，不让旧项目名幽灵生效；语义命名、List 区域判定、固定叠加层是否可接受仍由模型看 `specs.decisions.md` / `list_check.md` 写 plan 或复核结论。
    - **命名契约（v1.6.13，硬规则，别退化）**：语义名**只由模型给**——`.lh` 文件名用 PascalCase 语义名（`--names "组 254=BreakThroughRankAwardView,…"`，禁用 `View01/View02` 这类编号名，第一版就是 `BreakThroughBuffSelectView.lh` 这些）；节点名走 `regroup_plan.json`（如 `footerBar`/`buffBonusBox`/`cellCritUp`/`card01`/`selectBonusBox`）。`to_specs.py` 只做 ASCII 清洗 + **结构性层级整理**（`polish_tree`：空 Box 删、只有一个孩子的纯 Box 组塌缩、Root 唯一纯 Box 外壳拆掉；`--no-tidy` 可关），**不再按文案/皮肤猜语义名**（v1.6.14 同时澄清：`polish_tree` 的「单孩子纯 Box 组塌缩」只针对脚本自己生成的纯 Box 容器，**不动工程共用的 Button1/Button2 等 prefab 内部结构**）（曾产出 `txt_rank`/`txt_attrValue`/`box_color`/`txt_num` 这类满屏同构的「假可读」名，比占位名更读不出结构）；占位名节点登记在 `specs.decisions.md`「待语义命名」清单（路径 + 类型 + 文案/切图线索），看到清单就必须写 plan 改名（`itemRender` 是模板保留名，不改）。
    - `python scripts/regroup.py outline --specs <work>/specs.json --only XxxView --out <work>/outline.md`：每屏大纲（类型/名/相对父坐标/绝对 bbox/文本/切图），对照渲染图看哪些层视觉上是一体；
    - 写 `<work>/regroup_plan.json`：`{"views":[{"file":"XxxView.lh","ops":[...]}]}`。op：`rename{target,name,in?}`（语义名，如 `cellCritUp`/`card01`/`footerBar`/`tipBox`/`buffGridBox`；`in`=父作用域，解决同级同名）；`group{name,members}`（松散兄弟收进新 Box，按原 z 序）；`ungroup{target}`（拆 Box 孩子提级）；`to_list{name,members,item_name?}`（同规格 ±6px 且规则排列的多个兄弟 → `List` + itemRender 模板，挂 `ItemListRenderHandler.ts`）；
