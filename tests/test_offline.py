@@ -1060,21 +1060,21 @@ class TestToSpecs(unittest.TestCase):
         prev.save(os.path.join(self.work, "preview.png"))
         self._write_raw([{"name": "px_tex", "type": "unknown", "x": 100, "y": 1080, "width": 160, "height": 200,
                           "visible": True, "pixel": True}])
-        # v1.6.0 快出：默认不做像素级摆法拟合，保持 raw bbox（小偏差交给人目测调）
-        r0 = self._run()
-        out0 = r0.stdout.decode("utf-8", "replace")
-        self.assertEqual(r0.returncode, 0, out0)
-        self.assertNotIn("pxfit=1", out0)
-        p0 = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])["px_tex"]["props"]
-        self.assertEqual((p0["x"], p0["y"], p0["width"], p0["height"]), (100, 1080, 160, 200))
-        # 精修（--fit）：用 preview 实测裁决 -> 自然尺寸贴底
-        r = self._run("--fit")
+        # v1.6.1：默认全套（摆法拟合开），用 preview 实测裁决 -> 自然尺寸贴底
+        r = self._run()
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         self.assertIn("pxfit=1", out)
         idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
         p = idx["px_tex"]["props"]
         self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (100, 1180, 160, 100))
+        # 快出（--no-fit）：不做像素级摆法拟合，保持 raw bbox（小偏差交给人目测调）
+        r0 = self._run("--no-fit")
+        out0 = r0.stdout.decode("utf-8", "replace")
+        self.assertEqual(r0.returncode, 0, out0)
+        self.assertNotIn("pxfit=1", out0)
+        p0 = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])["px_tex"]["props"]
+        self.assertEqual((p0["x"], p0["y"], p0["width"], p0["height"]), (100, 1080, 160, 200))
 
     def test_label_linebreak_and_leading(self):
         # 文本两条规则：① 设计稿显式换行 → 硬换行（不 wordWrap）+ fitContent=yes；② 无换行但框高 > 字号×1.75 → wordWrap + fitContent=height
@@ -1445,7 +1445,7 @@ class TestToSpecs(unittest.TestCase):
         prev.paste(Image.open(os.path.join(d, "btn_tabx.png")).convert("RGB"), (558, 1156))
         prev.save(os.path.join(self.work, "preview.png"))
         self._write_raw([{"name": "btn_tabx", "type": "unknown", "x": 558, "y": 1133, "width": 154, "height": 131, "visible": True}])
-        r = self._run("--fit")
+        r = self._run()
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         self.assertIn("pxfit=1", out)
@@ -1476,7 +1476,7 @@ class TestToSpecs(unittest.TestCase):
         prev.save(os.path.join(self.work, "preview.png"))
         self._write_raw([{"name": "btn_wujsz", "type": "unknown", "x": 600, "y": 1185, "width": 120, "height": 95,
                           "visible": True, "pixel": True}])
-        r = self._run("--fit")     # 验证的是「拟合开着也不会把竖排多态页签拟坏」
+        r = self._run()     # 默认拟合开着，也不会把竖排多态页签拟坏
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])

@@ -2,6 +2,21 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.1] - 2026-12-24
+
+恢复默认全套：**v1.3 起的功能一个不少**（render_check 仍默认跑、像素摆法拟合仍默认做）；v1.6.0 的快出只作为显式开关保留。
+
+### Fixed
+
+- `pipeline.py`：默认重新跑 `render_check.py`（离线渲染 + 并排图 + MAE + placeholder/label_overflow 全在）；新增 `--no-check` 才跳过。
+- `to_specs.py`：`pixel_natural_fit` 默认重新开启；新增 `--no-fit` 才关闭（保持 raw bbox）。`--fit` / `--check` 仍接受（默认值，兼容 v1.6.0 写法）。
+- 默认流程回到：`fetch_raw → to_specs（含摆法拟合）→ build_lh（落盘校正 + IDE VALID）→ render_check`；`--no-fit --no-check` 才快出。
+- `SKILL.md` / `README.md`：撤销「快出优先（默认）」段落，改为「默认全套校验（v1.6.1 恢复；赶时间才用快出开关）」；工作方式表恢复「视觉重分组 / 装配判断复核」为常规步骤；验收与汇报恢复每次必给（build VALID、render_check 数字、check_sheet 核对、decisions 复核、缺图清单），用开关快出时须写明跳过了哪些校验。
+
+### Tests
+
+- 离线单测仍 60 例：`test_pixel_layer_natural_fit_from_preview` 改回默认即拟合（`pxfit=1`），并新增 `--no-fit` 保持 raw bbox 的断言；`test_ratio_mismatch_button_natural_fit`、`test_pixel_multistate_tab_not_natural_fitted` 恢复默认调用（验证默认拟合下仍正确）。Windows + WSL Debian 各 60 例全过。
+
 ## [1.6.0] - 2026-12-23
 
 **快出优先**：默认交付到 `.lh` 就收工，像素级校验/摆法拟合全部改为可选开关（细节对位交给人类开发者在 IDE 里微调——反正最终都要人调一版）。

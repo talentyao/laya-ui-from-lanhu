@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""一条命令跑完整条流水线：蓝湖 URL -> raw -> specs -> .lh（快出，默认到 .lh 就收工）。
+"""一条命令跑完整条流水线：蓝湖 URL -> raw -> specs -> .lh -> 渲染校验（默认全套；--no-fit/--no-check 可快出）。
 
 用法:
   python pipeline.py "<蓝湖设计稿URL>" --name XxxView [--out-dir 目录名]
@@ -16,9 +16,10 @@
   --bg-color  根节点底色（设计稿背景切图缺失/留白时用，如 #f7ffff）
   --stop-after fetch|specs   只跑到某一步（先看画板清单/缺图清单再决定命名时用）
   --cover-missing  缺图兜底：atlas/素材目录都没有的位图从整板 preview 裁出当占位图（只作视觉对照，不可上线）
-  --fit            精修：pixel:true/宽高比不符的图层用 preview 像素实测改摆法（默认关，慢一点；小偏差交给开发者目测调）
-  --check          出完 .lh 后再跑 render_check（离线渲染 + 并排对比图 + MAE，默认关）
-  （默认「快出」：fetch -> to_specs -> build_lh（落盘校正 + IDE VALID 校验）就结束，不做像素级校验/对比，接受少量瑕疵交给人调）
+  --no-fit         跳过 pixel:true/宽高比不符图层的 preview 像素实测摆法拟合（默认做；赶时间可关）
+  --no-check       跳过出完 .lh 后的 render_check 渲染对比（默认做）
+  （默认全套：fetch -> to_specs（含摆法拟合）-> build_lh（落盘校正 + IDE VALID）-> render_check（离线渲染 + 并排图 + MAE）；
+    --no-fit --no-check 为快出模式，细节对位交给人调）
 """
 import argparse
 import json
@@ -81,8 +82,10 @@ def main():
     ap.add_argument("--copy-found", dest="copy_found", action="store_true", default=None)
     ap.add_argument("--no-copy-found", dest="copy_found", action="store_false")
     ap.add_argument("--cover-missing", action="store_true", help="缺图兜底：缺失位图从 preview.png 裁出当视觉占位（只作对照，不可上线）")
-    ap.add_argument("--fit", action="store_true", help="精修：preview 像素实测摆法拟合（默认关）")
-    ap.add_argument("--check", action="store_true", help="出完 .lh 后再跑 render_check 渲染对比（默认关，快出）")
+    ap.add_argument("--fit", dest="fit", action="store_true", default=True, help="preview 像素实测摆法拟合（默认开）")
+    ap.add_argument("--no-fit", dest="fit", action="store_false", help="跳过像素级摆法拟合（快出）")
+    ap.add_argument("--check", dest="check", action="store_true", default=True, help="出完 .lh 后跑 render_check 渲染对比（默认开）")
+    ap.add_argument("--no-check", dest="check", action="store_false", help="跳过 render_check 渲染对比（快出）")
     args = ap.parse_args()
 
     project = os.path.abspath(args.project or cfg.get("project") or _default_project()).replace("\\", "/")
@@ -142,8 +145,8 @@ def main():
         spec_args += ["--found-dir", P["atlas_rel"]]
     if args.cover_missing:
         spec_args.append("--cover-missing")
-    if args.fit:
-        spec_args.append("--fit")
+    if not args.fit:
+        spec_args.append("--no-fit")
     run("to_specs.py", spec_args)
     if args.stop_after == "specs":
         return
@@ -153,7 +156,7 @@ def main():
     if args.check:
         run("render_check.py", ["--specs", specs, "--out-dir", P["assets_rel"], "--project", project])
     else:
-        print("\n（快出模式：已跳过 render_check 渲染对比；要并排图/MAE 加 --check，或事后单独跑 render_check.py）")
+        print("\n（--no-check：已跳过 render_check 渲染对比；要并排图/MAE 事后单独跑 render_check.py）")
     print("\n=== 产物 ===")
     print("lh 目录  : %s" % P["lh_dir"])
     if sdirs:

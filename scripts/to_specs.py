@@ -2496,8 +2496,10 @@ def main():
     ap.add_argument("--no-group", action="store_true", help="不做自动分组（默认把视觉上在一起的兄弟层自动收进 Box 组；模型可用 regroup.py 再分组）")
     ap.add_argument("--cover-missing", action="store_true",
                     help="缺图兜底：atlas 和素材目录都没有的位图（整屏拼合图/PSD 像素层）从整板 preview.png 裁出当占位图，存 assets/<found-dir>/_pv/；仅供视觉对照，含已烤进的字/头像，不可直接上线")
-    ap.add_argument("--fit", action="store_true",
-                    help="精修（默认关，快出）：pixel:true / 宽高比不符的图层用 preview.png 像素实测裁决要不要改摆法（pixel_natural_fit，v1.5.1/v1.5.7）。只修像素级对位，开了会多花时间；默认保持 raw bbox，小偏差交给开发者目测调整")
+    ap.add_argument("--fit", dest="fit", action="store_true", default=True,
+                    help="pixel:true / 宽高比不符的图层用 preview.png 像素实测裁决要不要改摆法（pixel_natural_fit，v1.5.1/v1.5.7）；默认开，`--no-fit` 关闭")
+    ap.add_argument("--no-fit", dest="fit", action="store_false",
+                    help="关掉 preview 像素级摆法拟合（赶时间快出：保持 raw bbox，小偏差改由开发者目测调）")
     args = ap.parse_args()
     global ALIAS_CFG, PREFAB_CFG, AUTO_GROUP
     AUTO_GROUP = not args.no_group
