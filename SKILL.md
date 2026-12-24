@@ -13,13 +13,13 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 默认全套校验（v1.6.1 恢复；赶时间才用快出开关）
+## 完整流程（v1.6.4：没有跳过开关）
 
-**v1.3 起的功能一个不少**：默认 `pipeline.py` 跑全套 `fetch_raw → to_specs（含 pixel_natural_fit preview 像素实测摆法拟合）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）`，并排图与校验数字都产出。
+**v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group + pixel_natural_fit preview 像素实测摆法拟合）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
-用户明确嫌慢/赶时间要「快出一版」时才加开关：`--no-fit`（不做像素摆法拟合，保持 raw bbox）或 `--no-check`（跳过 render_check 只到 `.lh`）；`render_check.py` 也可事后单独跑。快出时汇报给 `.lh` 结果 + 缺图清单，并写明「已跳过哪些校验（`--no-fit`/`--no-check`），细节对位请开发在 IDE 里微调」。
+**出完就收工（实际使用默认，最重要，别拖时间）**：`pipeline.py` 跑完（脚本已自动产出 `check_sheet.png` / `check_NN_side.png` / `specs.missing.md` / `specs.decisions.md` / 校验数字）→ **直接汇报结果即结束**。**不要**自动进入逐屏放大（裁剪/拼图/算像素差）、逐图层对位分析、为几像素偏差手改 `specs.json` 再重编重渲染、全量引用复核、跑全套单测/发版之类的收尾长尾——这些正是出完 `.lh` 后耗时最大的部分，实际使用中不需要。只有 ① `INVALID` / `placeholder>0` / `label_overflow>0`，或 ② 画面明显结构错（缺整块、按钮飞出屏、黑屏）才排查；排查也只看对应屏，不逐屏做。
 
-**出完就收工（最重要，别拖时间）**：`pipeline.py` 跑完（脚本已自动产出 `check_sheet.png` / `check_NN_side.png` / `specs.missing.md` / `specs.decisions.md` / 校验数字）→ **直接汇报结果即结束**。**不要**自动进入逐屏放大（裁剪/拼图/算像素差）、逐图层对位分析、为几像素偏差手改 `specs.json` 再重编重渲染、全量引用复核、跑全套单测/发版之类的收尾长尾——这些正是出完 `.lh` 后耗时最大的部分，默认全不做。只有 ① 用户明确要求精修，② `INVALID` / `placeholder>0` / `label_overflow>0`，或 ③ 画面明显结构错（缺整块、按钮飞出屏、黑屏）才排查；排查也只看对应屏，不逐屏做。
+**dev 模式（仅开发/打磨本技能时用，方便自己发现问题）**：环境变量 `LAYA_UI_DEV=1`（或主人明说「dev 模式 / 调技能 / 排查脚本」）时，才在出完 `.lh` 后自动展开长尾复核：逐屏放大 `check_NN_side.png`、扫像素差找偏移、手改 `specs.json` 验证规则、重跑 build/render、全量 verify_refs/单测做回归。dev 模式下发现的问题沉淀进 CHANGELOG/单测/规则，**不要**把 dev 里的额外耗时带回默认流程。
 
 `specs.json` 仍是唯一意图树：`--reddot`、prefab 装错这类**结构性**错误顺手改；几像素偏移**默认不改**，交给人。
 
@@ -60,7 +60,7 @@ agent_created: true
 8. **从视觉上重新分组、语义命名与 item 化（1:1 还原之后做）**：`auto_group` 只按几何给出第一版分组，名字是 `grp_*`/`box_*` 占位。落盘并看过 `check_NN_side.png` 之后，模型做一次语义重分组：
    - `python scripts/regroup.py outline --specs <work>/specs.json --only XxxView --out <work>/outline.md`：每屏大纲（类型/名/相对父坐标/绝对 bbox/文本/切图），对照渲染图看哪些层视觉上是一体；
    - 写 `<work>/regroup_plan.json`：`{"views":[{"file":"XxxView.lh","ops":[...]}]}`。op：`rename{target,name,in?}`（语义名，如 `cellCritUp`/`card01`/`footerBar`/`tipBox`/`buffGridBox`；`in`=父作用域，解决同级同名）；`group{name,members}`（松散兄弟收进新 Box，按原 z 序）；`ungroup{target}`（拆 Box 孩子提级）；`to_list{name,members,item_name?}`（同规格 ±6px 且规则排列的多个兄弟 → `List` + itemRender 模板，挂 `ItemListRenderHandler.ts`）；
-   - `python scripts/regroup.py apply --specs <work>/specs.json --plan <work>/regroup_plan.json` → 重跑 3–4。**分组只改树与命名、不改坐标**；`regroup_plan.json` 落盘保存、可重放（重跑 `to_specs` 后再 apply 一次即可，差异应只剩你改的东西）；拿不准的同类组只 `group` 不 `to_list`（转 List 前确认成员同尺寸、同子结构，如 4×2 的格组、三张选项卡）。
+   - `python scripts/regroup.py apply --specs <work>/specs.json --plan <work>/regroup_plan.json` → 重跑 3–4（dev 模式长尾复核也走这套）。**分组只改树与命名、不改坐标**；`regroup_plan.json` 落盘保存、可重放（重跑 `to_specs` 后再 apply 一次即可，差异应只剩你改的东西）；拿不准的同类组只 `group` 不 `to_list`（转 List 前确认成员同尺寸、同子结构，如 4×2 的格组、三张选项卡）。
 
 ### 改 `specs.json` 的格式速查
 
@@ -140,7 +140,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
 - **纯色块** `纯色：e1eef5` → `Box{bgColor:"#e1eef5"}`。
 - **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。
-- **摆法校正（默认开，`--no-fit` 关闭；`pixel:true` 像素层 + 宽高比不符的图层）**：raw bbox 偶尔不可信——设计稿把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个（被拉高/压扁/被外发光撑大）的盒子：如过关斩将2 主界面 `img_ggzj_bjtu02` raw `720×535@0,745`，切图自然 `720×392` 实际贴底 `y=888`；官职「锦带吴钩」页签 `btn_jdwg` raw `154×131@558,1133`（带外发光/阴影的图层边界被撑大），切图 `158×108` 实际贴底 `y=1156`（按 raw 拉伸纵拉 1.21 倍、卡顶冒出高亮框）。`pixel_natural_fit()` 用 `preview.png` 实测裁决：分别算「拉伸到 raw bbox」与「候选尺寸（切图自然尺寸 / 等比缩放到节点宽）× x(同左/居中/贴右) × y(同顶/居中/贴底)」在切图不透明区的像素误差，最优误差比拉伸低 20% 以上才改（触发条件：`pixel:true`，或 `_size_mismatch()`——切图与节点宽高比差 ≥10%，等比微缩/@2x 切片/竖排多态 `btn_`（宽≈节点宽、高=2/3/4 倍）不算；任一边 <80px 不参与，避免误判九宫格框/整屏底图）；竖排多态按钮（`_is_multistate()`：宽≈节点宽、整图高=节点高×2/3/4，如时装页签 `btn_wujsz` 切图 120×204 配 120×95 节点）即使 `pixel:true` 也不拟合——整图高是多态叠加、不是显示尺寸。结果写 `specs.decisions.md`「像素层摆法校正」节、控制台 `pxfit=N`。
+- **摆法校正（`pixel:true` 像素层 + 宽高比不符的图层）**：raw bbox 偶尔不可信——设计稿把切图按自然尺寸贴底/贴顶摆放，raw 却给了另一个（被拉高/压扁/被外发光撑大）的盒子：如过关斩将2 主界面 `img_ggzj_bjtu02` raw `720×535@0,745`，切图自然 `720×392` 实际贴底 `y=888`；官职「锦带吴钩」页签 `btn_jdwg` raw `154×131@558,1133`（带外发光/阴影的图层边界被撑大），切图 `158×108` 实际贴底 `y=1156`（按 raw 拉伸纵拉 1.21 倍、卡顶冒出高亮框）。`pixel_natural_fit()` 用 `preview.png` 实测裁决：分别算「拉伸到 raw bbox」与「候选尺寸（切图自然尺寸 / 等比缩放到节点宽）× x(同左/居中/贴右) × y(同顶/居中/贴底)」在切图不透明区的像素误差，最优误差比拉伸低 20% 以上才改（触发条件：`pixel:true`，或 `_size_mismatch()`——切图与节点宽高比差 ≥10%，等比微缩/@2x 切片/竖排多态 `btn_`（宽≈节点宽、高=2/3/4 倍）不算；任一边 <80px 不参与，避免误判九宫格框/整屏底图）；竖排多态按钮（`_is_multistate()`：宽≈节点宽、整图高=节点高×2/3/4，如时装页签 `btn_wujsz` 切图 120×204 配 120×95 节点）即使 `pixel:true` 也不拟合——整图高是多态叠加、不是显示尺寸。结果写 `specs.decisions.md`「像素层摆法校正」节、控制台 `pxfit=N`。
 - **落盘校正**：IDE `createPrefab` 会把 Image 尺寸回退自然尺寸、Box/List 宽高重算、半像素取整、根加边距——`build_lh.py` 按 spec 逐节点写回（幂等），prefab 实例走 `instantiatePrefab` 并写回 `_$child` overrides、`_$comp` 脚本、Button `selected`；清残留临时 `Root*`。
 
 ## 验收与汇报（每次生成完必须给）
@@ -149,7 +149,6 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - `specs.decisions.md` 由脚本自动生成，汇报里一句话说明自动装配情况即可，不用逐条展开复核。
 - `render_check.py` 每屏输出的 `placeholder=0` 是交付硬门槛：`_pv/` 是 `--cover-missing` 的 preview 裁切占位图，只要 `.lh` 还引用它就说明交付的是对照版而不是正式版（不带开关重跑 `to_specs` 会自动清 `_pv/` 并去掉引用，再重建）。
 - 缺切图：`to_specs` 控制台 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录都找不到…` 必须转告用户（含哪些是整屏/拼合截图位图）；汇报表格给 文件、节点数、VALID、缺图 top、已知差异（如 raw 没导出的动态层、整屏位图）。
-- **用开关快出时**（`--no-fit` / `--no-check`）：汇报仍给 `.lh` 结果 + 缺图清单，并写明跳过了哪些校验；不要假装做过对比。
 - `render_check.py` 按引擎语义画文本、用工程默认字体（`settings/PlayerSettings.json` 的 `2D.defaultFont` → 如 `assets/subset.TTF`，找不到才退回 msyh）：文本框 = 锚点换算后的框，`align`/`valign` 取真实值（默认 left/top），仅 `wordWrap:true` 才按框宽逐字折行，行推进 = 字体行高 + leading；`stat["label_overflow"]` 是固定尺寸框放不下的 Label 数，**应当为 0**，不为 0 先修文本属性（多数是误设 `wordWrap` 或 `leading`）；`fitContent:"yes"` 的 Label（引擎自适应宽高、不会溢出）与 prefab 内部默认占位文案（运行时由代码填）不计入。
 - 渲染里 prefab 内部留给运行时的默认占位（`Label`/`label`/`Title`）不画；但被 overrides 填了设计值的会画出来。prefab 实例尺寸 ≠ prefab 根尺寸时（如 `CommonDialogView` 实例被拉高），渲染按子节点自身 `left/right/top/bottom/centerX/centerY` 约束重算位置（`imgBg` 四边 0 拉伸、`imgClose` bottom 贴底、标题 centerX 居中），再递归到子层。
 
@@ -162,7 +161,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - 散件平铺且整板宽 >820 的稿（疑多屏并排无画板组）按一块会右溢出：先 `--stop-after fetch` 看 `boardSize`，让设计在蓝湖里单独导出。
 - 业务 prefab（`SkinItem` 立绘、`BreakThroughBuffItem` 行、`BreakThroughComboBox` 下拉等，非 `assets/pages/common`）不在自动装配规则里：脚本会把它们展开成通用切图静态节点（画面大致对，但人类版是轻量 prefab 实例）；要按工程习惯装配，由模型读 `project_facts.md` 后在 `specs.json` 里改成 `Prefab` 节点。
 - 离线渲染里 List 预览行是模板重复（真实内容运行时填）；列表项是 prefab 时看到的是模板空壳，MAE 会偏高，结构以 `.lh` 与标准答案比对为准。
-- raw 坐标里 `pixel:true` 层的 bbox 只能参考：默认用 preview 实测校正自然尺寸贴靠（`--no-fit` 才关，保持 raw bbox 交给人目测）；校正后仍与设计稿有差的以 `check_side.png` 与 IDE 预览为准手工改 `specs.json`。
+- raw 坐标里 `pixel:true` 层的 bbox 只能参考：用 preview 实测校正自然尺寸贴靠；校正后仍与设计稿有差的以 `check_side.png` 与 IDE 预览为准手工改 `specs.json`。
 - 离线渲染是近似（同字体、同排版规则，不模拟滤镜/mask/粗斜体/抗锯齿，prefab 运行时内容不画）：**与 IDE 预览会有像素级差异，最终以 IDE 预览为准**；它的定位是秒级草稿、结构/分组对比和溢出、缺图告警。
 - 自动分组只按几何（相交/相邻/尺寸），不懂语义：拼合截图位图与真实多件的取舍、同类组要不要转 List、语义命名，留给第 6 步模型视觉重分组。
 

@@ -1068,13 +1068,6 @@ class TestToSpecs(unittest.TestCase):
         idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
         p = idx["px_tex"]["props"]
         self.assertEqual((p["x"], p["y"], p["width"], p["height"]), (100, 1180, 160, 100))
-        # 快出（--no-fit）：不做像素级摆法拟合，保持 raw bbox（小偏差交给人目测调）
-        r0 = self._run("--no-fit")
-        out0 = r0.stdout.decode("utf-8", "replace")
-        self.assertEqual(r0.returncode, 0, out0)
-        self.assertNotIn("pxfit=1", out0)
-        p0 = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])["px_tex"]["props"]
-        self.assertEqual((p0["x"], p0["y"], p0["width"], p0["height"]), (100, 1080, 160, 200))
 
     def test_label_linebreak_and_leading(self):
         # 文本两条规则：① 设计稿显式换行 → 硬换行（不 wordWrap）+ fitContent=yes；② 无换行但框高 > 字号×1.75 → wordWrap + fitContent=height

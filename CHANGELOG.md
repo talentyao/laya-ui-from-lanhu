@@ -2,6 +2,26 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.4] - 2026-12-24
+
+删掉 v1.6.0/v1.6.1 引入的 `--no-check` / `--no-fit`（及 `--fit` / `--check`）跳过开关：render_check、preview 像素实测摆法拟合本就是完整流程的一部分，不该开关化。
+
+### Changed
+
+- `pipeline.py`：移除 `--fit/--no-fit/--check/--no-check`；固定跑 `to_specs → build_lh → render_check`，产物总打印 `渲染对比` 路径。保留 `LAYA_UI_DEV=1` dev 模式提示。
+- `to_specs.py`：移除 `--fit/--no-fit` 参数与 `Ctx.fit_pixel`；`pixel_natural_fit` 回无条件执行（仅按 `pixel:true`/`_size_mismatch` 自身规则）。
+- `SKILL.md` / `README.md`：删掉全部快出开关说明，改为「完整流程，没有跳过开关」；长尾复核仍只在 dev 模式（`LAYA_UI_DEV=1`）做，实际使用出完汇报即结束。
+- 单测 60 例：删去 `--no-fit` 断言，其余不变。
+
+## [1.6.3] - 2026-12-24
+
+把「出完 `.lh` 后的长尾复核/分析」收进 **dev 模式**：开发、打磨技能时用来自己发现问题；实际使用不需要、默认不做。
+
+### Changed
+
+- `SKILL.md`：「出完就收工」注明是**实际使用默认**；新增「**dev 模式**（`LAYA_UI_DEV=1` 或主人明说 dev/调技能/排查脚本）」才自动展开长尾复核——逐屏放大 `check_NN_side.png`、扫像素差找偏移、手改 `specs.json` 验证规则、重跑 build/render、全量 verify_refs/单测回归；dev 里发现的问题沉淀进 CHANGELOG/单测/规则，别把耗时带回默认流程。
+- `pipeline.py`：读环境变量 `LAYA_UI_DEV`（`1/true/yes/on`）——开启时在产物前打印「dev 模式」复核提示；不影响任何产物/校验。默认全套功能（auto_group、regroup.py、render_check、摆法拟合、缺图守卫、`_pv/` 门禁）一律不变。
+
 ## [1.6.2] - 2026-12-24
 
 功能不变（render_check、摆法拟合默认都在），只削「出完 `.lh` 后的长尾分析」：22 分钟里 `.lh` 几分钟就出了，后面全是逐屏放大对位、手改 specs、重编重渲染之类的复核。

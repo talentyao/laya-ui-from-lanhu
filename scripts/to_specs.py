@@ -1003,7 +1003,7 @@ def find_groups(nodes):
 
 
 class Ctx:
-    def __init__(self, atlas, grid_db, bg_rules, use_grid=True, project=None, search=None, copy_found=False, found_dir=None, fit=False):
+    def __init__(self, atlas, grid_db, bg_rules, use_grid=True, project=None, search=None, copy_found=False, found_dir=None):
         self.atlas = atlas
         self.grid_db = grid_db
         self.bg_rules = bg_rules
@@ -1023,7 +1023,6 @@ class Ctx:
         self.origin = (0, 0)       # 当前画板在拼接 preview.png 中的偏移 (left, top)
         self.board = (720, 1280)   # 当前画板尺寸（preview 裁切兜底时限制在画板矩形内）
         self.cover_missing = False # --cover-missing：缺失位图从 preview.png 裁出当视觉占位
-        self.fit_pixel = fit       # --fit：用 preview 实测做像素级摆法拟合（默认关，快出；小偏差交给人调）
 
     def preview(self):
         """设计稿整板预览图（用于判断双态按钮当前是选中/未选中态）。"""
@@ -2281,7 +2280,7 @@ def make_node(n, ox, oy, used, stats, ctx, parent=None):
                  "width": num(bw_), "height": num(bh_), "skin": skin, "color": "#ffffff"}
         w, h = bw_, bh_
         base = os.path.splitext(os.path.basename(skin))[0]
-        if via != "cover" and not bbfit and ctx.fit_pixel:      # 默认快出：不做像素级摆法拟合（--fit 才做）
+        if via != "cover" and not bbfit:
             fit = pixel_natural_fit(ctx, n, skin, w, h)
             if fit:
                 fx, fy, fw, fh, fhow, fen, fes = fit
@@ -2496,10 +2495,6 @@ def main():
     ap.add_argument("--no-group", action="store_true", help="不做自动分组（默认把视觉上在一起的兄弟层自动收进 Box 组；模型可用 regroup.py 再分组）")
     ap.add_argument("--cover-missing", action="store_true",
                     help="缺图兜底：atlas 和素材目录都没有的位图（整屏拼合图/PSD 像素层）从整板 preview.png 裁出当占位图，存 assets/<found-dir>/_pv/；仅供视觉对照，含已烤进的字/头像，不可直接上线")
-    ap.add_argument("--fit", dest="fit", action="store_true", default=True,
-                    help="pixel:true / 宽高比不符的图层用 preview.png 像素实测裁决要不要改摆法（pixel_natural_fit，v1.5.1/v1.5.7）；默认开，`--no-fit` 关闭")
-    ap.add_argument("--no-fit", dest="fit", action="store_false",
-                    help="关掉 preview 像素级摆法拟合（赶时间快出：保持 raw bbox，小偏差改由开发者目测调）")
     args = ap.parse_args()
     global ALIAS_CFG, PREFAB_CFG, AUTO_GROUP
     AUTO_GROUP = not args.no_group
@@ -2522,7 +2517,7 @@ def main():
         print("!! --asset-search 目录里没找到图片: %s" % sdirs)
         search = None
     ctx = Ctx(Atlas(assets), grid_db, bgr, use_grid=not args.no_grid, project=args.project,
-              search=search, copy_found=bool(args.copy_found), found_dir=args.found_dir, fit=bool(args.fit))
+              search=search, copy_found=bool(args.copy_found), found_dir=args.found_dir)
     # 项目事实（工程现有 .lh 的真实做法：脚本组件、红点皮肤、prefab 用法）；扫一次后缓存
     try:
         import project_facts

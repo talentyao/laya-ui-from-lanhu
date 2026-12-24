@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""一条命令跑完整条流水线：蓝湖 URL -> raw -> specs -> .lh -> 渲染校验（默认全套；--no-fit/--no-check 可快出）。
+"""一条命令跑完整条流水线：蓝湖 URL -> raw -> specs -> .lh -> 渲染校验（完整流程，无可跳过开关）。
 
 用法:
   python pipeline.py "<蓝湖设计稿URL>" --name XxxView [--out-dir 目录名]
@@ -16,10 +16,9 @@
   --bg-color  根节点底色（设计稿背景切图缺失/留白时用，如 #f7ffff）
   --stop-after fetch|specs   只跑到某一步（先看画板清单/缺图清单再决定命名时用）
   --cover-missing  缺图兜底：atlas/素材目录都没有的位图从整板 preview 裁出当占位图（只作视觉对照，不可上线）
-  --no-fit         跳过 pixel:true/宽高比不符图层的 preview 像素实测摆法拟合（默认做；赶时间可关）
-  --no-check       跳过出完 .lh 后的 render_check 渲染对比（默认做）
-  （默认全套：fetch -> to_specs（含摆法拟合）-> build_lh（落盘校正 + IDE VALID）-> render_check（离线渲染 + 并排图 + MAE）；
-    --no-fit --no-check 为快出模式，细节对位交给人调）
+  （完整流程：fetch -> to_specs（含 preview 像素摆法拟合）-> build_lh（落盘校正 + IDE VALID）-> render_check（离线渲染 + 并排图 + MAE），
+    不提供跳过开关）
+  环境变量 LAYA_UI_DEV=1：dev 模式（开发/打磨技能时），出完后模型自动展开逐屏复核/对位分析/回归；实际使用不需要
 """
 import argparse
 import json
@@ -82,10 +81,6 @@ def main():
     ap.add_argument("--copy-found", dest="copy_found", action="store_true", default=None)
     ap.add_argument("--no-copy-found", dest="copy_found", action="store_false")
     ap.add_argument("--cover-missing", action="store_true", help="缺图兜底：缺失位图从 preview.png 裁出当视觉占位（只作对照，不可上线）")
-    ap.add_argument("--fit", dest="fit", action="store_true", default=True, help="preview 像素实测摆法拟合（默认开）")
-    ap.add_argument("--no-fit", dest="fit", action="store_false", help="跳过像素级摆法拟合（快出）")
-    ap.add_argument("--check", dest="check", action="store_true", default=True, help="出完 .lh 后跑 render_check 渲染对比（默认开）")
-    ap.add_argument("--no-check", dest="check", action="store_false", help="跳过 render_check 渲染对比（快出）")
     args = ap.parse_args()
 
     project = os.path.abspath(args.project or cfg.get("project") or _default_project()).replace("\\", "/")
@@ -145,26 +140,24 @@ def main():
         spec_args += ["--found-dir", P["atlas_rel"]]
     if args.cover_missing:
         spec_args.append("--cover-missing")
-    if not args.fit:
-        spec_args.append("--no-fit")
     run("to_specs.py", spec_args)
     if args.stop_after == "specs":
         return
 
     specs = os.path.join(work, "specs.json")
     run("build_lh.py", ["--specs", specs, "--out-dir", P["assets_rel"], "--project", project])
-    if args.check:
-        run("render_check.py", ["--specs", specs, "--out-dir", P["assets_rel"], "--project", project])
-    else:
-        print("\n（--no-check：已跳过 render_check 渲染对比；要并排图/MAE 事后单独跑 render_check.py）")
+    run("render_check.py", ["--specs", specs, "--out-dir", P["assets_rel"], "--project", project])
+    dev = str(os.environ.get("LAYA_UI_DEV") or "").strip().lower() in ("1", "true", "yes", "on")
+    if dev:
+        print("\n[dev 模式] LAYA_UI_DEV=1：出完后展开逐屏复核——看 check_sheet/check_NN_side、specs.decisions.md、specs.missing.md，"
+              "逐层对位找脚本问题；发现问题回写规则/单测/CHANGELOG（默认使用流程不做这些）")
     print("\n=== 产物 ===")
     print("lh 目录  : %s" % P["lh_dir"])
     if sdirs:
         print("补图目录 : %s%s" % (P["atlas_dir"], "" if copy_found else "  (未开启 --copy-found，只定位不拷贝)"))
     print("specs    : %s" % specs)
     print("缺图清单 : %s" % (os.path.splitext(specs)[0] + ".missing.md"))
-    if args.check:
-        print("渲染对比 : %s" % os.path.join(work, "check_sheet.png"))
+    print("渲染对比 : %s" % os.path.join(work, "check_sheet.png"))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.4** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **默认全套（v1.6.1 恢复）**：`pipeline.py` 默认 `fetch_raw → to_specs（含 preview 像素摆法拟合）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少。赶时间要快出才加 `--no-fit` / `--no-check`（跳过对应环节，细节交给人调）。
+> **完整流程（v1.6.4）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group + preview 像素摆法拟合）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约十几秒，出完直接汇报。
 
 ## 特性
 
@@ -101,8 +101,6 @@ python scripts/pipeline.py "https://lanhuapp.com/web/#/item/project/stage?pid=<�
 | `--bg-color` | 根节点底色，如 `#f7ffff`（背景切图缺失/设计稿留白时用） |
 | `--no-grid` | 关闭九宫格自动套用 |
 | `--cover-missing` | 缺失位图从 `preview.png` 裁切占位（只用于对照预览、不可上线；不带开关重跑会自动清掉 `_pv/`） |
-| `--no-fit` / `--fit` | 跳过 / 开启 preview 像素级摆法拟合（`pixel_natural_fit`，默认开）；关掉后保持 raw bbox |
-| `--no-check` / `--check` | 跳过 / 开启出完 `.lh` 后的 `render_check` 渲染对比（默认开）；并排图在 `<work>/check_sheet.png` |
 | `--stop-after fetch\|specs` | 只跑到某一步，先看画板清单/缺图清单再决定命名 |
 | `--suffix` | 追加到文件名（如 `_ai`） |
 
@@ -118,13 +116,13 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ```
 
 `fetch_raw.py` 可选 `--image-id <id>`（链接里没有设计稿 id 时）、`--no-preview`、`--list`。  
-`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）、`--cover-missing`（preview 裁切占位）、`--no-fit`（跳过 preview 像素实测摆法拟合，默认做）、`--reddot`（模型复核后指定挂 `Reddot.ts` 的按钮）、`--refresh-facts`、`--no-group`（不让脚本自动分组）。  
+`to_specs.py` 可选 `--asset-search`（多次/分号分隔）、`--copy-found`、`--found-dir`（导入目录，相对 `assets`，默认 `atlas/_found`）、`--cover-missing`（preview 裁切占位）、`--reddot`（模型复核后指定挂 `Reddot.ts` 的按钮）、`--refresh-facts`、`--no-group`（不让脚本自动分组）。  
 `regroup.py outline --specs work/specs.json [--only XxxView] --out work/outline.md` 出大纲；模型写 `regroup_plan.json` 后 `regroup.py apply --specs work/specs.json --plan work/regroup_plan.json`，再重跑 `build_lh` + `render_check`。
 `build_lh.py` 依赖 IDE MCP；先跑 `bootstrap.py` 确认在线（specs 引用 `_pv/` 占位图时默认 exit 4，纯对照预览才加 `--allow-placeholder`）。`render_check.py` 只读 `.lh` 与 `preview.png`，不需要 IDE。
 
 ### 在 WorkBuddy / 智能体里用
 
-`SKILL.md` 写好了编排与分工：**默认全套**——体检、取数、确认命名 → `to_specs.py` 出底稿与 `specs.decisions.md` → `build_lh.py` 落盘 → `render_check.py` 并排对比，模型按需复核（`--reddot`/改 `specs.json`/`regroup.py`）；赶时间才加 `--no-fit --no-check` 快出，细节对位交给人。技能可整目录拷给同事，或做成插件包分发。
+`SKILL.md` 写好了编排与分工：**完整流程**——体检、取数、确认命名 → `to_specs.py` 出底稿与 `specs.decisions.md` → `build_lh.py` 落盘 → `render_check.py` 并排对比；出完直接汇报，长尾复核/逐屏分析只在 dev 模式（`LAYA_UI_DEV=1`）才做。技能可整目录拷给同事，或做成插件包分发。
 
 ## 输出说明
 
@@ -199,8 +197,10 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.4 | 删掉 `--no-check` / `--no-fit` 跳过开关（属于完整流程的一部分，不提供跳过）；`LAYA_UI_DEV=1` 的长尾复核为 dev 专属 |
+| v1.6.3 | 出完 `.lh` 后的长尾复核/逐屏分析改为 **dev 模式**专属（`LAYA_UI_DEV=1`，开发打磨技能时用）；实际使用出完汇报即结束 |
 | v1.6.2 | 默认全套功能不变，但出完 `.lh`/并排图后直接汇报收工：不再自动逐屏放大分析、手改 specs 追像素偏差、重编重渲染 |
-| v1.6.1 | 恢复默认全套：`pipeline.py` 默认跑 `render_check`、`to_specs.py` 的 preview 摆法拟合默认开（v1.3 起功能一个不少）；快出改 `--no-check` / `--no-fit` |
+| v1.6.1 | 恢复默认全套：`pipeline.py` 默认跑 `render_check`、`to_specs.py` 的 preview 摆法拟合默认开（v1.3 起功能一个不少） |
 | v1.6.0 | 快出优先实验版：默认跳过 `render_check`、拟合改 `--fit` 才开（v1.6.1 已恢复默认全套，开关反向保留） |
 | v1.5.9 | 时装稿三修：`pixel:true` 竖排多态页签不再被自然尺寸拟合；切图文件名带空格（`img_zqmj_kpxz .png`）按规整名索引；透明留白素材按内容区 bbox 放行并按「整张素材、内容区对齐节点」摆放 |
 | v1.5.8 | 文档版：README 与当前行为对齐（尺寸守卫、未导入清单节、跨平台字体、摆法校正、新参数） |
