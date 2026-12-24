@@ -25,7 +25,7 @@ List 的单个 item 模板要合并设计稿多个 item 的**状态特性**；�
 - 实测 breakThroughAI（`jun02/skilltest/bt_cc03_v170`，重跑 to_specs + View03 复核补丁 + build + render_check + list_check）：
   - View01 `rowList r1x5`：模板并入名次数字 `4`（徽章图 `img_phb_mq01` 在上、`4` 叠在上层可见），`mq02/03`、`4→5` 只记变体；单 item 模拟图不再「露馅」；MAE 11.43。
   - View02 `rowList r1x4`：模板并入 `img_ggzj_wdd` 状态章，`img_ggzj_ywch` 记变体；单 item 模拟里 `领取` 按钮 + `未达成` 章都在；MAE 11.67。
-  - View06（散件屏@2300）：`box_12` → **`gridList_2 r4x2 494.5x223`**（8 个加成格：空槽「20-10 解锁」与已镶嵌「图标+暴击率+角标 3」合并成一个模板，提示气泡 `grp_com_tipsak` 保留为上层叠加层）；`box_273_2` → **`gridList r3x1 521x165`**（3 张选择卡，首张高亮框 `grp_zz_rwxz` 拆壳只留边框叠在 List 上）；新出 `View06Item.lh`（7 节点）/`View06Item2.lh`（9 节点）；12 个 `.lh` 全 VALID，View06 MAE 14.33（原静态 39.21→14.2 区间，因模板重复渲染与设计稿个别格状态不同属正常）。
+  - View06（散件屏@2300）：`box_12` → **`gridList_2 r4x2 494.5x223`**（8 个加成格：空槽「20-10 解锁」与已镶嵌「图标+暴击率+角标 3」合并成一个模板，提示气泡 `grp_com_tipsak` 保留为上层叠加层）；`box_273_2` → **`gridList r3x1 521x165`**（3 张选择卡，首张高亮框 `grp_zz_rwxz` 拆壳只留边框叠在 List 上）；新出 `View06Item.lh`（7 节点）/`View06Item2.lh`（9 节点）；12 个 `.lh` 全 VALID，View06 MAE 14.33（未做成 List 时为 14.20，静态按模板重复渲染、个别格状态与设计稿不同属正常；View07 未动仍 39.21）。
   - `list_check`：View06 两个网格进表（`gridList r3x1` / `gridList_2 r4x2`，嫌疑层为气泡/高亮框，属可接受固定浮动层）。
 - 单测 67 例（新增 `test_merge_row_variants_merges_states`、`test_promote_grids_4x2_and_3x1`；`test_row_scoped_badges_absorbed_into_item` 更新：名次数字 `4` 现在并进 item 模板、只在 List 内不在根层）。
 - `SKILL.md` / `README.md`：List 使用规则新增 4d「单个 item 模板合并各 item 状态特性」、4e「规则网格大胆优先成 gridList」；「List 区域校验」实测沉淀更新 View06 已由 `promote_grids` 自动成网格。
