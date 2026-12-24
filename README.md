@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.1** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.2** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -199,6 +199,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.2 | 默认全套功能不变，但出完 `.lh`/并排图后直接汇报收工：不再自动逐屏放大分析、手改 specs 追像素偏差、重编重渲染 |
 | v1.6.1 | 恢复默认全套：`pipeline.py` 默认跑 `render_check`、`to_specs.py` 的 preview 摆法拟合默认开（v1.3 起功能一个不少）；快出改 `--no-check` / `--no-fit` |
 | v1.6.0 | 快出优先实验版：默认跳过 `render_check`、拟合改 `--fit` 才开（v1.6.1 已恢复默认全套，开关反向保留） |
 | v1.5.9 | 时装稿三修：`pixel:true` 竖排多态页签不再被自然尺寸拟合；切图文件名带空格（`img_zqmj_kpxz .png`）按规整名索引；透明留白素材按内容区 bbox 放行并按「整张素材、内容区对齐节点」摆放 |

@@ -2,6 +2,15 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.2] - 2026-12-24
+
+功能不变（render_check、摆法拟合默认都在），只削「出完 `.lh` 后的长尾分析」：22 分钟里 `.lh` 几分钟就出了，后面全是逐屏放大对位、手改 specs、重编重渲染之类的复核。
+
+### Changed
+
+- `SKILL.md`：新增「出完就收工（最重要，别拖时间）」——`pipeline.py` 跑完（脚本已自动给 `check_sheet.png` / `check_NN_side.png` / `missing.md` / `decisions.md` / 校验数字）→ 直接汇报结束；**默认不做**逐屏裁剪放大算像素差、逐图层对位分析、为几像素改 `specs.json` 重编重渲染、全量引用复核等长尾；只有用户要求、或 `INVALID`/`placeholder>0`/`label_overflow>0`、或明显结构错（缺整块/飞出屏/黑屏）才排查对应屏。
+- 验收与汇报改为给路径+数字即可，不强制逐屏放大；`decisions.md` 一句话交代即可。
+
 ## [1.6.1] - 2026-12-24
 
 恢复默认全套：**v1.3 起的功能一个不少**（render_check 仍默认跑、像素摆法拟合仍默认做）；v1.6.0 的快出只作为显式开关保留。

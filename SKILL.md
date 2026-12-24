@@ -19,7 +19,9 @@ agent_created: true
 
 用户明确嫌慢/赶时间要「快出一版」时才加开关：`--no-fit`（不做像素摆法拟合，保持 raw bbox）或 `--no-check`（跳过 render_check 只到 `.lh`）；`render_check.py` 也可事后单独跑。快出时汇报给 `.lh` 结果 + 缺图清单，并写明「已跳过哪些校验（`--no-fit`/`--no-check`），细节对位请开发在 IDE 里微调」。
 
-`specs.json` 仍是唯一意图树：`--reddot`、prefab 装错这类**结构性**错误顺手改；几像素偏移能顺手修就修，修不动或时间不够就记进汇报交给人，别钻牛角尖。
+**出完就收工（最重要，别拖时间）**：`pipeline.py` 跑完（脚本已自动产出 `check_sheet.png` / `check_NN_side.png` / `specs.missing.md` / `specs.decisions.md` / 校验数字）→ **直接汇报结果即结束**。**不要**自动进入逐屏放大（裁剪/拼图/算像素差）、逐图层对位分析、为几像素偏差手改 `specs.json` 再重编重渲染、全量引用复核、跑全套单测/发版之类的收尾长尾——这些正是出完 `.lh` 后耗时最大的部分，默认全不做。只有 ① 用户明确要求精修，② `INVALID` / `placeholder>0` / `label_overflow>0`，或 ③ 画面明显结构错（缺整块、按钮飞出屏、黑屏）才排查；排查也只看对应屏，不逐屏做。
+
+`specs.json` 仍是唯一意图树：`--reddot`、prefab 装错这类**结构性**错误顺手改；几像素偏移**默认不改**，交给人。
 
 ## 工作方式（最重要）：脚本出事实，模型做判断
 
@@ -143,8 +145,8 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 
 ## 验收与汇报（每次生成完必须给）
 
-- `build_lh.py` 输出 `VALID`/`INVALID`；`render_check.py` 每屏给 MAE / `placeholder` / `label_overflow`；**打开 `check_sheet.png` / `check_NN_side.png` 核对**错位、缺图、折行、选中态、九宫格，不要只看数字。
-- 读 `specs.decisions.md` 在汇报里交代模型复核结论：哪些自动装配确认无误、哪些被改过（如手工改了 `specs.json` 或 `--reddot` 补挂）、哪些留作运行时处理。
+- `build_lh.py` 输出 `VALID`/`INVALID`；`render_check.py` 每屏给 MAE / `placeholder` / `label_overflow`，并已生成 `check_sheet.png` / `check_NN_side.png`——汇报里给出路径和数字即可；**默认不逐屏放大复核**，数字全绿且无缺图告警就直接交付（用户要看细节或数字异常时再查那几屏）。
+- `specs.decisions.md` 由脚本自动生成，汇报里一句话说明自动装配情况即可，不用逐条展开复核。
 - `render_check.py` 每屏输出的 `placeholder=0` 是交付硬门槛：`_pv/` 是 `--cover-missing` 的 preview 裁切占位图，只要 `.lh` 还引用它就说明交付的是对照版而不是正式版（不带开关重跑 `to_specs` 会自动清 `_pv/` 并去掉引用，再重建）。
 - 缺切图：`to_specs` 控制台 `!! 提醒：以下 N 个图层名在工程 atlas 和素材目录都找不到…` 必须转告用户（含哪些是整屏/拼合截图位图）；汇报表格给 文件、节点数、VALID、缺图 top、已知差异（如 raw 没导出的动态层、整屏位图）。
 - **用开关快出时**（`--no-fit` / `--no-check`）：汇报仍给 `.lh` 结果 + 缺图清单，并写明跳过了哪些校验；不要假装做过对比。
