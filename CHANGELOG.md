@@ -13,7 +13,7 @@
 
 ### 兼容
 
-- `bt_cc03_v1613` 7 屏 `specs.json` 与修复前逐字节一致；单测 80 例全过（新增 `test_variable_height_rows_do_not_duplicate_template_nodes`）。
+- `bt_cc03_v1613` 7 屏 `specs.json` 与修复前逐字节一致；单测 79 例全过（新增 `test_variable_height_rows_do_not_duplicate_template_nodes`；测试收尾：把重叠的竖排两态页签用例合并为普通层/`pixel:true` 双分支 1 例 `test_multistate_tab_short_row_normalized`，命名契约静态守卫从只看 `to_specs.py` 扩到扫整个 `scripts/`）。
 
 ## [1.6.16] - 2026-12-24
 

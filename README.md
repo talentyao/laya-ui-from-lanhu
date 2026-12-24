@@ -149,7 +149,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置，共 60 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置，共 79 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测（Ubuntu 上先装 `fonts-wqy-zenhei` 作为渲染兜底中文字体）、文本文件 LF 检查、常见密钥模式扫描。
@@ -199,7 +199,7 @@ tests/
 | 版本 | 要点 |
 |---|---|
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
-| v1.6.17 | 修复变高 List 的 item 模板合并：同基名/同类/同字号同对齐的元素随行高挪位置时记为数据变体，不再重复并进模板（时装天赋详情两屏从 32 节点嵌套重复恢复为 9 节点干净模板，MAE 34.1→30.97，5 屏 VALID）；单测 80 例 |
+| v1.6.17 | 修复变高 List 的 item 模板合并：同基名/同类/同字号同对齐的元素随行高挪位置时记为数据变体，不再重复并进模板（时装天赋详情两屏从 32 节点嵌套重复恢复为 9 节点干净模板，MAE 34.1→30.97，5 屏 VALID）；单测 79 例 |
 | v1.6.16 | 可维护性重构（行为零变化）：`to_specs.py` 3629 → 421 行，实现拆到 `ts_config`/`ts_names`/`ts_assets`/`ts_geom`/`ts_layout`/`ts_lists`/`ts_build` 七个模块并保持入口 re-export 兼容；`main`(331)、`auto_group`(278)、`promote_grids`(231)、`make_node`(278)、`convert_children`(130) 全部拆成阶段函数；修复 `AUTO_NODE_IDS` 跨画板 `id()` 复用导致的输出不确定；实测 `specs.json` 逐字节一致、MAE 不变；单测 79 例 |
 | v1.6.15 | 代码体检整改（减少写死、保持准确与效率）：项目专属目录顺序/前缀/阈值集中到 `rules/asset_rules.json`（`--rules` 可覆盖），删掉脚本内旧业务皮肤名 fallback 与 4 处重复 `_default_project`（统一到 `scripts/common.py`）；`build_lh.py` 加 IDE 预制体场景守卫，自动避开「不能将预制体加入自身」；单测 75 例、实测 12 `.lh` 数值不变 |
 | v1.6.14 | 纠正 v1.6.13：**恢复共用 `Button1/Button2` prefab**（`btn_com_huangs/lans` 仍按 prefab 实例 + `btn.label` override 装配，外层实例由模型语义命名如 `btnCancel/btnConfirm`，避免与 prefab 内部固有 `btn` 重复；单孩子纯 Box 塌缩只作用于脚本生成的纯 Box 容器，不拆共用 prefab）；保留 v1.6.13 的「命名交回模型 + 结构整理」与 `.lh` 语义名，实测 12 `.lh` VALID、单测 71 例 |

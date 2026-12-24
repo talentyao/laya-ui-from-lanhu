@@ -710,32 +710,6 @@ class TestToSpecs(unittest.TestCase):
         dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
         self.assertIn("吸收设计稿文本", dec)
 
-    def test_vertical_tab_short_row_normalized(self):
-        # 两态竖排页签切图 120x204，设计稿只露出 120x94（道具未选）：按官方规范成单态 120x102 底对齐
-        from PIL import Image
-        d = os.path.join(self.proj, "assets", "atlas", "common")
-        os.makedirs(d, exist_ok=True)
-        im = Image.new("RGBA", (120, 204), (60, 60, 70, 255))
-        im.paste(Image.new("RGBA", (120, 102), (40, 60, 90, 255)), (0, 102))
-        im.save(os.path.join(d, "btn_djtub.png"))
-        prev = Image.new("RGB", (720, 1280), (255, 255, 255))
-        prev.paste(im.convert("RGB").crop((0, 0, 120, 102)).resize((120, 94)), (600, 1186))
-        prev.save(os.path.join(self.work, "preview.png"))
-        raw = {"boardName": "demo", "boardWidth": 720, "boardHeight": 1280, "sliceScale": 2,
-               "artboards": [{"name": "主界面", "left": 0, "top": 0, "width": 720, "height": 1280, "children": 1}],
-               "nodes": {"主界面": [
-                   {"name": "btn_djtub", "type": "unknown", "x": 600, "y": 1186, "width": 120, "height": 94, "visible": True}]}}
-        json.dump(raw, open(os.path.join(self.work, "raw-tree.json"), "w", encoding="utf-8"), ensure_ascii=False)
-        r = self._run()
-        out = r.stdout.decode("utf-8", "replace")
-        self.assertEqual(r.returncode, 0, out)
-        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
-        self.assertEqual(len(kids), 1, out)
-        p = kids[0]["props"]
-        self.assertEqual(kids[0]["type"], "Button")
-        self.assertEqual((p["x"], p["y"], p["width"], p["height"], p["stateNum"]), (600, 1178, 120, 102, 2))
-        self.assertFalse(p.get("selected"))
-
     def test_render_button_selected_label_color(self):
         # 离线渲染：两态按钮 selected 时 labelColors 取下标 2（down/选中），未选取下标 0（up）
         import render_check as RC
@@ -1509,8 +1483,11 @@ class TestToSpecs(unittest.TestCase):
 
 
     # ---------------- v1.5.9：时装设计稿暴露的三处 ----------------
-    def test_pixel_multistate_tab_not_natural_fitted(self):
-        # 时装「底部」页签 btn_wujsz：pixel:true 层 raw 120x95@600,1185，切图 120x204 是竖排两态整图（上暗态/下亮态）。
+    def test_multistate_tab_short_row_normalized(self):
+        # 两态竖排页签切图 120x204，设计稿只露出 120x94~95（高被裁）→ 按官方规范成单态 120x102 底对齐；
+        # 两条路径都覆盖（v1.6.17 合并原 test_vertical_tab_short_row_normalized + test_pixel_multistate_tab_not_natural_fitted）：
+        #   ① 普通图片层 btn_djtub：露出上半暗态（未选），120x94；
+        #   ② pixel:true 层 btn_wujsz（v1.6.10 时装「底部」页签）：露出下半亮态（选中），120x95。
         # 整图自然高 204 不是显示尺寸——不能被当成 120x204 的整图拉伸（页签会被顶出屏外）。
         from PIL import Image, ImageDraw
         d = os.path.join(self.proj, "assets", "atlas", "common")
@@ -1518,23 +1495,30 @@ class TestToSpecs(unittest.TestCase):
         im = Image.new("RGBA", (120, 204), (35, 45, 75, 255))               # 上半：暗态
         im.paste(Image.new("RGBA", (120, 102), (120, 150, 230, 255)), (0, 102))  # 下半：亮态
         ImageDraw.Draw(im).rectangle([0, 100, 119, 103], fill=(255, 255, 255, 255))  # 明暗分界（对位敏感）
-        im.save(os.path.join(d, "btn_wujsz.png"))
-        prev = Image.new("RGB", (720, 1280), (255, 255, 255))
-        prev.paste(im.convert("RGB").crop((0, 102, 120, 204)), (600, 1185))  # 设计稿只露出亮态下半
-        prev.save(os.path.join(self.work, "preview.png"))
-        self._write_raw([{"name": "btn_wujsz", "type": "unknown", "x": 600, "y": 1185, "width": 120, "height": 95,
-                          "visible": True, "pixel": True}])
-        r = self._run()     # 竖排多态页签按单态 120x102 归一（不受拉伸/拟合影响）
-        out = r.stdout.decode("utf-8", "replace")
-        self.assertEqual(r.returncode, 0, out)
-        idx = _index(json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"])
-        n = idx["btn_wujsz"]
-        self.assertEqual(n["type"], "Button")
-        p = n["props"]
-        self.assertEqual((p["x"], p["y"], p["width"], p["height"], p["stateNum"]), (600, 1178, 120, 102, 2))
-        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
-        self.assertNotIn("切图自然尺寸 120x204", dec)                       # 没被当自然尺寸整图
-        self.assertIn("竖排两态页签", dec)
+        for nm, y, h, pixel, selected in (("btn_djtub", 1186, 94, False, False),
+                                          ("btn_wujsz", 1185, 95, True, True)):
+            im.save(os.path.join(d, nm + ".png"))
+            prev = Image.new("RGB", (720, 1280), (255, 255, 255))
+            crop = im.convert("RGB").crop((0, 102 if selected else 0, 120, 102 if selected else 102))
+            prev.paste(crop if selected else crop.resize((120, h)), (600, y))   # 设计稿只露出当前态那一半
+            prev.save(os.path.join(self.work, "preview.png"))
+            node = {"name": nm, "type": "unknown", "x": 600, "y": y, "width": 120, "height": h, "visible": True}
+            if pixel:
+                node["pixel"] = True
+            self._write_raw([node])
+            r = self._run()   # 竖排多态页签按单态 120x102 归一（不受拉伸/拟合影响）
+            out = r.stdout.decode("utf-8", "replace")
+            self.assertEqual(r.returncode, 0, out)
+            kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+            self.assertEqual(len(kids), 1, out)
+            self.assertEqual(kids[0]["type"], "Button")
+            p = kids[0]["props"]
+            self.assertEqual((p["x"], p["y"], p["width"], p["height"], p["stateNum"]), (600, 1178, 120, 102, 2))
+            self.assertEqual(bool(p.get("selected")), selected, nm)
+            if pixel:
+                dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+                self.assertNotIn("切图自然尺寸 120x204", dec)               # 没被当自然尺寸整图
+                self.assertIn("竖排两态页签", dec)
         # 纯函数：宽≈节点宽、整图高=节点高×2/3/4 视为竖排多态 → 不算宽高比不符、不拟合
         import to_specs as TS
         self.assertTrue(TS._is_multistate((120, 204), 120, 95))
@@ -2024,13 +2008,22 @@ class TestNamingContract(unittest.TestCase):
 
     def test_to_specs_has_no_semantic_role_guessing(self):
         # 脚本不再按文案/皮肤把占位名改写成 txt_rank/txt_attrValue/box_color 这类「假可读」名；
-        # 占位名只登记进 decisions.md「待语义命名」，由模型写 regroup_plan.json 改成语义名
+        # 占位名只登记进 decisions.md「待语义命名」，由模型写 regroup_plan.json 改成语义名。
+        # v1.6.17：to_specs 已拆成 ts_* 模块 —— 静态守卫改为扫整个 scripts/（防旧函数从子模块回潮）
         for fn in ("_label_role", "_box_new_name"):
             self.assertFalse(hasattr(to_specs, fn), fn)
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        src = open(os.path.join(root, "scripts", "to_specs.py"), encoding="utf-8").read()
-        self.assertIn("待语义命名", src)
-        self.assertIn("polish_tree", src)
+        sdir = os.path.join(root, "scripts")
+        srcs = {}
+        for fn in sorted(os.listdir(sdir)):
+            if fn.endswith(".py"):
+                srcs[fn] = io.open(os.path.join(sdir, fn), encoding="utf-8").read()
+        for fn, src in srcs.items():
+            for name in ("_label_role", "_box_new_name"):
+                self.assertNotRegex(src, r"(?m)^\s*def %s\b" % name, "%s 重新定义了 %s" % (fn, name))
+        allsrc = "\n".join(srcs.values())
+        self.assertIn("待语义命名", allsrc)
+        self.assertIn("def polish_tree", allsrc)
 
 
 class TestConfigDriven(unittest.TestCase):
