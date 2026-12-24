@@ -13,7 +13,7 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.13：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.14：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -49,7 +49,7 @@ agent_created: true
 
    | 设计稿特征 | 默认装配 | 实例写法（人类惯例） |
    |---|---|---|
-   | `btn_com_huangs`（金色主按钮）/ `btn_com_lans`（蓝色次按钮）皮肤 | **直接生成单态 `Button`**（`stateNum=1`、挂 `Button.ts`），**不再包 `Button1/Button2` prefab**（v1.6.13：预制体根 Box 下唯一子节点 `btn` 是重复命名 + 多余包装层） | `x/y`=设计稿节点左上角、照抄设计稿宽高；文字在按钮正中 → `Button.label/labelSize/labelColors`（字色三连）；偏在可见内容区 → `Button` 子 Label；`--reddot btn_com_huangs` → `props._comp` 追加 `Reddot.ts` |
+   | `btn_com_huangs`（金色主按钮）/ `btn_com_lans`（蓝色次按钮）皮肤 | **`pages/common/Button1.lh` / `Button2.lh` 共用预制体实例**（v1.6.14 纠正 v1.6.13：共用 Button1/2 必须保留；其内部 `btn` 子节点是工程共用 prefab 的固有节点，不是我们生成的重复包装） | `x/y`=按钮中心、`anchorX/Y=0.5`、尺寸与 prefab 根(200×73)相同就不写 `width/height`；文字吸收进 `_$child:[{"_$override":"5wbpev2p","label":"一键上阵","labelSize":28,"labelColors":"#a25e1b,#a25e1b,#a25e1b"}]`；**外层实例名由模型语义命名**（如 `btnCancel`/`btnConfirm`/`btnClaim`），不要再生成 `btn_*` 包装 Box；红点加 `props._comp:[Reddot.ts]`（`--reddot btn_com_huangs`） |
    | 奖励/道具格 ≈102×102（格内=道具图+数量，横/纵等距 ≥2 格） | `List listAward`，`itemRender` 直接是 `IconItem` 实例 | item 只有 `{"name":"IconItem","x":0,"y":0}`（空壳，运行时填）；`repeatX`=列数、`spaceX`=列距−102。入场动画变体才用 `IconTweenItem`（工程 13 处） |
    | ≥3 颗等距 `img_com_star`（≤64px，中心同一行） | `pages/hero/item/HeroStarListItem.lh` | 见第 5 条（`starList` + `dcze8sc4` override） |
    | 小货币图标 20~56px + 紧跟右侧的数量文本（`10万/54万`、`1200`） | `pages/common/CostIconText.lh` | `name=costItem`、`x=图标左`、`y=图标中心−20`；overrides `icon.skin`（命中切图时）、`decLb.text/fontSize/color` |
@@ -66,7 +66,7 @@ agent_created: true
 6. **复杂列表项抽成独立 `.lh` + `List`**：底框+星级+多行描述这类复杂行（如天赋/技能效果说明，参考 `pages/lingqi/item/LingqiSkillItem.lh`、`LingqiSkillEffItem.lh` 与 `pages/lingqi/view/LingqiSkillView.lh`）不要逐行静态铺开：先建独立 item `.lh`（运行时字段标 `_$var:true`，底框用九宫格，星条用 `HeroStarListItem`，描述用 `wordWrap+fitContent=height`），再在视图里用 `List`（`repeatX/Y`、`spaceY`、`scrollType:2`、挂 `ItemListRenderHandler.ts`）且 `itemTemplate._$ref` 指向该 item 的 prefab 实例（带 `width/height`）。固定行高取能容纳最多文本行的折中值，逐行不同文本/星数由运行时 `array` 填。
 7. **组件名只用 ASCII 标识符**（`^[A-Za-z_][A-Za-z0-9_]*$`，Laya 代码里直接 `view.xxx` 取节点，中文/全角符号没法当属性名）：`to_specs.py` 会先清洗——中文名的 Image/Button 用切图的 ASCII 基名（如 `底`→`img_com_yqqhd`），Label 用 `txt`、容器用 `box` 等兜底占位名、同级重名 `_2`，改名明细写在 `specs.decisions.md`「节点名 ASCII 化」。**模型复核时把这些占位名改成贴切的英文语义名**（参考工程习惯：`card01`、`titleBox`、`skillBox`、`bottomBox`、`txt_name`、`txt_default`、`txt_atk/hp/pdef`、`txt_skillName`、`txt_bonusTitle`、`cardLeft/cardRight`、`skinBonusBox`、`bonusContent`），保留设计稿文本在 `props.text` 里、`name` 不动中文。
 8. **从视觉上重新分组、语义命名与 item 化（1:1 还原之后做）**：`auto_group` 只按几何给出第一版分组，名字是 `grp_*`/`box_*` 占位。落盘并看过 `check_NN_side.png` 之后，模型做一次语义重分组：
-   - **命名契约（v1.6.13，硬规则，别退化）**：语义名**只由模型给**——`.lh` 文件名用 PascalCase 语义名（`--names "组 254=BreakThroughRankAwardView,…"`，禁用 `View01/View02` 这类编号名，第一版就是 `BreakThroughBuffSelectView.lh` 这些）；节点名走 `regroup_plan.json`（如 `footerBar`/`buffBonusBox`/`cellCritUp`/`card01`/`selectBonusBox`）。`to_specs.py` 只做 ASCII 清洗 + **结构性层级整理**（`polish_tree`：空 Box 删、只有一个孩子的纯 Box 组塌缩、Root 唯一纯 Box 外壳拆掉；`--no-tidy` 可关），**不再按文案/皮肤猜语义名**（曾产出 `txt_rank`/`txt_attrValue`/`box_color`/`txt_num` 这类满屏同构的「假可读」名，比占位名更读不出结构）；占位名节点登记在 `specs.decisions.md`「待语义命名」清单（路径 + 类型 + 文案/切图线索），看到清单就必须写 plan 改名（`itemRender` 是模板保留名，不改）。
+   - **命名契约（v1.6.13，硬规则，别退化）**：语义名**只由模型给**——`.lh` 文件名用 PascalCase 语义名（`--names "组 254=BreakThroughRankAwardView,…"`，禁用 `View01/View02` 这类编号名，第一版就是 `BreakThroughBuffSelectView.lh` 这些）；节点名走 `regroup_plan.json`（如 `footerBar`/`buffBonusBox`/`cellCritUp`/`card01`/`selectBonusBox`）。`to_specs.py` 只做 ASCII 清洗 + **结构性层级整理**（`polish_tree`：空 Box 删、只有一个孩子的纯 Box 组塌缩、Root 唯一纯 Box 外壳拆掉；`--no-tidy` 可关），**不再按文案/皮肤猜语义名**（v1.6.14 同时澄清：`polish_tree` 的「单孩子纯 Box 组塌缩」只针对脚本自己生成的纯 Box 容器，**不动工程共用的 Button1/Button2 等 prefab 内部结构**）（曾产出 `txt_rank`/`txt_attrValue`/`box_color`/`txt_num` 这类满屏同构的「假可读」名，比占位名更读不出结构）；占位名节点登记在 `specs.decisions.md`「待语义命名」清单（路径 + 类型 + 文案/切图线索），看到清单就必须写 plan 改名（`itemRender` 是模板保留名，不改）。
    - `python scripts/regroup.py outline --specs <work>/specs.json --only XxxView --out <work>/outline.md`：每屏大纲（类型/名/相对父坐标/绝对 bbox/文本/切图），对照渲染图看哪些层视觉上是一体；
    - 写 `<work>/regroup_plan.json`：`{"views":[{"file":"XxxView.lh","ops":[...]}]}`。op：`rename{target,name,in?}`（语义名，如 `cellCritUp`/`card01`/`footerBar`/`tipBox`/`buffGridBox`；`in`=父作用域，解决同级同名）；`group{name,members}`（松散兄弟收进新 Box，按原 z 序）；`ungroup{target}`（拆 Box 孩子提级）；`to_list{name,members,item_name?}`（同规格 ±6px 且规则排列的多个兄弟 → `List` + itemRender 模板，挂 `ItemListRenderHandler.ts`）；
    - `python scripts/regroup.py apply --specs <work>/specs.json --plan <work>/regroup_plan.json` → 重跑 3–4（dev 模式长尾复核也走这套）。**分组只改树与命名、不改坐标**；`regroup_plan.json` 落盘保存、可重放（重跑 `to_specs` 后再 apply 一次即可，差异应只剩你改的东西）；拿不准的同类组只 `group` 不 `to_list`（转 List 前确认成员同尺寸、同子结构，如 4×2 的格组、三张选项卡）。

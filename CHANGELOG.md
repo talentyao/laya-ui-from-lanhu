@@ -2,7 +2,23 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.14] - 2026-12-24
+
+纠正 [1.6.13] 对共用 `Button1/Button2` prefab 的误判：**共用 Button1/2 必须保留**（主人：「Button1/2 被我理解为 box 只有一个节点的模式，是我理解错误导致的，还是改回来」）。
+
+### Fixed
+
+- `rules/prefab_rules.json` 的 `buttons` 两条恢复 `prefab: "pages/common/Button1.lh"` / `"pages/common/Button2.lh"` + `label_child: "btn"`；`btn_com_huangs` / `btn_com_lans` 重新装配为共用 prefab 实例（中心 anchor 0.5、设计稿文字写进 `btn.label` override、`--reddot` 挂 `_$comp`）。
+- 区分两件事：① 工程共用的 `Button1/Button2` 预制体根 Box 下唯一子节点 `btn` 是**工程固有结构**，所有界面共用，不拆不改；② `polish_tree` 的「单孩子纯 Box 组塌缩」只作用于脚本自己生成的纯 Box 容器（以及删空 Box、Root 唯一纯 Box 外壳拆掉），不会碰 prefab 实例。
+- 避免与 prefab 内部 `btn` 重名的做法：**外层实例名由模型语义命名**（`btnCancel` / `btnConfirm` / `btnClaim` / `btnConfirm` …），通过 `regroup_plan.json` 落地；不再另造 `btn_*` 包装 Box。
+- 测试恢复 `test_button_skin_to_button1_prefab`；`TestNamingContract.test_common_button_rules_keep_shared_prefab` 断言共用 prefab 规则不被再次撤销；单测 71 例全过。
+- 实测 `jun02/skilltest/bt_cc03_v1613`（`regroup_plan.json` 160 ops，路径表随 prefab 吸收更新）：12 个 `.lh` VALID；MAE 11.43 / 11.67 / 16.18 / 13.78 / 13.75 / 14.63 / 39.21；`label_overflow=0`、`placeholder=0`；`list_check` 5 个 List、嫌疑 2（固定栏 + 提示气泡，可接受）。
+- 排障记录：IDE 若正打开 `pages/common/Button1.lh` 预制体编辑场景，`build_lh` 实例化 Button1 会报「不能将预制体加入自身」；需先 `closeScene` 该预制体场景并切回空白场景再构建。
+- `SKILL.md` / `README.md` 同步到 v1.6.14，并在 [1.6.13] 节标注按钮 plain 改动已被撤销。
+
 ## [1.6.13] - 2026-12-24
+
+> 注：本节「通用按钮不再包 Button1/Button2 prefab、改 `plain: true`」的做法已在 [1.6.14] 撤销——共用 Button1/2 必须保留。
 
 主人评审意见落地：**只有一个孩子的纯 Box 组不单独成组**、**按钮不再包 `btn` 包装预制体**、**命名可读性回到第一版做法（模型语义命名）**。
 

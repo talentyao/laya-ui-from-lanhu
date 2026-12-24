@@ -855,10 +855,9 @@ class TestToSpecs(unittest.TestCase):
         os.makedirs(d, exist_ok=True)
         Image.new("RGBA", size, color).save(os.path.join(d, name))
 
-    def test_button_skin_plain_button_not_prefab(self):
-        # v1.6.13：通用按钮皮肤（btn_com_huangs / btn_com_lans）直接生成单态 Button 节点（Button.ts），
-        # 不再包 Button1/Button2 prefab（预制体根 Box 下唯一子节点 `btn` 是重复命名/多余包装层）；
-        # 设计稿文字进 Button.label/labelSize/labelColors（文字在按钮矩形正中时）；--reddot 点名时挂 Reddot.ts
+    def test_button_skin_to_button1_prefab(self):
+        # 通用按钮皮肤（btn_com_huangs / btn_com_lans）→ Button1/Button2 预制体实例：
+        # x,y 取按钮中心 + anchor 0.5，设计稿文字写进内部 btn.label/labelSize/labelColors；--reddot 点名时挂到实例 _$comp
         u1 = "00b0bb56-1111-4111-8111-111111111111"
         pf = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Box", "width": 200, "height": 73, "_$child": [
             {"_$id": "5wbpev2p", "_$type": "Button", "name": "btn", "x": 100, "y": 37, "width": 200, "height": 73,
@@ -875,26 +874,21 @@ class TestToSpecs(unittest.TestCase):
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
-        self.assertEqual(len(kids), 1, out)              # 文字被按钮吸收，不单独成节点
+        self.assertEqual(len(kids), 1, out)              # 文字被按钮吸收
         b = kids[0]
-        self.assertEqual(b["type"], "Button")            # 不是 Prefab 实例
-        self.assertNotIn("prefab", b)
+        self.assertEqual((b["type"], b["prefab"], b["prefab_path"]), ("Prefab", u1, "pages/common/Button1.lh"))
         p = b["props"]
-        self.assertEqual((p["name"], p["x"], p["y"], p["width"], p["height"]),
-                         ("btn_com_huangs", 260, 1024, 200, 73))
-        self.assertEqual((p["skin"], p["stateNum"]), ("atlas/common/btn_com_huangs.png", 1))
-        self.assertEqual((p["label"], p["labelSize"], p["labelColors"]), ("返回玩法", 28, "#a25e1b,#a25e1b,#a25e1b"))
-        self.assertEqual([c["scriptPath"] for c in p["_comp"]], ["../src/script/Button.ts"])
-        self.assertNotIn("5wbpev2p", json.dumps(b))       # 没有 prefab overrides
-        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
-        self.assertIn("btn_com_huangs", dec)
-        self.assertIn("Button.label", dec)
+        self.assertEqual((p["name"], p["x"], p["y"], p["anchorX"], p["anchorY"]), ("btn_com_huangs", 360, 1060.5, 0.5, 0.5))
+        self.assertNotIn("width", p)                      # 与 prefab 根同尺寸时不覆盖宽高（人类写法）
+        self.assertEqual(b["overrides"], [{"_$override": "5wbpev2p", "label": "返回玩法", "labelSize": 28,
+                                           "labelColors": "#a25e1b,#a25e1b,#a25e1b"}])
+        self.assertNotIn("_comp", p)
+        self.assertIn("button_prefab:btn_com_huangs", open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read())
         r = self._run("--reddot", "btn_com_huangs")
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         b = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"][0]
-        self.assertEqual([c["scriptPath"] for c in b["props"]["_comp"]],
-                         ["../src/script/Button.ts", "../src/script/prefab/Reddot.ts"])
+        self.assertEqual([c["scriptPath"] for c in b["props"]["_comp"]], ["../src/script/prefab/Reddot.ts"])
 
     def test_star_row_to_hero_star_list_item(self):
         # 横排等距同尺寸 img_com_star → HeroStarListItem 实例：anchor 0.5、scale=单星÷48、override listStar 的 repeatX/spaceX/width
@@ -1986,17 +1980,19 @@ class TestItemStateMergeAndTileGrid(unittest.TestCase):
 
 class TestNamingContract(unittest.TestCase):
     """v1.6.13 命名契约（防回退）：语义名只由模型给（.lh 名走 --names、节点名走 regroup_plan.json），
-    脚本不猜语义名、通用按钮不包 Button1/Button2 包装 prefab。"""
+    脚本不猜语义名、共用 Button1/Button2 prefab 保留（外层实例语义命名，避免与内部固有 `btn` 重名）。"""
 
-    def test_common_button_rules_are_plain_not_prefab(self):
-        # btn_com_huangs / btn_com_lans 直接生成单态 Button（plain），不得回退成包 Button1/Button2 prefab（重复 `btn` 命名）
+    def test_common_button_rules_keep_shared_prefab(self):
+        # v1.6.14：共用 Button1/Button2 prefab 必须保留（主人定案）；prefab 内部固有子节点 `btn` 只允许一处，
+        # 外层实例名由模型语义命名（btnCancel/btnConfirm…），不再另造 btn_* 包装层
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         rules = json.load(open(os.path.join(root, "rules", "prefab_rules.json"), encoding="utf-8"))
         bs = {b["skin"]: b for b in rules["buttons"]}
+        self.assertEqual(bs["btn_com_huangs"]["prefab"], "pages/common/Button1.lh")
+        self.assertEqual(bs["btn_com_lans"]["prefab"], "pages/common/Button2.lh")
         for sk in ("btn_com_huangs", "btn_com_lans"):
-            self.assertTrue(bs[sk].get("plain"), bs[sk])
-            self.assertNotIn("prefab", bs[sk])
-            self.assertNotIn("label_child", bs[sk])
+            self.assertEqual(bs[sk]["label_child"], "btn")
+            self.assertNotIn("plain", bs[sk])
 
     def test_to_specs_has_no_semantic_role_guessing(self):
         # 脚本不再按文案/皮肤把占位名改写成 txt_rank/txt_attrValue/box_color 这类「假可读」名；
