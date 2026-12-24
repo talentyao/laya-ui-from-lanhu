@@ -2,6 +2,24 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.18] - 2026-12-24
+
+修复公共 prefab 实例的 **image overrides 漏写九宫格** 导致的拉伸形变：`PanelProgressBar`（进度条）的 `bgImg` / `pbImg` 在设计稿里被拉宽时，overrides 只写了 `skin / width / height / useSourceSize=false`，没写 `sizeGrid`，引擎按原图硬拉伸——端头尖角/圆角/描边被拉扁（邀请好友稿进度条 `progress_yqhy_di` 56×18 拉到 664×18 的实测反馈）。
+
+### Fixed
+
+- `ts_build.py` 新增 `_stretch_grid(ctx, skin, w, h)`：切图目标尺寸 ≠ 自然尺寸时取九宫格——`rules/grid_db.json`（经验库优先）→ 切图 `.meta` 的 `importer.sizeGrid`（兜底），与普通 Image 节点 `_image_props` 同一套规则（`--no-grid` 时都不套，尺寸一致/无记录时不写）。
+- `ts_build.find_progress_binds`：`bgImg` 与 `pbImg` 两条 override 命中 `_stretch_grid` 就写 `"sizeGrid"`（实测 `"8,27,8,27,0"`）。`pbPl` 只是 Panel 定位不涉及贴图。
+- 排查同类路径：`CommonDialogView.lh` 的 `imgBg` 在 prefab 自身已带 `sizeGrid: 223,0,175,0,0`，`override_bg` 只改宽高不会丢；`CostIconText` 图标 override 用设计稿尺寸=切图尺寸不拉伸。本次只有 `PanelProgressBar` 漏了。
+
+### 实测（邀请好友稿）
+
+- 重跑 `to_specs`：`bar` 实例 overrides 的 `bgImg(6t23zwld)` / `pbImg(ttqq6c00)` 均带 `sizeGrid: 8,27,8,27,0`；`build_lh` 重建 3 个 `.lh` 全部 VALID（`InviteFriendItem` 46 节点 / `InviteFriendItem2` 2 节点 / `InviteFriendView` 13 节点）；`render_check` MAE 16.16 → 16.13，`label_overflow=0`、`placeholder=0`；`list_check` 仍为 1 个 List、嫌疑 1（固定底栏）。
+
+### 测试
+
+- `test_progress_pair_to_panel_progress_bar`：测试切图补写 `.meta` `importer.sizeGrid: [6,10,6,6,0]`，断言 `bgImg` / `pbImg` 两条 override 都带 `"sizeGrid": "6,10,6,6,0"`（旧版无此键 → 直接失败）；全量 79 例通过。
+
 ## [1.6.17] - 2026-12-24
 
 修复 v1.6.11 `merge_row_variants` 在**变高 List**（技能说明行，高 85~165）上的重复合并：把随行高上下挪位置的同一批层当成「独有状态元素」重复并进 item 模板，item 里出现 `grp_*_2/_3` 嵌套、重叠文案和根层残留星条（时装天赋详情两屏渲染几乎空白）。

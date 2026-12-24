@@ -599,6 +599,10 @@ class TestToSpecs(unittest.TestCase):
         d = os.path.join(self.proj, "assets", "atlas", "common")
         Image.new("RGBA", (20, 18), (30, 30, 34, 255)).save(os.path.join(d, "progress_demo.png"))
         Image.new("RGBA", (20, 18), (220, 170, 40, 255)).save(os.path.join(d, "progress_demo$bar.png"))
+        # v1.6.18：切图 .meta 自带九宫格（grid_db 没有时的兜底）→ pbImg 拉伸时 overrides 必须带 sizeGrid
+        for nm in ("progress_demo.png", "progress_demo$bar.png"):
+            json.dump({"importer": {"sizeGrid": [6, 10, 6, 6, 0]}},
+                      open(os.path.join(d, nm + ".meta"), "w", encoding="utf-8"))
         return u
 
     def test_progress_pair_to_panel_progress_bar(self):
@@ -623,9 +627,11 @@ class TestToSpecs(unittest.TestCase):
         ovs = {o["_$override"]: o for o in pf["overrides"]}
         self.assertEqual(ovs["6t23zwld"]["skin"], "atlas/common/progress_demo.png")
         self.assertEqual((ovs["6t23zwld"]["width"], ovs["6t23zwld"]["height"], ovs["6t23zwld"]["useSourceSize"]), (100, 18, False))
+        self.assertEqual(ovs["6t23zwld"]["sizeGrid"], "6,10,6,6,0")        # 20x18 拉到 100x18 → 九宫格（不被硬拉伸）
         # pbPl：内缩边 + 设计稿已完成宽度 84；pbImg：内槽满宽 98（运行时只改 pbPl.width）；文本居中
         self.assertEqual((ovs["erelban9"]["x"], ovs["erelban9"]["y"], ovs["erelban9"]["width"], ovs["erelban9"]["height"]), (1, 1, 84, 16))
         self.assertEqual((ovs["ttqq6c00"]["skin"], ovs["ttqq6c00"]["width"], ovs["ttqq6c00"]["height"]), ("atlas/common/progress_demo$bar.png", 98, 16))
+        self.assertEqual(ovs["ttqq6c00"]["sizeGrid"], "6,10,6,6,0")        # pbImg 同样要带九宫格（用户报「拉伸形变」处）
         self.assertEqual(ovs["i3f92ljl"]["text"], "15/20")
         self.assertEqual(ovs["i3f92ljl"]["stroke"], 1)
         dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()

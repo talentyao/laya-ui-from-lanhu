@@ -128,6 +128,18 @@ def fill_text_overrides(ctx, rel, texts, ox, oy):
     return ovs, matched
 
 
+def _stretch_grid(ctx, skin, w, h):
+    """切图被拉伸（目标尺寸≠切图自然尺寸）时取九宫格：grid_db 经验库优先，其次切图 .meta 自带。
+    prefab 里 image 的 overrides 没有默认 sizeGrid（如 PanelProgressBar 的 pbImg），漏了会被引擎硬拉伸变形。"""
+    if not getattr(ctx, "use_grid", True) or not skin:
+        return None
+    nat = ctx.atlas.natural_size(skin)
+    if not nat or (abs(nat[0] - w) <= 1 and abs(nat[1] - h) <= 1):
+        return None
+    base = os.path.splitext(os.path.basename(skin))[0]
+    return ctx.grid_db.get(base) or ctx.atlas.meta_grid(skin)
+
+
 def find_progress_binds(nodes, ctx):
     """进度条组件：同级里成对出现 `<底图>` 与 `<底图>$bar`（+ 覆盖其上的 `15/20` 文本）→ PanelProgressBar 预制体。
     按工程 BagFragmentItem.lh 的写法，用 overrides 改 bgImg/pbPl/pbImg/pbLb；静态预览把 pbPl 宽设成设计稿的已完成宽度。"""
@@ -179,10 +191,18 @@ def find_progress_binds(nodes, ctx):
         ix, iy = num(bx - gx), num(by - gy)
         ih = num(by2 - by)
         iw_full = num(max(bx2 - bx, gw - 2 * ix))
+        ov_bg = {"target": "bgImg", "skin": bg_skin, "width": num(gw), "height": num(gh), "useSourceSize": False}
+        g_bg = _stretch_grid(ctx, bg_skin, gw, gh)
+        if g_bg:
+            ov_bg["sizeGrid"] = g_bg
+        ov_bar = {"target": "pbImg", "skin": bar_skin, "width": iw_full, "height": ih, "useSourceSize": False}
+        g_bar = _stretch_grid(ctx, bar_skin, iw_full, ih)
+        if g_bar:
+            ov_bar["sizeGrid"] = g_bar
         ovs = [
-            {"target": "bgImg", "skin": bg_skin, "width": num(gw), "height": num(gh), "useSourceSize": False},
+            ov_bg,
             {"target": "pbPl", "x": ix, "y": iy, "width": num(bx2 - bx), "height": ih},
-            {"target": "pbImg", "skin": bar_skin, "width": iw_full, "height": ih, "useSourceSize": False},
+            ov_bar,
         ]
         if label is not None:
             txt = ((label.get("textStyle") or {}).get("text") or "").strip()

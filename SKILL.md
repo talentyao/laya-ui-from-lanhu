@@ -13,7 +13,7 @@ agent_created: true
 
 只生成 `.lh` 皮肤，不写游戏逻辑 TS。切图**不从设计稿自动导出**：工程 atlas 没有的图层，先去「缺失图片搜索路径」（美术资源目录）里按名查找，命中且开启补图时拷到 `<项目>/assets/atlas/<与导出目录同名>/`；两处都没有的统一写进缺图清单并在控制台/清单里醒目提醒用户找美术补图。
 
-## 完整流程（v1.6.17：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.18：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -149,7 +149,7 @@ python ~/.workbuddy/skills/laya-ui-from-lanhu/scripts/bootstrap.py --install  # 
 - **透明留白素材 / 文件名带空格**：切图四周有透明留白、内容区才是设计稿图层（如卡牌名字底 `img_wjsz_szkpmzd.png` 162×245 只有底部 160×60 有像素，图层 160×60）：尺寸守卫按 alpha 外接框放行（`_bbox_fit`），摆放 = 整张按自然尺寸放、内容区左上对齐节点 (x,y)（`162×245@178,906`；素材库导入与已在 atlas 两条路径同逻辑，幂等；`decisions.md` 记 `整张素材 …`）。门控：确有留白 + 内容区尺寸与节点 ±20% + 整张与节点宽高比差 ≥10%（普通不透明图、宽高比一致的带留白图不触发，不抢九宫格拉伸）。切图文件名手滑多打的空格（`img_zqmj_kpxz .png`）索引按规整名再登记一份，图层名带尾空格也命中，skin 保留真实文件名。
 - **乱名层别名**（`rules/name_alias.json`，图层名 + 尺寸双匹配）：`底`(720×107)→`img_com_yqqhd`、`返回按钮`(78×52)→`btn_com_fh`、`组 266`(288×89)→`img_phb_mq01b`、`全服奖励`(100×107)→`btn_phb_qfujl` 等；整屏/拼合截图位图的游戏内登记也在该文件。
 - **纯色块** `纯色：e1eef5` → `Box{bgColor:"#e1eef5"}`。
-- **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。
+- **九宫格**：切图被拉伸/压缩（节点尺寸 ≠ 自然尺寸）时写 `sizeGrid`：先查 `rules/grid_db.json`（工程统计的 301 种），没有则读切图 `.meta` 的 `importer.sizeGrid`（如 `progress_bbdj_di.png` 7,7,7,7）。**公共 prefab 实例的 image overrides 同样适用（v1.6.18）**：`PanelProgressBar` 这类 prefab 内部 `bgImg`/`pbImg` 自身没有默认九宫格，被设计稿拉宽时 overrides 必须带 `sizeGrid`（`_stretch_grid`：`grid_db` 优先、`.meta` 兜底），否则引擎硬拉伸、端头圆角/尖角/描边变形；`CommonDialogView` 的 `imgBg` 在 prefab 自带的不用重复写。
 - **图片尺寸规则（v1.6.5，主人定案，唯一规则）**
 - **List 使用规则（v1.6.7，主人定案——做 UI 不只看设计稿，还要看实际动态应用）**：
   1. List 主要用于**滚动**（长列表/可变条数）；

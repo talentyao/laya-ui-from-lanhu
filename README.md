@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.17** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.18** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **完整流程（v1.6.17）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格 + 行内动态层吸进 item + item 模板合并多个 item 的状态特性（含选中态高亮框并入模板）+ 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
+> **完整流程（v1.6.18）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格（含 prefab overrides 的 bgImg/pbImg 九宫格）+ 行内动态层吸进 item + item 模板合并多个 item 的状态特性（含选中态高亮框并入模板）+ 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
 
 ## 特性
 
@@ -189,7 +189,7 @@ tests/
 - `rules/prefab_rules.json` 里的 prefab 路径/触发尺寸来自某款工程的标准答案，换项目要么改这份规则（`bind`/`list_items` 里的 `prefab`、`detect`、`name/w/h`），要么删掉它退回占位处理；规则里 prefab 的 `.meta` 不存在会自动跳过。
 - 列表项/顶部资源条换成 prefab 后，离线渲染只能画 prefab 的静态壳（运行时才填的头像、道具格、文本为空），与设计稿整行位图的 `mean_abs_diff` 会偏高（限时活动 16.3 → 25.4），结构请对照工程标准 `.lh` 看。
 - `rules/grid_db.json` 是从某款三国题材手游工程统计的，换项目建议重新统计；不复用也能跑，只是少了自动九宫格。
-- 九宫格只在切图尺寸 ≠ 节点尺寸时套用；`btn_` 切图按自然高 ÷ 节点高推断 `stateNum`（≈2/≈3 态），非整倍数的特殊切法识别不到，会退回 1 态。
+- 九宫格只在切图尺寸 ≠ 节点尺寸时套用；公共 prefab 实例的 image overrides（如 `PanelProgressBar` 的 `bgImg`/`pbImg`）同样按「`grid_db` 优先、切图 `.meta` 兜底」写 `sizeGrid`（v1.6.18），不然 prefab 里的图没有默认九宫格会被硬拉伸变形；`btn_` 切图按自然高 ÷ 节点高推断 `stateNum`（≈2/≈3 态），非整倍数的特殊切法识别不到，会退回 1 态。
 - 素材尺寸守卫只作用于「素材目录命中 → 是否导入」这一步：已经在工程 `assets/atlas` 里的图走 atlas 精确命中，不再校验尺寸。确认补进来的图不该留时，删掉文件并重跑 `to_specs`（**不要带 `--copy-found`**，否则同尺寸的命中会被再拷回来；被拒的会记进 `missing.md`「已拒绝（疑似误配）」）。
 
 ## 版本要点
@@ -199,6 +199,7 @@ tests/
 | 版本 | 要点 |
 |---|---|
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
+| v1.6.18 | 修复公共 prefab 实例 image overrides 漏写九宫格导致的拉伸形变：`PanelProgressBar` 的 `bgImg`/`pbImg` 被拉宽时补写 `sizeGrid`（`grid_db` 优先、切图 `.meta` 兜底，新增 `_stretch_grid`）；邀请好友稿进度条 56×18→664×18 恢复端头尖角与描边，3 个 `.lh` VALID、MAE 16.16→16.13；单测 79 例 |
 | v1.6.17 | 修复变高 List 的 item 模板合并：同基名/同类/同字号同对齐的元素随行高挪位置时记为数据变体，不再重复并进模板（时装天赋详情两屏从 32 节点嵌套重复恢复为 9 节点干净模板，MAE 34.1→30.97，5 屏 VALID）；单测 79 例 |
 | v1.6.16 | 可维护性重构（行为零变化）：`to_specs.py` 3629 → 421 行，实现拆到 `ts_config`/`ts_names`/`ts_assets`/`ts_geom`/`ts_layout`/`ts_lists`/`ts_build` 七个模块并保持入口 re-export 兼容；`main`(331)、`auto_group`(278)、`promote_grids`(231)、`make_node`(278)、`convert_children`(130) 全部拆成阶段函数；修复 `AUTO_NODE_IDS` 跨画板 `id()` 复用导致的输出不确定；实测 `specs.json` 逐字节一致、MAE 不变；单测 79 例 |
 | v1.6.15 | 代码体检整改（减少写死、保持准确与效率）：项目专属目录顺序/前缀/阈值集中到 `rules/asset_rules.json`（`--rules` 可覆盖），删掉脚本内旧业务皮肤名 fallback 与 4 处重复 `_default_project`（统一到 `scripts/common.py`）；`build_lh.py` 加 IDE 预制体场景守卫，自动避开「不能将预制体加入自身」；单测 75 例、实测 12 `.lh` 数值不变 |
