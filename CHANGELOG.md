@@ -2,6 +2,17 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.8] - 2026-12-24
+
+嵌套同行合并且重申「大模型必须参与流程」：
+
+### Changed
+
+- `to_specs.py` 新增 `merge_contained_stacks()`：两组纵向等距叠套的 container（外层行背景「组 253…」+ 内层玩家信息「组 284…」，行数相同、行距一致 122、内层每行整个落在该行外层 bbox 内）→ 合并成一行一个 container（raw 上层在前：内层 children + 外层 children），主循环用合并后节点替换。View01 由「rowList + rowList_2 两块区域重叠、item 互为包含」变为**单个 `rowList img_jbxt_klsdi r1x5 594x604 spaceY=6`**，item 含行底/分隔线/积分/名字/headItem。
+- `build_lh.py` item 抽取随之为 View01 单 item：`View01Item.lh`（12 节点 VALID）；`View01Item2.lh` 不再产生。
+- `SKILL.md`：新增「大模型必须参与（本 skill 不是纯脚本）」——脚本出确定性事实，模型做结构语义复核（读 outline/decisions/对比图，识别该成/不该成 List、prefab 选型、层级命名）；程序规则认不出的由模型用 `regroup.py` 或直接改 `specs.json` 兜底并重建，规则缺口回写脚本+单测。「出完就收工」不等于跳过模型结构复核。
+- 实测 breakThroughAI：47s，10 个 `.lh`（7 View + 3 Item）全 VALID；View01 单 List；MAE 不变 10.73 / 12.10 / 13.53 / 13.78 / 13.75 / 12.65 / 39.21。
+
 ## [1.6.7] - 2026-12-24
 
 List 使用规则按主人定案重做（做 UI 不只看设计稿贴不贴合，还要看实际动态应用）：

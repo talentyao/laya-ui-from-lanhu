@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.7** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.8** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **完整流程（v1.6.7）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png`）再汇报。
+> **完整流程（v1.6.8）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png`）再汇报。
 
 ## 特性
 
@@ -198,6 +198,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
 | v1.6.7 | List 使用规则：禁多层叠加（升星前后两卡+箭头 `gridList` 误用→退成普通 Box）；变高 item（主图同张+间隔一致）→垂直 `rowList`（天赋详情两屏 7 星级条）；itemRender 抽独立 `.lh`（`FashionSkillDetailItem.lh` / `FashionAttrDetailItem.lh`）；动态区不看 MAE |
 | v1.6.5 | 图片尺寸规则改为**拉伸优先**：删掉 `pixel_natural_fit` 自然尺寸拟合；拉伸变形（尺寸≠切图自然尺寸）走九宫格 `sizeGrid`；时装 `img_zqmj_kpxz` 194×384 按设计尺寸+九宫格出图（卡区 MAE 25.5→18.8）；出完必须展示对比图 |
 | v1.6.4 | 删掉 `--no-check` / `--no-fit` 跳过开关（属于完整流程的一部分，不提供跳过）；`LAYA_UI_DEV=1` 的长尾复核为 dev 专属 |

@@ -1254,6 +1254,92 @@ def find_vstack_groups(nodes, exclude_ids=None):
     return out
 
 
+def merge_contained_stacks(nodes):
+    """两组纵向等距叠套的 container（同一行：内层整个落在该行外层 bbox 里，行数相同、行距/间隔一致）
+    → 合并为一行一个 container（raw 上层在前：内层 children 放前面 + 外层 children），外层原位置替换。
+    典型：排行榜行 = 行底「组 253」+ 玩家信息「组 284」（View01）。"""
+    conts = [n for n in nodes if n.get("type") == "container" and n.get("children")]
+    if len(conts) < 2:
+        return nodes, set()
+    buckets = defaultdict(list)
+    for n in conts:
+        ex = extent(n)
+        w, h = ex[2] - ex[0], ex[3] - ex[1]
+        if w <= 0 or h <= 0:
+            continue
+        buckets[(int(round(w)), int(round(h)), int(round(ex[0])))].append(n)
+    stacks = []
+    for k, mem in buckets.items():
+        if len(mem) < 2:
+            continue
+        mem = sorted(mem, key=lambda n: extent(n)[1])
+        ys = [extent(m)[1] for m in mem]
+        pitch = ys[1] - ys[0]
+        h = k[1]
+        if pitch <= h - 1 or pitch - h > max(24, 0.35 * h):   # 行高可不同：内层 94 高行距 122（gap 28）也要认
+            continue
+        if any(abs((ys[i + 1] - ys[i]) - pitch) > 4 for i in range(len(ys) - 1)):
+            continue
+        stacks.append({"mem": mem, "gap": pitch - h, "pitch": pitch, "area": k[0] * k[1],
+                       "ys": [e for e in ys]})
+    if len(stacks) < 2:
+        return nodes, set()
+    merged_of = {}     # id(outer) -> merged node
+    removed = set()    # id(inner)
+    alive = list(stacks)
+    changed = True
+    while changed:
+        changed = False
+        alive = [st for st in alive if any(id(m) not in removed for m in st["mem"])]
+        for i in range(len(alive)):
+            for j in range(len(alive)):
+                if i == j:
+                    continue
+                A, B = alive[i], alive[j]
+                if A["area"] <= B["area"] or len(A["mem"]) != len(B["mem"]):
+                    continue
+                # 行高可不同（外层 116 / 内层 94），叠套判据看行距一致 + 每行内层落在该行外层里
+                if abs(A.get("pitch", 0) - B.get("pitch", 0)) > 2:
+                    continue
+                if any(id(m) in removed for m in A["mem"]) or any(id(m) in removed for m in B["mem"]):
+                    continue
+                ok = True
+                for a, b in zip(A["mem"], B["mem"]):
+                    ea, eb = extent(a), extent(b)
+                    if not (eb[0] >= ea[0] - 4 and eb[1] >= ea[1] - 4 and eb[2] <= ea[2] + 4 and eb[3] <= ea[3] + 4):
+                        ok = False
+                        break
+                    # 纵向叠套行（不是并排两格）：内层在外层的横向中部/内部且没盖满整行高也算，但必须纵向重叠大
+                    if _rinter(ea, eb) < 0.8 * _rarea(eb):
+                        ok = False
+                        break
+                if not ok:
+                    continue
+                for a, b in zip(A["mem"], B["mem"]):
+                    mn = dict(a)
+                    mn["_merge_key"] = id(a)
+                    mn["children"] = list(b.get("children") or []) + list(a.get("children") or [])
+                    merged_of[id(a)] = mn
+                    removed.add(id(b))
+                # A 变成新栈（merged nodes 替换）；B 已消耗
+                A["mem"] = [merged_of.get(id(m), m) for m in A["mem"]]
+                for m in A["mem"]:
+                    pass
+                changed = True
+                break
+            if changed:
+                break
+    if not merged_of:
+        return nodes, set()
+    out = []
+    for n in nodes:
+        if id(n) in removed:
+            continue
+        out.append(merged_of.get(id(n), n))
+        # 被替换的栈成员 id 已失效：merged_of 以原 id 为键，需同 id 映射
+    return out, removed
+
+
 def find_flat_rows(nodes, exclude_ids=None):
     """识别「平铺散层」构成的等距列表：设计稿常把每行压成一张 550x153 位图（组 1 拷贝 9~12），
     而按钮/次数/价格等是同层散落的小图层，没有包在每行 container 里。find_groups 只认 container，
@@ -1920,6 +2006,19 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
             by_abs[id(m)] = b
     ctx.prefab_absorbed = set(by_abs)   # 已被 prefab 吸收的层不再作为 Button.label 候选
     rest = [n for n in nodes if id(n) not in by_abs]
+    rest, merged_removed = merge_contained_stacks(rest)
+    # 合并后的行节点是新对象：主循环遍历用合并后的替换（被并掉的内层容器不再单独出节点）
+    _nmap = {n.get("_merge_key"): n for n in rest if n.get("_merge_key") is not None}
+    it_nodes = []
+    for n in nodes:
+        if id(n) in by_abs:
+            it_nodes.append(n)
+        elif id(n) in merged_removed:
+            continue
+        elif id(n) in _nmap:
+            it_nodes.append(_nmap[id(n)])
+        else:
+            it_nodes.append(n)
     groups = find_groups(rest)
 
     def _grect(g):
@@ -1970,7 +2069,7 @@ def convert_children(raw_nodes, ox, oy, stats, ctx, parent=None):
                 flat_extra.add(id(m))
     used = set()
     out = []
-    for n in reversed(nodes):
+    for n in reversed(it_nodes):
         if id(n) in ctx.absorbed or id(n) in flat_extra:
             continue
         b = by_abs.get(id(n))
