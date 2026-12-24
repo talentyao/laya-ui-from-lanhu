@@ -27,13 +27,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-HOME = os.path.expanduser("~")
-MCP_JSON = os.path.join(HOME, ".workbuddy", "mcp.json")
-COOKIE_FILE = os.path.join(HOME, ".lanhu-mcp", "cookie.json")
-DEFAULT_INSTALL = os.path.join(HOME, ".lanhu-mcp", "server")
-LAYA_URL = os.environ.get("LAYA_MCP_URL") or "http://127.0.0.1:18090/ai/mcp"
-
-
 def _load_cfg():
     p = os.path.join(SKILL_DIR, "rules", "bootstrap.json")
     if os.path.exists(p):
@@ -42,6 +35,16 @@ def _load_cfg():
         except Exception:
             return {}
     return {}
+
+
+_BOOT = _load_cfg()
+HOME = os.path.expanduser("~")
+MCP_JSON = os.path.expanduser(_BOOT.get("mcp_json") or "~/.workbuddy/mcp.json")
+COOKIE_FILE = os.path.expanduser(_BOOT.get("cookie_file") or "~/.lanhu-mcp/cookie.json")
+DEFAULT_INSTALL = os.path.expanduser(_BOOT.get("install_dir") or "~/.lanhu-mcp/server")
+LAYA_URL = os.environ.get("LAYA_MCP_URL") or _BOOT.get("laya_url") or "http://127.0.0.1:18090/ai/mcp"
+MCP_NAMES = _BOOT.get("mcp_names") or {"lanhu": "lanhu", "layaair": "layaair"}
+_FALLBACK_DIRS = [os.path.expanduser(x) for x in (_BOOT.get("fallback_dirs") or [])]
 
 
 def _read_mcp_json():
@@ -84,7 +87,7 @@ def _find_install_dir(cfg_mcp):
                 return d
             if os.path.isdir(os.path.join(d, "dist")):
                 return d
-    for p in (DEFAULT_INSTALL, os.path.join(HOME, ".lanhu-mcp", "app")):
+    for p in [DEFAULT_INSTALL] + _FALLBACK_DIRS:
         if _is_lanhu_install_dir(p):
             return p
     return None
@@ -169,10 +172,10 @@ def install_lanhu(args):
     nm = os.path.join(target, "node_modules")
     if not os.path.isdir(os.path.join(nm, "typescript")):
         # --legacy-peer-deps: npm 10 的 arborist 解析 devDeps(vitest) 的 peer 时会崩 (Cannot read properties of null (reading 'edgesOut'))
-        if not _run("npm install --legacy-peer-deps --no-audit --no-fund", target, 900):
+        if not _run(_BOOT.get("npm_install_cmd") or "npm install --legacy-peer-deps --no-audit --no-fund", target, 900):
             print("[lanhu-mcp] npm install 失败（检查网络/npm 源），可手动在 %s 执行" % target)
             return None
-    if not _run("npm run build", target, 300):
+    if not _run(_BOOT.get("npm_build_cmd") or "npm run build", target, 300):
         print("[lanhu-mcp] npm run build 失败")
         return None
     if not _is_lanhu_install_dir(target):
@@ -188,10 +191,10 @@ def register_mcp(install_dir, url=None):
     servers = d["mcpServers"]
     changed = False
     if install_dir and not any("lanhu" in k.lower() for k in servers):
-        servers["lanhu"] = {"command": "node", "args": [os.path.join(install_dir, "dist", "index.js")]}
+        servers[MCP_NAMES.get("lanhu") or "lanhu"] = {"command": "node", "args": [os.path.join(install_dir, "dist", "index.js")]}
         changed = True
     if url and not any(v.get("url") == url or ("laya" in k.lower()) for k, v in servers.items()):
-        servers["layaair"] = {"url": url}
+        servers[MCP_NAMES.get("layaair") or "layaair"] = {"url": url}
         changed = True
     backup = None
     if changed:
@@ -241,14 +244,16 @@ def main():
     st = {"python": {}, "lanhu_mcp": {}, "lanhu_login": {}, "layaair_mcp": {}, "config": {}, "actions": []}
 
     # 1 python deps
-    for m in ("requests", "PIL", "numpy"):
+    deps = _BOOT.get("python_deps") or ["requests", "PIL", "numpy"]
+    req = _BOOT.get("required_deps") or ["requests", "PIL"]
+    for m in deps:
         try:
             mod = __import__(m)
             st["python"][m] = getattr(mod, "__version__", "ok")
         except Exception:
             st["python"][m] = None
-    if not st["python"]["requests"] or not st["python"]["PIL"]:
-        st["actions"].append("pip install requests pillow numpy")
+    if any(not st["python"].get(m) for m in req):
+        st["actions"].append("pip install " + " ".join("pillow" if m == "PIL" else m for m in deps))
 
     # 2 lanhu-mcp
     inst = _find_install_dir(cfg_mcp)

@@ -21,11 +21,12 @@ from collections import Counter, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.stdout.reconfigure(encoding="utf-8")
+import ts_config as C  # noqa: E402
 
-CACHE_DIR = os.path.join(os.path.expanduser("~"), ".laya-ui-from-lanhu", "cache")
-REDDOT_PATH_RE = re.compile(r"Reddot(\.ts)?$", re.I)
-BUTTON_PATH_RE = re.compile(r"(^|/)Button(\.ts)?$", re.I)
-SKIP_DIRS = {"skilltest"}  # 本技能自测输出目录不计入统计
+CACHE_DIR = os.path.expanduser(C.ASSET_RULES["facts_cache_dir"])
+REDDOT_PATH_RE = C.rx(C.SCRIPT_RULES["scan_patterns"]["reddot"], re.I)
+BUTTON_PATH_RE = C.rx(C.SCRIPT_RULES["scan_patterns"]["button"], re.I)
+SKIP_DIRS = set(C.ASSET_RULES["facts_skip_dirs"])  # 本技能自测输出目录不计入统计
 
 
 def _all_lh(assets):
@@ -40,7 +41,7 @@ def _uuid_index(assets):
     """uuid -> 资产相对路径（读 .meta，含 atlas 贴图，用于解析 res:// 皮肤）。"""
     idx = {}
     for root, dirs, files in os.walk(assets):
-        dirs[:] = [d for d in dirs if d not in ("res", "skilltest", "node_modules")]
+        dirs[:] = [d for d in dirs if d not in C.ASSET_RULES["meta_scan_skip_dirs"]]
         for f in files:
             if not f.endswith(".meta"):
                 continue
@@ -189,7 +190,7 @@ def scan(project):
 
 
 def _load_cache(project):
-    key = re.sub(r"[^A-Za-z0-9]+", "_", os.path.abspath(project))[-80:] + ".json"
+    key = re.sub(r"[^A-Za-z0-9]+", "_", os.path.abspath(project))[-int(C.ASSET_RULES["facts_cache_key_len"]):] + ".json"
     return os.path.join(CACHE_DIR, key)
 
 

@@ -1,4 +1,26 @@
 {
-  "lanhu_repo": "",
-  "_说明": "lanhu_repo: 你们内网托管的 lanhu-mcp fork 地址（git URL 或本地目录）。留空则使用技能自带的 vendor/lanhu-mcp 源码。lanhu_src: 备选本地源码目录。"
+ "lanhu_repo": "",
+ "_说明": "lanhu_repo: 内网托管的 lanhu-mcp fork 地址（git URL 或本地目录），留空用技能自带 vendor/lanhu-mcp；lanhu_src: 备选本地源码目录；laya_url/mcp_json/cookie_file/install_dir/fallback_dirs: 环境路径；python_deps/required_deps: 体检依赖（required 缺了才阻塞）；npm_install_cmd/npm_build_cmd/goalmcp_names: mcp.json 里登记的 server 键名。",
+ "laya_url": "http://127.0.0.1:18090/ai/mcp",
+ "mcp_json": "~/.workbuddy/mcp.json",
+ "cookie_file": "~/.lanhu-mcp/cookie.json",
+ "install_dir": "~/.lanhu-mcp/server",
+ "fallback_dirs": [
+  "~/.lanhu-mcp/app"
+ ],
+ "python_deps": [
+  "requests",
+  "PIL",
+  "numpy"
+ ],
+ "required_deps": [
+  "requests",
+  "PIL"
+ ],
+ "npm_install_cmd": "npm install --legacy-peer-deps --no-audit --no-fund",
+ "npm_build_cmd": "npm run build",
+ "mcp_names": {
+  "lanhu": "lanhu",
+  "layaair": "layaair"
+ }
 }

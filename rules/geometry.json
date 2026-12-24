@@ -1,0 +1,160 @@
+{
+ "_doc": "确定性几何/阈值参数（画板尺寸与容差、包围盒、同槽位/变体兼容、搜索图尺寸拟合、自动分组、规格网格提升、List 识别、预制体绑定等）。算法内部 ≤2px 的对齐/取整 eps 留在代码；所有可调阈值都在这里，脚本不再写死。",
+ "canvas": {
+  "w": 720,
+  "h": 1280
+ },
+ "canvas_match": {
+  "w": [
+   700,
+   770
+  ],
+  "h": [
+   1240,
+   1320
+  ]
+ },
+ "extent": {
+  "pad_px": 24,
+  "pad_frac": 0.15,
+  "edge_tol": 2,
+  "area_ratio": 2.5
+ },
+ "same_slot": {
+  "center_tol": 12,
+  "min_cover": 0.55,
+  "max_cover": 0.45
+ },
+ "compat": {
+  "text_size_tol": 2,
+  "image_min_tol": 6,
+  "image_frac": 0.12
+ },
+ "multistate": {
+  "rx_tol": 0.2,
+  "min_states": 2,
+  "max_states": 4,
+  "ry_tol": 0.15
+ },
+ "size_mismatch_ratio": 0.1,
+ "bbox_fit": {
+  "ratio_diff": 0.1,
+  "content_tol": 0.2
+ },
+ "search_fit": {
+  "ratio_tol": 0.2,
+  "scale_min": 1.4,
+  "scale_max": 4.5,
+  "scale_ratio_tol": 0.15,
+  "btn_ratio_tol": 0.2,
+  "btn_states_min": 2,
+  "btn_states_max": 4,
+  "btn_ry_tol": 0.15
+ },
+ "button_selected": {
+  "alpha_min": 0.05,
+  "best_ratio": 0.9,
+  "min_delta": 3.0
+ },
+ "button_label": {
+  "center_tol": 12
+ },
+ "alias_tol": 3,
+ "detect_tol": 3,
+ "natural_size_tol": 1,
+ "layout": {
+  "surface_absorb_cover": 0.7,
+  "collapse_tol": 3,
+  "dissolve_inter_frac": 0.02,
+  "dissolve_area_ratio": 1.6,
+  "merge_overlap_frac": 0.6,
+  "merge_area_ratio": 0.5,
+  "band_gap": 12,
+  "band_prefab_area_frac": 0.05,
+  "band_types": [
+   "Label",
+   "Image",
+   "Button",
+   "Prefab"
+  ],
+  "gridlist_min_pitch_frac": 0.8,
+  "gridlist_pitch_tol_px": 2.0,
+  "gridlist_pitch_tol_frac": 0.02,
+  "tidy_row_quantum": 8.0
+ },
+ "grid": {
+  "min_cell": 48,
+  "wrap_children_min": 2,
+  "wrap_children_max": 3,
+  "wrap_inner_area_frac": 0.5,
+  "wrap_edge_tol": 1,
+  "min_cells": 3,
+  "family_tol_px": 8,
+  "family_tol_frac": 0.12,
+  "template_size_tol": 1,
+  "row_tol_px": 6,
+  "row_tol_frac": 0.1,
+  "pitch_tol_px": 4,
+  "pitch_tol_frac": 0.06,
+  "col_tol_px": 8,
+  "col_tol_frac": 0.05,
+  "row_gap_min_frac": 0.8,
+  "row_gap_tol_px": 4,
+  "row_gap_tol_frac": 0.1,
+  "row_pitch_tol_px": 4,
+  "row_pitch_tol_frac": 0.06,
+  "overlay_skip_px": 16,
+  "overlay_max_frac": 0.3
+ },
+ "lists": {
+  "group_child_tol_px": 3,
+  "group_child_tol_frac": 0.25,
+  "group_size_tol_px": 6,
+  "group_size_tol_frac": 0.1,
+  "group_row_tol": 8,
+  "group_col_align_tol": 10,
+  "group_height_tol_px": 8,
+  "group_height_tol_frac": 0.08,
+  "group_pitch_tol_px": 3,
+  "group_pitch_tol_frac": 0.08,
+  "prefab_max_depth": 8,
+  "pv_slug_max": 20,
+  "main_image_min_width_frac": 0.9,
+  "vstack_gap_min": -2,
+  "vstack_gap_max": 24,
+  "vstack_gap_tol": 4,
+  "stack_min_pitch_gap": 1,
+  "stack_max_gap_px": 24,
+  "stack_max_gap_frac": 0.35,
+  "stack_pitch_tol": 4,
+  "stack_pitch_match_tol": 2,
+  "stack_contain_pad": 4,
+  "stack_min_inter_frac": 0.8,
+  "rows_inside_pad": 2,
+  "rows_inside_max_area_frac": 0.25,
+  "flat_min_w": 200,
+  "flat_min_h": 80,
+  "flat_col_align_tol": 10,
+  "flat_min_gap": 2,
+  "flat_pitch_tol_px": 3,
+  "flat_pitch_tol_frac": 0.08,
+  "flat_comp_xpad": 10,
+  "flat_comp_ypad": 6,
+  "row_variant_align_tol": 10
+ },
+ "build": {
+  "fill_text_button_box_pad": 12,
+  "fill_text_button_dist": 28,
+  "fill_text_label_dist": 75,
+  "detect_tol": 3,
+  "list_item_tol": 3,
+  "list_overlap_px": 16,
+  "list_overlap_area_frac": 0.9,
+  "icon_item_fit_tol": 3
+ },
+ "regroup": {
+  "size_tol_px": 6,
+  "row_quantum": 8.0,
+  "row_center_frac": 0.5
+ }
+}

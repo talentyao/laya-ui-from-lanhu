@@ -1,0 +1,157 @@
+{
+ "_doc": "命名规则：切图名清理、ASCII 标识符化/兜底、占位(junk)名识别、保留名、画板/节点命名格式、状态描述词、文本节点默认命名与 item 模板复用命名。ts_names/ts_geom/ts_build/ts_assets 按这里执行，脚本不再写死正则/兜底名。",
+ "button_prefix": "btn_",
+ "clean_name": [
+  [
+   "\\s+拷贝(\\s+\\d+)?$",
+   ""
+  ],
+  [
+   "\\s*\\*\\d+[%％]$",
+   ""
+  ],
+  [
+   "\\s*[（(]\\s*(?:缩放|透明度|改色|选中|置灰|高亮|透明)[^（）()]*[）)]$",
+   ""
+  ]
+ ],
+ "clean_name_tail": [
+  [
+   "\\s+\\$",
+   "$"
+  ],
+  [
+   "\\s+",
+   "_"
+  ]
+ ],
+ "norm_base": "_?\\d+$",
+ "dedup": {
+  "pattern": "%s_%d",
+  "start": 2
+ },
+ "patterns": {
+  "ascii_ident": "^[A-Za-z_][A-Za-z0-9_]*$",
+  "non_ident": "[^A-Za-z0-9_]+",
+  "collapse_underscore": "_+",
+  "repeat_underscore": "_+",
+  "num_tail": "^(.*?)(\\d+)$",
+  "text_space": "\\s+"
+ },
+ "fallback_names": {
+  "Label": "txt",
+  "Button": "btn",
+  "Image": "img",
+  "Box": "box",
+  "Panel": "panel",
+  "List": "list",
+  "ListRender": "list",
+  "Prefab": "node"
+ },
+ "fallback_default": "node",
+ "digit_prefix_sep": "_",
+ "junk_patterns": [
+  "^(?:btn|txt|img|box|panel|list|node|label|item|cell|group|container|layer|image)(?:_\\d+)*$",
+  "^(?:txt|img|btn|box|grp|node|group|item|panel|container|cell|label|list)_\\d+(?:_\\d+)*$",
+  "^(?=[0-9a-f]*\\d)[0-9a-f]{6,10}$",
+  "^(?:box|grp|img|btn|txt|node)_(?=[0-9a-f]*\\d)[0-9a-f]{4,8}(?:_\\d+)*$",
+  "^\\d+$",
+  "^i\\d{2,}$"
+ ],
+ "reserved_names": [
+  "itemRender",
+  "Root"
+ ],
+ "template_name": "itemRender",
+ "view_names": {
+  "fallback_fmt": "View%02d",
+  "prefix_fmt": "%s_%d",
+  "dedup_fmt": "%s_%d",
+  "dedup_start": 2
+ },
+ "group_stem_prefixes": [
+  "img_",
+  "bg_",
+  "icon_",
+  "pic_"
+ ],
+ "status_desc": {
+  "strip": [
+   "\\s*[（(]\\s*(?:缩放|透明度|改色|选中|置灰|高亮|透明)[^（）()]*[）)]\\s*$"
+  ],
+  "split": "[_]?(?:缩放|透明度|改色|选中|置灰|高亮|透明)"
+ },
+ "fuzzy": {
+  "suffix_skip": "）"
+ },
+ "effect_re": "(色相|饱和度|色阶|曲线|亮度|对比度|Levels|Curves|Hue)",
+ "vbase": {
+  "underscore_clean": "[_\\s]+",
+  "scale_re": "缩放\\d+%?$",
+  "percent_re": "\\d+%$"
+ },
+ "text_node": {
+  "prefix": "txt_",
+  "max_name": 24,
+  "default_size": 24,
+  "default_color": "#ffffff",
+  "wrap_height_ratio": 1.75
+ },
+ "item_reuse": {
+  "view_suffix": "View",
+  "item_suffix": "Item",
+  "item_nth_fmt": "Item%d",
+  "dup_suffix": "_",
+  "signature_prop_keys": [
+   "x",
+   "y",
+   "width",
+   "height",
+   "anchorX",
+   "anchorY",
+   "centerX",
+   "centerY",
+   "skin",
+   "text",
+   "fontSize",
+   "color",
+   "stateNum",
+   "selected",
+   "visible",
+   "align",
+   "valign",
+   "fitContent",
+   "wordWrap",
+   "sizeGrid",
+   "bold",
+   "leading",
+   "scaleX",
+   "scaleY",
+   "repeatX",
+   "repeatY",
+   "spaceX",
+   "spaceY",
+   "scrollType"
+  ]
+ },
+ "placeholder_texts": {
+  "prefab_label": [
+   "",
+   "Label",
+   "label",
+   "Title",
+   "title"
+  ],
+  "prefab_button": [
+   "",
+   "Title",
+   "label"
+  ],
+  "render_label": [
+   "Label",
+   "label",
+   "Title",
+   "title"
+  ]
+ }
+}

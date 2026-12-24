@@ -1,0 +1,59 @@
+{
+ "_doc": "缺失图层分类规则：图层名/纯色块识别正则、缺失类别文案与排序、判定阈值（整屏拼合位图/大图层尺寸下限、尺寸容差）。classify_missing 与 missing.md 都按这里出结果，改分类口径只改这里。",
+ "patterns": {
+  "cjk": "[\\u4e00-\\u9fff]",
+  "default_name": "^(图层|未标题|纯色|形状|椭圆|矩形|路径|编组|组|Rectangle|Ellipse|Layer)",
+  "solid": "^纯色[：:]\\s*#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+  "display_underscore": "^(图层|未标题|纯色：|组)_+"
+ },
+ "display_sep": " ",
+ "categories": {
+  "empty_container": "空容器",
+  "empty_layer": "空图层",
+  "missing": "缺素材/位图",
+  "suspected": "疑似漏切图",
+  "screen_bitmap": "整屏拼合位图",
+  "composite_bitmap": "拼合截图位图",
+  "prefab_placeholder": "预制体占位",
+  "dynamic_prefab": "动态/预制体",
+  "dynamic_nonstandard": "动态/非规范",
+  "actionable": [
+   "缺素材/位图",
+   "疑似漏切图",
+   "整屏拼合位图",
+   "拼合截图位图"
+  ],
+  "confirm_only": [
+   "整屏拼合位图",
+   "拼合截图位图"
+  ],
+  "order": {
+   "缺素材/位图": 0,
+   "疑似漏切图": 1,
+   "整屏拼合位图": 2,
+   "拼合截图位图": 3,
+   "预制体占位": 4,
+   "动态/预制体": 5,
+   "动态/非规范": 6,
+   "空图层": 7,
+   "空容器": 8
+  }
+ },
+ "thresholds": {
+  "screen_min_w": 700,
+  "screen_min_h": 1200,
+  "tile_min_w": 100,
+  "tile_min_h": 100,
+  "size_tol": 3
+ },
+ "notes": {
+  "bitmap": "- **缺素材/位图**: 设计稿里整张的位图（PS 位图层 `pixel:true`，或 >=100x100 的中文/默认名大图），需要美术出图或从设计稿切片",
+  "suspected": "- **疑似漏切图**: 名字符合工程规范前缀（img_/btn_/bg_/...）但 atlas 没有，优先找现有相近切图或补切",
+  "screen_bitmap": "- **整屏拼合位图 / 拼合截图位图**: 设计稿把整屏（{canvas_w}x{canvas_h}）或整块界面直接导出成一张位图，文字/头像等运行时内容都烤进图里，不是能复用的切图；实现应按组件拼装，但新版底图/资源有没有单独切出需向美术确认",
+  "prefab_placeholder": "- **预制体占位**: 位于工程公共预制体内（如 `顶部` = `pages/home/HomeHeadResourceView.lh`）或是预制体截图占位（如 `组 29` = `pages/common/IconItem.lh`），现有实现用预制体生成，不算缺切图",
+  "dynamic_prefab": "- **动态/预制体**: 道具/头像 id（`i340051`、`head_i1000_1`）等运行时取图，或动态内容，不生成",
+  "dynamic_nonstandard": "- **动态/非规范 / 空图层 / 空容器**: 矢量形状、0x0 空层、空容器等，忽略",
+  "found_col": "- **素材库**列: ✅ = 已从{src_note} 找到（`--copy-found` 时已自动拷入工程 `assets/{found_dir}` 并生成 Image）；❌ = 工程 atlas 和素材目录都没有",
+  "tail": "- 缺图清单只提醒上面 **缺素材/位图**、**疑似漏切图** 与 **整屏/拼合截图位图**（且两边都没有的）；其余占位/动态层列在下方「不算缺图」里备查"
+ }
+}

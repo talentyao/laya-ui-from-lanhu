@@ -1,8 +1,52 @@
 {
- "_doc": "确定性素材/几何参数（项目专属目录顺序、前缀约定、阈值都在这里改，不动脚本；语义命名、结构判断由模型用 regroup_plan.json / decisions.md 做）",
- "atlas_order": ["common", "btnTab", "avatar", "item_frame", "corps", "conquest", "mojin"],
+ "_doc": "确定性素材/几何参数（项目专属目录顺序、前缀约定、阈值、扫描路径与默认值都在这里改，不动脚本；语义命名、结构判断由模型用 regroup_plan.json / decisions.md 做）",
+ "atlas_order": [
+  "common",
+  "btnTab",
+  "avatar",
+  "item_frame",
+  "corps",
+  "conquest",
+  "mojin"
+ ],
  "missing_prefix": "^(img_|btn_|bg_|icon_|title_|progress_|mg_|pic_|tab_|bar_|mask_|frame_|box_|txt_|lab_)",
- "asset_search_pref": ["切片库", "通用", "按钮", "图标", "页签", "进度条", "艺术字", "效果图"],
- "icon_exclude_prefix": ["img_wj_", "img_com_", "btn_"],
- "surface_max_frac": 0.15
+ "asset_search_pref": [
+  "切片库",
+  "通用",
+  "按钮",
+  "图标",
+  "页签",
+  "进度条",
+  "艺术字",
+  "效果图"
+ ],
+ "icon_exclude_prefix": [
+  "img_wj_",
+  "img_com_",
+  "btn_"
+ ],
+ "surface_max_frac": 0.15,
+ "atlas_rank_fallback": 99,
+ "search_rank_fallback": 99,
+ "search_exts": [
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp"
+ ],
+ "default_raw": "lanhu_raw",
+ "default_found_dir": "atlas/_found",
+ "cover_pv_dir": "_pv",
+ "cover_pv_prefix": "_pv_",
+ "facts_skip_dirs": [
+  "skilltest"
+ ],
+ "meta_scan_skip_dirs": [
+  "res",
+  "skilltest",
+  "node_modules"
+ ],
+ "facts_cache_dir": "~/.laya-ui-from-lanhu/cache",
+ "facts_cache_key_len": 80,
+ "default_work_dir": "lanhu_out"
 }

@@ -18,12 +18,8 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 from common import default_project as _default_project
 
 import ts_config as C
-from ts_config import (HERE, SKILL_DIR, DEFAULT_PROJECT, ITEM_LIST_COMP, BUTTON_SCRIPT,
-                       REDDOT_SCRIPT, load_asset_rules, load_alias, load_prefab_rules,
-                       load_rules, _name_eq, alias_lookup, classify_missing, norm_display_name,
-                       ASSET_RULES, ATLAS_ORDER, SURFACE_MAX_FRAC, BG_RULES, MISSING_PREFIX,
-                       CJK_RE, DEFAULT_NAME_RE, SOLID_RE, ACTIONABLE, CONFIRM_ONLY, MISSING_ORDER,
-                       ALIAS_CFG, PREFAB_CFG, AUTO_GROUP, AUTO_NODE_IDS)
+from ts_config import (HERE, SKILL_DIR, DEFAULT_PROJECT, load_rules, load_asset_rules, load_alias,
+                       load_prefab_rules, _name_eq, alias_lookup, classify_missing, norm_display_name)
 from ts_names import (num, clean_name, norm_base, dedup, ascii_ident, sanitize_names,
                       _junk_name, _tidy_kids, _junk_notes, polish_tree,
                       parse_names, resolve_view_names, ascii_ok_name)
@@ -45,7 +41,7 @@ from ts_build import (make_vlist, make_flat_list, fill_text_overrides, find_prog
 
 def parse_args():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--raw", default="lanhu_raw", help="raw-tree.json 或其所在目录")
+    ap.add_argument("--raw", default=None, help="raw-tree.json 或其所在目录（默认 rules/asset_rules.json 的 default_raw）")
     ap.add_argument("--out", default=None, help="specs.json 输出路径（默认与 raw-tree 同目录）")
     ap.add_argument("--name", default=None, help="单画板时的 View 名（不含 .lh），如 MailDetailView")
     ap.add_argument("--names", default=None, help='多画板映射: "画板名=ViewName,画板2=Name2"')
@@ -73,20 +69,16 @@ def parse_args():
 
 
 def setup_config(args):
-    """把 --rules 里的确定性参数写回唯一配置源 ts_config。"""
+    """把 --rules 里的全部确定性参数写回唯一配置源 ts_config。"""
     C.AUTO_GROUP = not args.no_group
-    C.ALIAS_CFG = load_alias(args.rules)
-    C.PREFAB_CFG = load_prefab_rules(args.rules)
-    C.ASSET_RULES = load_asset_rules(args.rules)   # --rules 覆盖全部确定性参数（目录顺序/前缀/阈值）
-    C.ATLAS_ORDER = C.ASSET_RULES["atlas_order"]
-    C.MISSING_PREFIX = re.compile(C.ASSET_RULES["missing_prefix"])
-    C.SURFACE_MAX_FRAC = float(C.ASSET_RULES["surface_max_frac"])
+    C.apply_rules(args.rules)   # 内置 rules/ 打底 + --rules 顶层键覆盖（素材/命名/几何/样式/脚本/分类/渲染）
     SearchIndex.PREF = tuple(C.ASSET_RULES["asset_search_pref"])
 
 
 def build_context(args):
     """加载 raw-tree / atlas / 规则 / 素材搜索索引，组装 Ctx。"""
-    raw_path = os.path.join(args.raw, "raw-tree.json") if os.path.isdir(args.raw) else args.raw
+    raw_arg = args.raw or C.ASSET_RULES["default_raw"]
+    raw_path = os.path.join(raw_arg, "raw-tree.json") if os.path.isdir(raw_arg) else raw_arg
     raw_dir = os.path.dirname(os.path.abspath(raw_path))
     out_path = args.out or os.path.join(raw_dir, "specs.json")
     raw = json.load(open(raw_path, encoding="utf-8"))
@@ -148,10 +140,10 @@ def build_unit(a, vn, i, node_list, args, ctx):
     C.AUTO_NODE_IDS.clear()   # 每个画板独立：避免上个画板已释放节点的 id() 被复用造成误判
     stats = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "skip": [], "lists": [], "fuzzy": [], "found": [], "alias": [], "colors": [], "prefab": [], "decisions": [], "grid": 0, "wrap": 0, "groups": []}
     ctx.origin = (a.get("left", 0), a.get("top", 0))
-    ctx.board = (a.get("width") or 720, a.get("height") or 1280)
+    ctx.board = (a.get("width") or C.CANVAS_W, a.get("height") or C.CANVAS_H)
     # 画板外残留：设计稿里常有其它屏/弹窗的编组被塞进本画板的图层树（raw 坐标落在画板矩形之外，渲染不到），
     # 丢弃它们（整组 bbox 与画板 [0,0,w,h] 无交集）；若多数节点都在画板外则判定坐标方言不同、不做过滤。
-    aw0, ah0 = a.get("width") or 720, a.get("height") or 1280
+    aw0, ah0 = a.get("width") or C.CANVAS_W, a.get("height") or C.CANVAS_H
     off = []
     for n in nodes:
         ex = extent(n)
@@ -169,12 +161,14 @@ def build_unit(a, vn, i, node_list, args, ctx):
     if not args.no_tidy:
         kids = polish_tree(kids, stats)
     stats["list"] = len(stats["lists"]) - stats.get("_merged", 0)
-    aw, ah = a.get("width") or 720, a.get("height") or 1280
-    rw = 720 if 700 <= aw <= 770 else num(aw)
-    rh = 1280 if 1240 <= ah <= 1320 else num(ah)
+    aw, ah = a.get("width") or C.CANVAS_W, a.get("height") or C.CANVAS_H
+    cm = C.GEOM["canvas_match"]
+    rw = C.CANVAS_W if cm["w"][0] <= aw <= cm["w"][1] else num(aw)
+    rh = C.CANVAS_H if cm["h"][0] <= ah <= cm["h"][1] else num(ah)
     root_props = {"name": "Root", "x": 0, "y": 0, "width": rw, "height": rh, "mouseThrough": True}
-    if rw != 720:
-        print("  ! 画板尺寸 %sx%s 非标准 720x1280，根节点按画板实际尺寸建（%sx%s）" % (aw, ah, rw, rh))
+    if rw != C.CANVAS_W:
+        print("  ! 画板尺寸 %sx%s 非标准 %sx%s，根节点按画板实际尺寸建（%sx%s）" % (
+            aw, ah, num(C.CANVAS_W), num(C.CANVAS_H), rw, rh))
     if args.bg_color:
         root_props["bgColor"] = args.bg_color
     unit = {"index": i + 1, "group": a["name"], "cn": a["name"], "file": vn + args.suffix + ".lh",
@@ -268,21 +262,24 @@ def write_missing_md(out_path, mdp, missing, search, ctx):
     def key_of(s):
         return (s["name"], s.get("w", 0), s.get("h", 0), s.get("type", ""), bool(s.get("pixel")))
 
+    nt = C.CLASSIFY.get("notes") or {}
+    cw, ch = num(C.CANVAS_W), num(C.CANVAS_H)
     lines = ["# atlas 里找不到的图层", "",
-             "- **缺素材/位图**: 设计稿里整张的位图（PS 位图层 `pixel:true`，或 >=100x100 的中文/默认名大图），需要美术出图或从设计稿切片",
-             "- **疑似漏切图**: 名字符合工程规范前缀（img_/btn_/bg_/...）但 atlas 没有，优先找现有相近切图或补切",
-             "- **整屏拼合位图 / 拼合截图位图**: 设计稿把整屏（720x1280）或整块界面直接导出成一张位图，文字/头像等运行时内容都烤进图里，不是能复用的切图；实现应按组件拼装，但新版底图/资源有没有单独切出需向美术确认",
-             "- **预制体占位**: 位于工程公共预制体内（如 `顶部` = `pages/home/HomeHeadResourceView.lh`）或是预制体截图占位（如 `组 29` = `pages/common/IconItem.lh`），现有实现用预制体生成，不算缺切图",
-             "- **动态/预制体**: 道具/头像 id（`i340051`、`head_i1000_1`）等运行时取图，或动态内容，不生成",
-             "- **动态/非规范 / 空图层 / 空容器**: 矢量形状、0x0 空层、空容器等，忽略",
-             "- **素材库**列: ✅ = 已从%s 找到（`--copy-found` 时已自动拷入工程 `assets/%s` 并生成 Image）；❌ = 工程 atlas 和素材目录都没有" % (src_note, ctx.found_dir),
-             "- 缺图清单只提醒上面 **缺素材/位图**、**疑似漏切图** 与 **整屏/拼合截图位图**（且两边都没有的）；其余占位/动态层列在下方「不算缺图」里备查", ""]
+             nt.get("bitmap", ""),
+             nt.get("suspected", ""),
+             (nt.get("screen_bitmap") or "").format(canvas_w=cw, canvas_h=ch),
+             nt.get("prefab_placeholder", ""),
+             nt.get("dynamic_prefab", ""),
+             nt.get("dynamic_nonstandard", ""),
+             (nt.get("found_col") or "").format(src_note=src_note, found_dir=ctx.found_dir),
+             nt.get("tail", ""), ""]
+    lines = [x for x in lines if x is not None]
     # 两边都找不到 & 属于需处理类别的：给用户醒目提醒
-    both_missing = [s for s in missing if not s.get("found") and not s.get("covered") and classify_missing(s) in ACTIONABLE]
-    ph_item = [s for s in missing if classify_missing(s) not in ACTIONABLE]
+    both_missing = [s for s in missing if not s.get("found") and not s.get("covered") and classify_missing(s) in C.ACTIONABLE]
+    ph_item = [s for s in missing if classify_missing(s) not in C.ACTIONABLE]
     if both_missing:
-        cut_names = sorted({norm_display_name(s["name"]) for s in both_missing if classify_missing(s) not in CONFIRM_ONLY})
-        cmb = [s for s in both_missing if classify_missing(s) in CONFIRM_ONLY]
+        cut_names = sorted({norm_display_name(s["name"]) for s in both_missing if classify_missing(s) not in C.CONFIRM_ONLY})
+        cmb = [s for s in both_missing if classify_missing(s) in C.CONFIRM_ONLY]
         cmb_names = sorted({norm_display_name(s["name"]) for s in cmb})
         lines += ["## ⚠️ 工程 atlas 和素材搜索目录都没有：需向美术要图/确认（%d 层 / %d 个名字）" % (len(both_missing), len(set(cut_names) | set(cmb_names))), ""]
         if search is None:
@@ -302,7 +299,7 @@ def write_missing_md(out_path, mdp, missing, search, ctx):
                 seen_r.add(k)
                 agg_rej.append(k)
         lines += ["## ℹ️ 素材目录有同名图但尺寸/比例对不上，已拒绝（疑似误配，%d 层 / %d 种）" % (len(rej_all), len(agg_rej)), "",
-                  "> 素材搜索按图层名找图，同名但尺寸差太多的（如 720×1279 背景层配到 4568×2591 的拼图）视为误配，不导入、不生成 Image；清单里仍按缺图算。", ""]
+                  "> 素材搜索按图层名找图，同名但尺寸/比例差太多的（如整屏底图配到超大拼图）视为误配，不导入、不生成 Image；清单里仍按缺图算。", ""]
         for nm, w_, h_, rj in agg_rej[:20]:
             lines += ["- `%s` (%sx%s)：%s" % (nm, w_, h_, "；".join(rj))]
         lines += [""]
@@ -318,7 +315,7 @@ def write_missing_md(out_path, mdp, missing, search, ctx):
     if ph_item:
         c2 = Counter(classify_missing(s) for s in ph_item)
         lines += ["## 不算缺图：预制体占位 / 动态数据 / 形状占位（%d 层，已排除在提醒外）" % len(ph_item), ""]
-        for k in sorted(c2, key=lambda z: MISSING_ORDER.get(z, 9)):
+        for k in sorted(c2, key=lambda z: C.MISSING_ORDER.get(z, 9)):
             exs = []
             for s in ph_item:
                 if classify_missing(s) == k and norm_display_name(s["name"]) not in exs:
@@ -326,7 +323,7 @@ def write_missing_md(out_path, mdp, missing, search, ctx):
             lines += ["- **%s**（%d 层）: %s" % (k, c2[k], "、".join("`%s`" % e for e in exs[:12]) + (" …" if len(exs) > 12 else ""))]
         lines += [""]
     lines += ["## 明细", "", "| 图层名 | 尺寸 | 类型 | 次数 | 画板 | 父级 | 判定 | 素材库 |", "|---|---|---|---|---|---|---|---|"]
-    for key in sorted(agg, key=lambda x: (MISSING_ORDER.get(classify_missing(ex[x]), 9), -agg[x], str(x[0]))):
+    for key in sorted(agg, key=lambda x: (C.MISSING_ORDER.get(classify_missing(ex[x]), 9), -agg[x], str(x[0]))):
         nm, w, h, t, px = key
         it = ex[key]
         kind = classify_missing(it)
@@ -353,7 +350,7 @@ def print_missing_report(both_missing, missing, search, ctx, agg, out_path, mp, 
             len(names), " 和素材目录 %s" % os.path.basename(search.dirs[0]) if search is not None else ""))
         for i in range(0, len(names), 6):
             print("   " + "  ".join(names[i:i + 6]))
-        conf = [n for n in names if any(n == norm_display_name(s["name"]) and classify_missing(s) in CONFIRM_ONLY for s in both_missing)]
+        conf = [n for n in names if any(n == norm_display_name(s["name"]) and classify_missing(s) in C.CONFIRM_ONLY for s in both_missing)]
         if conf:
             print("   （其中 %d 个是设计稿导出的整屏/拼合截图位图，不是切图，向美术确认底图即可：%s）" % (len(conf), "、".join(conf)))
 
@@ -366,7 +363,7 @@ def print_missing_report(both_missing, missing, search, ctx, agg, out_path, mp, 
             len(rej_all2), "、".join("%s(%sx%s)" % (norm_display_name(s["name"]), s.get("w", 0), s.get("h", 0)) for s in rej_all2[:6])))
     cats = Counter(classify_missing(s) for s in missing)
     print("specs:", out_path)
-    extra = "  " + " ".join("%s=%d" % (k, cats[k]) for k in sorted(cats, key=lambda z: (MISSING_ORDER.get(z, 9), -cats[z]))) if missing else ""
+    extra = "  " + " ".join("%s=%d" % (k, cats[k]) for k in sorted(cats, key=lambda z: (C.MISSING_ORDER.get(z, 9), -cats[z]))) if missing else ""
     print("missing:", mp, "(%d 层 / %d 种)%s" % (len(missing), len(agg), extra))
 
 

@@ -5,7 +5,7 @@ import os
 import re
 
 import ts_config as C
-from ts_config import ITEM_LIST_COMP, SOLID_RE, _name_eq, alias_lookup
+from ts_config import _name_eq, alias_lookup
 from ts_assets import SearchIndex
 from ts_geom import (extent, _degenerate, _off_canvas, _rarea, _rinter, _fact_script,
                      _button_comps, detect_button_selected, find_button_label,
@@ -32,7 +32,7 @@ def make_vlist(g, ox, oy, used, stats, ctx, parent=None):
     props = {"name": dedup(used, "rowList"), "x": num(tx - ox), "y": num(ty - oy),
              "width": num(tw), "height": num(totalH),
              "repeatX": 1, "repeatY": len(mem), "spaceX": 0, "spaceY": num(g["gap"]),
-             "scrollType": 2, "_comp": ITEM_LIST_COMP}
+             "scrollType": 2, "_comp": C.ITEM_LIST_COMP}
     hs = [num(extent(m)[3] - extent(m)[1]) for m in mem]
     stats["lists"].append("%s %s r1x%d %dx%d 变高[%s]" % (props["name"], g["base"], len(mem), num(tw), num(totalH), ",".join(str(h) for h in hs)))
     return {"type": "List", "props": props, "children": [item]}
@@ -79,7 +79,7 @@ def make_flat_list(f, ox, oy, used, stats, ctx, parent=None):
     props = {"name": dedup(used, "rowList"), "x": num(x - ox), "y": num(y - oy),
              "width": num(w), "height": num(totalH),
              "repeatX": 1, "repeatY": len(rows), "spaceX": 0, "spaceY": num(pitch - h),
-             "scrollType": 2, "_comp": ITEM_LIST_COMP}
+             "scrollType": 2, "_comp": C.ITEM_LIST_COMP}
     stats["lists"].append("%s %s r1x%d %dx%d" % (props["name"], f["base"] or "(num)", len(rows), num(w), num(totalH)))
     return {"type": "List", "props": props, "children": [item]}
 
@@ -90,25 +90,29 @@ def fill_text_overrides(ctx, rel, texts, ox, oy):
     pd = ctx.prefab_def(rel)
     if not pd or not texts:
         return [], set()
+    ph = C.NAMING["placeholder_texts"]
     targets = []
     for nd in pd["nodes"]:
-        if nd["type"] == "Label" and nd.get("text") in ("", None, "Label", "label", "Title", "title"):
+        tv = nd.get("text")
+        if nd["type"] == "Label" and (tv is None or tv in ph["prefab_label"]):
             targets.append((nd, "label"))
-        elif nd["type"] == "Button" and nd.get("label") in ("", None, "Title", "label"):
+        elif nd["type"] == "Button" and (nd.get("label") is None or nd.get("label") in ph["prefab_button"]):
             targets.append((nd, "button"))
+    ft = C.GEOM["build"]
+    bx_pad, b_dist, l_dist = ft["fill_text_button_box_pad"], ft["fill_text_button_dist"], ft["fill_text_label_dist"]
     pairs = []
     for ti, t in enumerate(texts):
         cx, cy = _text_center(t)
         rx, ry = cx - ox, cy - oy
         for nd, kind in targets:
             if kind == "button":
-                inside = (nd["x"] - 12 <= rx <= nd["x"] + nd["w"] + 12 and nd["y"] - 12 <= ry <= nd["y"] + nd["h"] + 12)
+                inside = (nd["x"] - bx_pad <= rx <= nd["x"] + nd["w"] + bx_pad and nd["y"] - bx_pad <= ry <= nd["y"] + nd["h"] + bx_pad)
                 d = ((rx - nd["cx"]) ** 2 + (ry - nd["cy"]) ** 2) ** 0.5
-                if inside or d <= 28:
+                if inside or d <= b_dist:
                     pairs.append((d, ti, nd, kind))
             else:
                 d = abs(rx - nd["cx"]) + abs(ry - nd["cy"])
-                if d <= 75:
+                if d <= l_dist:
                     pairs.append((d, ti, nd, kind))
     pairs.sort(key=lambda x: x[0])
     used_t, used_n, ovs, matched = set(), set(), [], set()
@@ -135,7 +139,8 @@ def _stretch_grid(ctx, skin, w, h):
     if not getattr(ctx, "use_grid", True) or not skin:
         return None
     nat = ctx.atlas.natural_size(skin)
-    if not nat or (abs(nat[0] - w) <= 1 and abs(nat[1] - h) <= 1):
+    tol = C.GEOM["natural_size_tol"]
+    if not nat or (abs(nat[0] - w) <= tol and abs(nat[1] - h) <= tol):
         return None
     base = os.path.splitext(os.path.basename(skin))[0]
     return ctx.grid_db.get(base) or ctx.atlas.meta_grid(skin)
@@ -149,8 +154,10 @@ def find_progress_binds(nodes, ctx):
     uuid = ctx.prefab_uuid(rel)
     if not uuid:
         return []
-    suffix = cfg.get("suffix", "$bar")
-    label_re = re.compile(cfg.get("label_re") or r"^\d+\s*/\s*\d+\s*%?$")
+    suffix = cfg["suffix"]
+    label_re = re.compile(cfg["label_re"])
+    slots = cfg["slots"]
+    label_pad = cfg["label_pad"]
     out = []
     for bar in nodes:
         bn = clean_name(bar.get("name", ""))
@@ -183,7 +190,7 @@ def find_progress_binds(nodes, ctx):
             if not label_re.match(txt):
                 continue
             cx, cy = _text_center(n)
-            if gx - 2 <= cx <= gx2 + 2 and gy - 2 <= cy <= gy2 + 2:
+            if gx - label_pad <= cx <= gx2 + label_pad and gy - label_pad <= cy <= gy2 + label_pad:
                 label = n
                 break
         absorbed = [bg, bar] + ([label] if label is not None else [])
@@ -192,17 +199,17 @@ def find_progress_binds(nodes, ctx):
         ix, iy = num(bx - gx), num(by - gy)
         ih = num(by2 - by)
         iw_full = num(max(bx2 - bx, gw - 2 * ix))
-        ov_bg = {"target": "bgImg", "skin": bg_skin, "width": num(gw), "height": num(gh), "useSourceSize": False}
+        ov_bg = {"target": slots["bg"], "skin": bg_skin, "width": num(gw), "height": num(gh), "useSourceSize": False}
         g_bg = _stretch_grid(ctx, bg_skin, gw, gh)
         if g_bg:
             ov_bg["sizeGrid"] = g_bg
-        ov_bar = {"target": "pbImg", "skin": bar_skin, "width": iw_full, "height": ih, "useSourceSize": False}
+        ov_bar = {"target": slots["bar_img"], "skin": bar_skin, "width": iw_full, "height": ih, "useSourceSize": False}
         g_bar = _stretch_grid(ctx, bar_skin, iw_full, ih)
         if g_bar:
             ov_bar["sizeGrid"] = g_bar
         ovs = [
             ov_bg,
-            {"target": "pbPl", "x": ix, "y": iy, "width": num(bx2 - bx), "height": ih},
+            {"target": slots["bar_region"], "x": ix, "y": iy, "width": num(bx2 - bx), "height": ih},
             ov_bar,
         ]
         if label is not None:
@@ -210,11 +217,11 @@ def find_progress_binds(nodes, ctx):
             lx, ly, lx2, ly2 = extent(label)
             lw, lh = num(lx2 - lx), num(ly2 - ly)
             # 单行居中文案：x/y 按中心对齐到设计稿文本中心（Label fitContent 运行时会微调宽度，中心不变）
-            ovs.append({"target": "pbLb", "text": txt,
+            ovs.append({"target": slots["label"], "text": txt,
                         "x": num((lx + lx2) / 2.0 - gx - lw / 2.0), "y": num((ly + ly2) / 2.0 - gy - lh / 2.0),
-                        "width": lw, "height": lh, "fontSize": int(round((label.get("textStyle") or {}).get("size") or 20)),
-                        "stroke": 1, "strokeColor": "#56575f"})
-        out.append({"rule": {"id": "progress_bar"}, "uuid": uuid, "rel": rel, "name": cfg.get("name") or "bar",
+                        "width": lw, "height": lh, "fontSize": int(round((label.get("textStyle") or {}).get("size") or cfg["default_font_size"])),
+                        "stroke": cfg["stroke"], "strokeColor": cfg["stroke_color"]})
+        out.append({"rule": {"id": "progress_bar"}, "uuid": uuid, "rel": rel, "name": cfg["name"],
                     "x": gx, "y": gy, "width": num(gw), "height": num(gh),
                     "absorbed": absorbed, "overrides": ovs, "done": False})
     return out
@@ -241,8 +248,11 @@ def find_head_binds(nodes, ctx, rule):
             continue
         fx, fy, fx2, fy2 = extent(fr)
         fw, fh = fx2 - fx, fy2 - fy
-        if not (80 <= fw <= 140 and 80 <= fh <= 140):
+        fr_lo, fr_hi = rule["frame_range"]
+        if not (fr_lo <= fw <= fr_hi and fr_lo <= fh <= fr_hi):
             continue
+        hd_lo, hd_hi = rule["head_range"]
+        cpad = rule["center_pad"]
         head = None
         for n in nodes:
             if n is fr or id(n) in claimed:
@@ -251,10 +261,10 @@ def find_head_binds(nodes, ctx, rule):
             if not hre.match(hn):
                 continue
             hw, hv = n.get("width") or 0, n.get("height") or 0
-            if not (40 <= hw <= 130 and 40 <= hv <= 130):
+            if not (hd_lo <= hw <= hd_hi and hd_lo <= hv <= hd_hi):
                 continue
             hx, hy = _text_center(n)
-            if fx - 4 <= hx <= fx2 + 4 and fy - 4 <= hy <= fy2 + 4:
+            if fx - cpad <= hx <= fx2 + cpad and fy - cpad <= hy <= fy2 + cpad:
                 head = n
                 break
         if head is None or id(fr) in claimed or id(head) in claimed:
@@ -307,39 +317,40 @@ def find_star_rows(nodes, ctx, claimed):
             continue
         ex = extent(n)
         w, h = ex[2] - ex[0], ex[3] - ex[1]
-        if w <= 0 or h <= 0 or w > 64 or h > 64:
+        if w <= 0 or h <= 0 or w > cfg["max_size"] or h > cfg["max_size"]:
             continue
         cands.append((n, ex, w, h))
     cands.sort(key=lambda t: (round((t[1][1] + t[1][3]) / 2.0), t[1][0]))
     out, used = [], set()
+    star_size = cfg["star_size"]
     for n, ex, w, h in cands:
         if id(n) in used:
             continue
         cy = (ex[1] + ex[3]) / 2.0
         peers = [(m, e, ww, hh) for (m, e, ww, hh) in cands
-                 if id(m) not in used and abs((e[1] + e[3]) / 2.0 - cy) <= max(2.0, h * 0.2)
-                 and abs(ww - w) <= 2 and abs(hh - h) <= 2]
+                 if id(m) not in used and abs((e[1] + e[3]) / 2.0 - cy) <= max(cfg["row_tol_px"], h * cfg["row_tol_frac"])
+                 and abs(ww - w) <= cfg["size_tol"] and abs(hh - h) <= cfg["size_tol"]]
         peers.sort(key=lambda t: t[1][0])
         runs, cur = [], [peers[0]]
         for a, b in zip(peers, peers[1:]):
-            if b[1][0] - a[1][0] > w * 1.6:
+            if b[1][0] - a[1][0] > w * cfg["gap_break_mul"]:
                 runs.append(cur)
                 cur = [b]
             else:
                 cur.append(b)
         runs.append(cur)
         for run in runs:
-            if len(run) < 3:
+            if len(run) < cfg["min_count"]:
                 continue
             xs = [e[0] for _, e, _, _ in run]
             gaps = [xs[k + 1] - xs[k] for k in range(len(xs) - 1)]
             pitch = sum(gaps) / float(len(gaps))
-            if pitch <= 0 or any(abs(g - pitch) > max(2.0, pitch * 0.12) for g in gaps):
+            if pitch <= 0 or any(abs(g - pitch) > max(cfg["pitch_tol_px"], pitch * cfg["pitch_tol_frac"]) for g in gaps):
                 continue
             nstar = len(run)
-            scale = round(w / 48.0, 4)
-            spaceX = round(pitch / scale - 48.0, 2)
-            tw_ = round(nstar * 48 + (nstar - 1) * spaceX, 2)
+            scale = round(w / float(star_size), 4)
+            spaceX = round(pitch / scale - star_size, 2)
+            tw_ = round(nstar * star_size + (nstar - 1) * spaceX, 2)
             cx = (xs[0] + xs[-1] + w) / 2.0
             cyy = run[0][1][1] + run[0][3] / 2.0
             members = [m for m, _, _, _ in run]
@@ -347,7 +358,7 @@ def find_star_rows(nodes, ctx, claimed):
                 used.add(id(m))
                 claimed.add(id(m))
             out.append({"rule": {"id": "star_row", "why": cfg.get("why", "")[:60]}, "uuid": uuid, "rel": rel,
-                        "name": cfg.get("name") or "starList", "x": cx, "y": cyy, "width": tw_, "height": 48,
+                        "name": cfg["name"], "x": cx, "y": cyy, "width": tw_, "height": star_size,
                         "props_extra": {"anchorX": 0.5, "anchorY": 0.5, "scaleX": scale, "scaleY": scale},
                         "overrides": [{"target": lc["name"], "repeatX": nstar, "spaceX": spaceX, "width": tw_}],
                         "absorbed": members, "done": False})
@@ -376,13 +387,14 @@ def find_button_binds(nodes, ctx, claimed):
                 continue
             ex = extent(n)
             w, h = ex[2] - ex[0], ex[3] - ex[1]
-            if w < 60 or h < 30:
+            if w < C.STYLES["button"]["prefab_bind_min_w"] or h < C.STYLES["button"]["prefab_bind_min_h"]:
                 continue
             cx, cy = (ex[0] + ex[2]) / 2.0, (ex[1] + ex[3]) / 2.0
             extra = {"anchorX": 0.5, "anchorY": 0.5}
-            if rw and abs(w - rw) > 1:
+            stol = C.STYLES["button"]["size_tol"]
+            if rw and abs(w - rw) > stol:
                 extra["width"] = num(w)
-            if rh and abs(h - rh) > 1:
+            if rh and abs(h - rh) > stol:
                 extra["height"] = num(h)
             absorbed = [n]
             ovs = []
@@ -391,7 +403,7 @@ def find_button_binds(nodes, ctx, claimed):
                 tnode, txt, fsize, col = hit
                 ctx.absorbed.add(id(tnode))
                 absorbed.append(tnode)
-                lc = rule.get("label_child") or "btn"
+                lc = rule["label_child"]
                 ovs.append({"target": lc, "label": txt, "labelSize": fsize})
                 if col:
                     ovs.append({"target": lc, "labelColors": "%s,%s,%s" % (col, col, col)})
@@ -414,18 +426,18 @@ def find_cost_binds(nodes, ctx, claimed):
     pd = ctx.prefab_def(rel) if uuid else None
     if not uuid or not pd:
         return []
-    ic, tc = rule.get("icon_child") or "icon", rule.get("text_child") or "decLb"
+    ic, tc = rule["icon_child"], rule["text_child"]
     if ic not in pd["by_name"] or tc not in pd["by_name"]:
         return []
-    maxi = rule.get("icon_max", 56)
-    tre = re.compile(rule.get("text_re") or r"^\d[\d.,]*万?(/\d[\d.,]*万?)?$")
+    min_i, maxi = rule["icon_min"], rule["icon_max"]
+    tre = re.compile(rule["text_re"])
     icons = []
     for n in nodes:
         if id(n) in claimed or n.get("type") not in ("unknown", "image", "shape"):
             continue
         ex = extent(n)
         w, h = ex[2] - ex[0], ex[3] - ex[1]
-        if not (20 <= w <= maxi and 20 <= h <= maxi):
+        if not (min_i <= w <= maxi and min_i <= h <= maxi):
             continue
         nm = clean_name(n.get("name", ""))
         if any(nm.startswith(pre) for pre in C.ASSET_RULES["icon_exclude_prefix"]):
@@ -441,14 +453,15 @@ def find_cost_binds(nodes, ctx, claimed):
             continue
         tx0, ty0, tx1, ty1 = extent(t)
         tcy = (ty0 + ty1) / 2.0
+        ep, gmin, gmax = rule["edge_pad"], rule["gap_min"], rule["gap_max"]
         best = None
         for n, ex in icons:
-            if id(n) in used or ex[0] > tx0 + 4 or ex[2] < tx0 - 18:
+            if id(n) in used or ex[0] > tx0 + ep or ex[2] < tx0 - gmax:
                 continue
-            if not (ex[1] - 4 <= tcy <= ex[3] + 4):
+            if not (ex[1] - ep <= tcy <= ex[3] + ep):
                 continue
             gap = tx0 - ex[2]
-            if -4 <= gap <= 18:
+            if gmin <= gap <= gmax:
                 d = abs((ex[1] + ex[3]) / 2.0 - tcy) + gap
                 if best is None or d < best[0]:
                     best = (d, n, ex)
@@ -463,12 +476,12 @@ def find_cost_binds(nodes, ctx, claimed):
         if sk:
             ovs.append({"target": ic, "skin": sk, "useSourceSize": False})
         col = (ts.get("color") or "").lower()
-        ov = {"target": tc, "text": txt, "fontSize": int(round(ts.get("size") or 22))}
+        ov = {"target": tc, "text": txt, "fontSize": int(round(ts.get("size") or rule["default_font_size"]))}
         if col:
             ov["color"] = col
         ovs.append(ov)
         out.append({"rule": {"id": "cost_icon_text", "why": rule.get("why", "")[:60]}, "uuid": uuid, "rel": rel,
-                    "name": rule.get("name") or "costItem", "x": iex[0], "y": round(tcy - 20.0, 2),
+                    "name": rule["name"], "x": iex[0], "y": round(tcy - rule["y_offset"], 2),
                     "absorbed": [inode, t], "overrides": ovs, "done": False})
     return out
 
@@ -497,7 +510,7 @@ def find_prefab_binds(nodes, ctx):
             continue
         matched, ids, ok = [], set(), True
         for det in dets:
-            tol = det.get("tol", 3)
+            tol = det.get("tol", C.GEOM["build"]["detect_tol"])
             hit = None
             for n in nodes:
                 if id(n) in ids or id(n) in claimed:
@@ -558,7 +571,7 @@ def find_prefab_binds(nodes, ctx):
             b["overrides"] += ovs
             absorbed += [n for n in texts if id(n) in used]
         if rule.get("override_bg") and b.get("width"):
-            b["overrides"].append({"target": rule.get("bg_target") or "imgBg",
+            b["overrides"].append({"target": rule["bg_target"],
                                    "width": b["width"], "height": b["height"], "useSourceSize": False})
         for m in absorbed + matched:
             claimed.add(id(m))
@@ -597,9 +610,11 @@ def make_prefab_node(b, ox, oy, used, stats, ctx):
     return node
 
 
-def list_item_rule(base, w, h, tol=3, raw_name=None):
+def list_item_rule(base, w, h, tol=None, raw_name=None):
     """平铺行模板 -> 工程列表项 prefab。base 是 norm_base 后的基名（会去掉尾部数字，如 组 1 -> 组），
     所以同时用模板原始层名（clean_name 后）再比一次，规则里写的是设计稿里的真实层名。"""
+    if tol is None:
+        tol = C.GEOM["build"]["list_item_tol"]
     cands = [base]
     if raw_name:
         cands.append(clean_name(raw_name))
@@ -656,8 +671,9 @@ def _collect_list_groups(rest, by_abs, stats):
     for g in groups:
         gr = _grect(g)
         mset = set(id(m) for m in g["members"])
-        overlap = [n for n in rest if id(n) not in mset and _rinter(gr, extent(n)) > 16
-                   and _rarea(extent(n)) < 0.9 * max(1, _rarea(gr))]
+        lp = C.GEOM["build"]
+        overlap = [n for n in rest if id(n) not in mset and _rinter(gr, extent(n)) > lp["list_overlap_px"]
+                   and _rarea(extent(n)) < lp["list_overlap_area_frac"] * max(1, _rarea(gr))]
         if overlap:
             if stats is not None:
                 stats["lists"].append("拒绝成 List(区域叠加): %s 被 %s 压住" % (
@@ -797,10 +813,10 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
     item = None
     # 奖励/道具格（102×102 左右的格子，格内是道具图+数量）→ itemRender 直接用公共 IconItem 预制体，
     # 工程惯例是 List 名 listAward、repeatX=列数、spaceX=列距-格宽（IconTweenItem 13 处是同款入场动画变体）
-    ir = C.PREFAB_CFG.get("icon_item") or {}
+    ir = C.PREFAB_CFG["icon_item"]
     iuuid = ctx.prefab_uuid(ir.get("prefab") or "") if ir else None
-    if (iuuid and tpl.get("type") == "container" and abs(itemW - ir.get("w", 102)) <= ir.get("tol", 4)
-            and abs(itemH - ir.get("h", 102)) <= ir.get("tol", 4)):
+    if (iuuid and tpl.get("type") == "container" and abs(itemW - ir["w"]) <= ir["tol"]
+            and abs(itemH - ir["h"]) <= ir["tol"]):
         iname = os.path.splitext(os.path.basename(ir["prefab"]))[0]
         item = {"type": "Prefab", "prefab": iuuid, "prefab_path": ir["prefab"],
                 "props": {"name": iname, "x": 0, "y": 0}}
@@ -808,7 +824,7 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
         stats.setdefault("decisions", []).append({
             "kind": "prefab", "node": iname, "prefab": ir["prefab"], "rule": "icon_item",
             "absorbed": ["(格内 %d 个道具图层)" % len(tpl.get("children") or [])], "overrides": [], "note": ir.get("why", "")[:60]})
-    nm = dedup(used, (ir.get("list_name") if item is not None and ir.get("list_name") else kind))
+    nm = dedup(used, (ir["list_name"] if item is not None else kind))
     if item is None:
         # v1.6.11：合并各 item 的状态特性（独有的状态元素并进模板、同槽位变体记账）
         others = [m for r in rows for m in r["items"] if m is not tpl]   # v1.7.0 模板不一定是首格（网格取中位格）
@@ -821,7 +837,7 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
     props = {"name": nm, "x": num(x - ox), "y": num(y - oy),
              "width": num(W), "height": num(totalH),
              "repeatX": rx, "repeatY": ry, "spaceX": num(sx), "spaceY": num(sy), "scrollType": 2,
-             "_comp": ITEM_LIST_COMP}
+             "_comp": C.ITEM_LIST_COMP}
     stats["lists"].append("%s %s r%dx%d %dx%d" % (nm, g["base"] or "(num)", rx, ry, num(W), num(totalH)))
     hit_abs = []
     for r0 in rows:
@@ -838,33 +854,28 @@ def make_list(g, ox, oy, used, stats, ctx, parent=None):
     return {"type": "List", "props": props, "children": [item]}
 
 
-ICON_ITEM_DEFAULT = {"prefab": "pages/common/IconItem.lh", "w": 102, "h": 102, "tol": 4,
-                     "name": "IconItem", "frame": "img_mp_huang",
-                     "count_re": r"^\d+(\.\d+)?[万亿]?$", "pos": [0.6, 0.6]}
-
-
 def icon_itemize(nodes, stats, ctx):
     """语义识别「道具空壳格」→ 公共 IconItem 实例（v1.6.19，rules/prefab_rules.json 的 icon_item.frame/count_re/pos）。
 
     命中的结构（缺一不可）：
-      · Box 尺寸 ≈ 102×102（icon_item.w/h ± tol）；
-      · 恰好两层：① 底框 Image，切图基名 == icon_item.frame（默认 img_mp_huang），尺寸铺满格子；
-                  ② 右下角 Label（bbox 中心落在格子右半+下半，≥0.6w / ≥0.6h），文案是纯数量（99 / 10 / 1.2万）。
+      · Box 尺寸 ≈ icon_item.w/h（± tol）；
+      · 恰好两层：① 底框 Image，切图基名 == icon_item.frame，尺寸铺满格子；
+                  ② 右下角 Label（bbox 中心落在格子右半+下半，≥ pos[0]w / ≥ pos[1]h），文案是纯数量（count_re）。
     明确不命中（模型复核案例，别放进来）：
       · 概率公示 item = img_mp_huang + imgIcon(具体道具图) + txtRate("25%") → 三层、文案是概率不是数量，是已实例化的展示格；
       · 时装自选格 = 只有底框没有数量文本；主界面奖励格是 80% 缩放的 82×82 且带 tick/高亮等状态层。
-    命中后整格换成 Prefab 节点（x/y=原 Box 左上角、不写宽高，用 prefab 根 102×102；空壳运行时按 itemId 填图标和数量）。
+    命中后整格换成 Prefab 节点（x/y=原 Box 左上角、不写宽高，用 prefab 根尺寸；空壳运行时按 itemId 填图标和数量）。
     """
-    cfg = dict(ICON_ITEM_DEFAULT)
-    cfg.update(C.PREFAB_CFG.get("icon_item") or {})
+    cfg = C.PREFAB_CFG.get("icon_item") or {}
     rel = cfg.get("prefab") or ""
     uuid = ctx.prefab_uuid(rel) if rel else None
     if not uuid:
         return nodes
-    rx, ry = (cfg.get("pos") or [0.6, 0.6])[:2]
-    cre = re.compile(cfg.get("count_re") or ICON_ITEM_DEFAULT["count_re"])
-    w0, h0, tol = float(cfg.get("w", 102)), float(cfg.get("h", 102)), float(cfg.get("tol", 4))
-    frame = cfg.get("frame") or "img_mp_huang"
+    rx, ry = cfg["pos"][:2]
+    cre = re.compile(cfg["count_re"])
+    w0, h0, tol = float(cfg["w"]), float(cfg["h"]), float(cfg["tol"])
+    frame = cfg["frame"]
+    fit_tol = C.GEOM["build"]["icon_item_fit_tol"]
     out, used = [], set()
     for n in nodes:
         tp = n.get("type")
@@ -882,13 +893,13 @@ def icon_itemize(nodes, stats, ctx):
                     ip, lp = im["props"], lb["props"]
                     base = os.path.splitext(os.path.basename(ip.get("skin") or ""))[0]
                     txt = str(lp.get("text") or "").strip()
-                    fits = abs(float(ip.get("width") or 0) - bw) <= 3 and abs(float(ip.get("height") or 0) - bh) <= 3
+                    fits = abs(float(ip.get("width") or 0) - bw) <= fit_tol and abs(float(ip.get("height") or 0) - bh) <= fit_tol
                     cx, cy = float(lp.get("x") or 0), float(lp.get("y") or 0)   # Label 存的是 bbox 中心
                     if base == frame and fits and cre.match(txt) and cx >= bw * rx and cy >= bh * ry:
                         hit = (base, txt, p)
         if hit:
             base, txt, p = hit
-            nm = dedup(used, cfg.get("name") or "IconItem")
+            nm = dedup(used, cfg["name"])
             used.add(nm)
             stats["prefab"].append("%s <- %s (语义: %s 底框 + 右下角数量 %r)" % (nm, rel, base, txt))
             stats.setdefault("decisions", []).append({
@@ -905,10 +916,7 @@ def icon_itemize(nodes, stats, ctx):
     return out
 
 
-_SIG_PROP_KEYS = ("x", "y", "width", "height", "anchorX", "anchorY", "centerX", "centerY", "skin", "text",
-                  "fontSize", "color", "stateNum", "selected", "visible", "align", "valign", "fitContent",
-                  "wordWrap", "sizeGrid", "bold", "leading", "scaleX", "scaleY", "repeatX", "repeatY",
-                  "spaceX", "spaceY", "scrollType")
+_SIG_PROP_KEYS = tuple(C.NAMING["item_reuse"]["signature_prop_keys"])
 
 
 def _spec_sig(n):
@@ -937,7 +945,8 @@ def _item_sig_key(box):
 
 def _unit_stem(file):
     stem = file[:-3] if file.endswith(".lh") else file
-    return stem[:-4] if stem.endswith("View") else stem
+    suf = C.NAMING["item_reuse"]["view_suffix"]
+    return stem[:-len(suf)] if stem.endswith(suf) else stem
 
 
 def plan_item_reuse(units, stats_list):
@@ -955,6 +964,7 @@ def plan_item_reuse(units, stats_list):
     """
     reg = {}            # key -> item 名（先登记者为准，决定 item .lh 落在哪一屏）
     used = set()
+    iru = C.NAMING["item_reuse"]
     per_unit = []
     for u, st in zip(units, stats_list):
         stem = _unit_stem(u.get("file") or "Unit.lh")
@@ -974,7 +984,7 @@ def plan_item_reuse(units, stats_list):
                 ch = n.get("children") or []
                 it = ch[0] if len(ch) == 1 else None
                 if (isinstance(it, dict) and it.get("type") == "Box"
-                        and (it.get("props") or {}).get("name") == "itemRender" and not it.get("prefab")):
+                        and (it.get("props") or {}).get("name") == C.NAMING["template_name"] and not it.get("prefab")):
                     protected.update(anc)
                     protected.add(id(n))
                     protect(it)
@@ -990,9 +1000,9 @@ def plan_item_reuse(units, stats_list):
                             "overrides": [], "note": "本屏不再新建重复的 item .lh，List.itemTemplate 直接指向该模板"})
                     else:
                         k_own[0] += 1
-                        nm = stem + ("Item" if k_own[0] == 1 else "Item%d" % k_own[0])
+                        nm = stem + (iru["item_suffix"] if k_own[0] == 1 else iru["item_nth_fmt"] % k_own[0])
                         while nm in used:
-                            nm += "_"
+                            nm += iru["dup_suffix"]
                         used.add(nm)
                         reg[key] = nm
                         it["_itemName"] = nm
@@ -1053,21 +1063,22 @@ def _solid_color_node(n, raw_nm, mcol, ox, oy, used, stats):
     return {"type": "Box", "props": props}
 
 def _text_node(n, ox, oy, used, stats):
+    tn = C.NAMING["text_node"]
     ts = n.get("textStyle") or {}
     txt = (ts.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
     if not txt.strip():
         return None
-    size = int(round(ts.get("size") or 24))
+    size = int(round(ts.get("size") or tn["default_size"]))
     cx = n.get("x", 0) + n.get("width", 0) / 2.0
     cy = n.get("y", 0) + n.get("height", 0) / 2.0
-    base = "txt_" + re.sub(r"\s+", "", txt)
-    props = {"name": dedup(used, base[:24]),
+    base = tn["prefix"] + C.rx(C.NAMING["patterns"]["text_space"]).sub("", txt)
+    props = {"name": dedup(used, base[:tn["max_name"]]),
              "x": num(cx - ox), "y": num(cy - oy),
              "width": num(n.get("width", 0)), "height": num(n.get("height", 0)),
              "anchorX": 0.5, "anchorY": 0.5,
              "text": txt,
              "fontSize": size,
-             "color": (ts.get("color") or "#ffffff").lower(),
+             "color": (ts.get("color") or tn["default_color"]).lower(),
              "fitContent": "yes", "align": "center", "valign": "middle"}
     # 多行段落（含换行符，或文本框明显高于一行字）: 项目现有写法是 wordWrap + fitContent=height（按宽度折行，高度自适应）
     # 行距（leading）引擎语义 = 额外行间距（行推进 = 字号 + leading；见引擎 Label 排版 n += height + leading）。
@@ -1082,7 +1093,7 @@ def _text_node(n, ox, oy, used, stats):
         if laya_lead > 0:
             props["leading"] = laya_lead
         stats["wrap"] += 1
-    elif n.get("height", 0) > size * 1.75:
+    elif n.get("height", 0) > size * tn["wrap_height_ratio"]:
         # 无换行符但文本框明显高于一行字：按宽度自动折行，高度自适应（工程既有写法 wordWrap + fitContent=height）
         props.update({"wordWrap": True, "fitContent": "height", "align": t_align})
         if laya_lead > 0:
@@ -1107,7 +1118,7 @@ def _lookup_image_skin(n, nm0, w, h, t, ctx, stats, parent):
                 skin, via = cands[0], "alias"
     hit, hit_rel, rej, bbfit = None, None, [], None
     if not skin and ctx.search is not None:
-        hit = ctx.search.lookup(nm0, w, h, nm0[:4] == "btn_")
+        hit = ctx.search.lookup(nm0, w, h, nm0.startswith(C.NAMING["button_prefix"]))
         rej = list(getattr(ctx.search, "last_rejected", None) or [])
         if hit:
             hit_rel = ctx.search.rel(hit)
@@ -1172,7 +1183,8 @@ def _image_props(n, ox, oy, used, stats, ctx, nm0, skin, r):
         props.update({"x": r.get("x", props["x"]), "y": r["y"], "width": r["w"], "height": r["h"], "useSourceSize": True})
     elif ctx.use_grid:
         nat = ctx.atlas.natural_size(skin)
-        if nat and (abs(nat[0] - w) > 1 or abs(nat[1] - h) > 1) and w > 0 and h > 0:
+        ntol = C.GEOM["natural_size_tol"]
+        if nat and (abs(nat[0] - w) > ntol or abs(nat[1] - h) > ntol) and w > 0 and h > 0:
             g = ctx.grid_db.get(base) or ctx.atlas.meta_grid(skin)   # 经验库优先，其次切图 .meta 自带的九宫格
             if g:
                 props["sizeGrid"] = g
@@ -1181,25 +1193,28 @@ def _image_props(n, ox, oy, used, stats, ctx, nm0, skin, r):
     return (props, base, w, h)
 
 def _button_state(n, ox, oy, props, base, skin, nat, w, h, stats, ctx):
+    st = C.STYLES["button"]
     sn = 1
     selected = False
     whole = False
     if nat and h > 0 and w > 0:
         ratio = nat[1] / float(h)
-        if abs(ratio - 2) < 0.25:
-            sn = 2
-        elif abs(ratio - 3) < 0.25:
-            sn = 3
+        for s_num in st["state_nums"]:
+            if abs(ratio - s_num) < st["state_ratio_tol"]:
+                sn = s_num
+                break
         # 竖排两态整图页签（如 120x204，上暗态/下亮态，文字烤在切图里）：官方 Button.stateNum=2
-        # 按竖直等比切分，节点尺寸必须等于单态 120x102，否则引擎会把单态压扁。
+        # 按竖直等比切分，节点尺寸必须等于单态，否则引擎会把单态压扁。
         # 两种设计稿导出形态：
-        #   a) 整张两层当一层导出（h≈204）：单态贴底（y += h - sh），可见下半亮态 → selected=true；
-        #   b) 只露出局部高度（如 道具 120x94，底边与亮态齐平）：同规范到单态高并底对齐，
+        #   a) 整张两层当一层导出（h≈整图高）：单态贴底（y += h - sh），可见下半亮态 → selected=true；
+        #   b) 只露出局部高度（底边与亮态齐平）：同规范到单态高并底对齐，
         #      再用 preview 像素比判定当前态（暗态=未选，亮态=选中）。
-        vertical_sheet = nat[1] >= 1.55 * nat[0] and w >= 0.8 * nat[0] and abs(w - nat[0]) <= 4
+        vertical_sheet = (nat[1] >= st["vertical_min_aspect"] * nat[0]
+                          and w >= st["vertical_width_min_frac"] * nat[0]
+                          and abs(w - nat[0]) <= st["vertical_width_tol"])
         sh = int(nat[1] // 2)
-        whole_sheet = sn == 1 and vertical_sheet and abs(nat[1] - h) <= 2 and h >= 1.55 * nat[0]
-        short_tab = sn == 2 and vertical_sheet and abs(h - sh) <= max(12, sh * 0.15)
+        whole_sheet = sn == 1 and vertical_sheet and abs(nat[1] - h) <= st["whole_height_tol"] and h >= st["vertical_min_aspect"] * nat[0]
+        short_tab = sn == 2 and vertical_sheet and abs(h - sh) <= max(st["short_tab_tol_px"], sh * st["short_tab_tol_frac"])
         if whole_sheet or short_tab:
             nw = num(nat[0])
             props["x"] = num(n.get("x", 0) - ox + (w - nat[0]) / 2.0)
@@ -1219,7 +1234,9 @@ def _button_state(n, ox, oy, props, base, skin, nat, w, h, stats, ctx):
         selected = detect_button_selected(ctx, n, skin, nat, sn, n.get("width", 0), n.get("height", 0))
     return (sn, selected, whole)
 
+
 def _button_label(n, ox, oy, props, used, ctx, sn, selected):
+    st = C.STYLES["button"]
     label_from, label_mode, label_kids = None, None, None
     hit = find_button_label(ctx, n, n.get("width", 0), n.get("height", 0))
     if hit:
@@ -1229,11 +1246,11 @@ def _button_label(n, ox, oy, props, used, ctx, sn, selected):
             label_from, label_mode = txt, "label"
             props["label"] = txt
             props["labelSize"] = fsize
-            # 工程标准写法：未选 #676989，选中 #fffdfa；selected 时设计稿字色即 down(选中)色，反之即 up 色
+            # 工程标准写法：未选色与选中色按设计稿当前显态分配；selected 时设计稿字色即 down(选中)色
             if selected:
-                props["labelColors"] = "#676989,#676989," + col
+                props["labelColors"] = "%s,%s,%s" % (st["label_color_up_unselected"], st["label_color_up_unselected"], col)
             else:
-                props["labelColors"] = col + "," + col + ",#fffdfa"
+                props["labelColors"] = col + "," + col + "," + st["label_color_down_selected"]
         else:
             tcx = tnode.get("x", 0) + tnode.get("width", 0) / 2.0
             tcy = tnode.get("y", 0) + tnode.get("height", 0) / 2.0
@@ -1241,19 +1258,21 @@ def _button_label(n, ox, oy, props, used, ctx, sn, selected):
             bcy = oy + props.get("y", 0) + (props.get("height", 0) or 0) / 2.0
             ctx.absorbed.add(id(tnode))
             label_from = txt
-            if abs(tcx - bcx) <= 6 and abs(tcy - bcy) <= 6:
+            ctol = st["label_center_tol"]
+            if abs(tcx - bcx) <= ctol and abs(tcy - bcy) <= ctol:
                 label_mode = "label"
                 props["label"] = txt
                 props["labelSize"] = fsize
                 props["labelColors"] = col + "," + col + "," + col
             else:
                 label_mode = "child"
+                lb = C.STYLES["label"]
                 label_kids = [{"type": "Label", "props": {
-                    "name": dedup(used, "txt_label"), "x": num(tcx - (ox + props.get("x", 0))),
+                    "name": dedup(used, st["child_label_name"]), "x": num(tcx - (ox + props.get("x", 0))),
                     "y": num(tcy - (oy + props.get("y", 0))),
                     "width": num(tnode.get("width", 0)), "height": num(tnode.get("height", 0)),
                     "anchorX": 0.5, "anchorY": 0.5, "text": txt, "fontSize": fsize,
-                    "color": col, "fitContent": "yes", "align": "center", "valign": "middle"}}]
+                    "color": col, "fitContent": lb["fit_content"], "align": lb["align"], "valign": lb["valign"]}}]
     return (label_from, label_mode, label_kids)
 
 def _button_decision(n, ox, oy, stats, ctx, props, base, sn, selected, whole, label_from, label_mode):
@@ -1285,12 +1304,13 @@ def _button_decision(n, ox, oy, stats, ctx, props, base, sn, selected, whole, la
 
 
 def _button_from_image(n, ox, oy, used, stats, ctx, props, skin, base, w, h):
-    # btn_ 开头的切图按工程写法生成 Button；stateNum 由切图自然高/节点高推断（如 btn_com_mzmy 190x124 -> 2 态）
+    # btn_ 开头的切图按工程写法生成 Button；stateNum 由切图自然高/节点高推断（如多态按钮）
     nat = ctx.atlas.natural_size(skin)
     sn = 1
     sn, selected, whole = _button_state(n, ox, oy, props, base, skin, nat, w, h, stats, ctx)
-    props.update({"stateNum": sn, "label": "", "labelSize": 24,
-                  "labelColors": "#56596b,#56596b,#56596b",
+    bt = C.STYLES["button"]
+    props.update({"stateNum": sn, "label": "", "labelSize": bt["label_size_default"],
+                  "labelColors": bt["label_colors_default"],
                   "labelAlign": "center", "labelVAlign": "middle"})
     if sn >= 2 and selected:
         props["selected"] = True
@@ -1311,7 +1331,8 @@ def _image_node(n, ox, oy, used, stats, ctx, parent, t):
     if r is None:
         return None
     props, base, w, h = _image_props(n, ox, oy, used, stats, ctx, nm0, r["skin"], r)
-    if base.startswith("btn_") and w >= 30 and h >= 30:
+    bp = C.NAMING["button_prefix"]
+    if base.startswith(bp) and w >= C.STYLES["button"]["min_w"] and h >= C.STYLES["button"]["min_h"]:
         return _button_from_image(n, ox, oy, used, stats, ctx, props, r["skin"], base, w, h)
     return {"type": "Image", "props": props}
 
@@ -1319,8 +1340,8 @@ def _image_node(n, ox, oy, used, stats, ctx, parent, t):
 def make_node(n, ox, oy, used, stats, ctx, parent=None):
     t = n.get("type")
     raw_nm = str(n.get("name") or "")
-    # 纯色块图层（如 排行榜的「纯色：e1eef5」720x520）：工程现有实现就是 Box bgColor，不是切图
-    mcol = SOLID_RE.match(raw_nm.strip())
+    # 纯色块图层（如 排行榜的「纯色：e1eef5」）：工程现有实现就是 Box bgColor，不是切图
+    mcol = C.rx(C.CLASSIFY["patterns"]["solid"]).match(raw_nm.strip())
     if mcol and t in ("unknown", "shape", "image", "container"):
         return _solid_color_node(n, raw_nm, mcol, ox, oy, used, stats)
     if t == "text":

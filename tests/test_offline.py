@@ -2394,3 +2394,86 @@ class TestVersionAndUpdateContract(unittest.TestCase):
                 continue
             src = io.open(os.path.join(SCRIPTS, fn), encoding="utf-8").read()
             self.assertNotRegex(src, r"(?m)^\s*(?:import|from)\s+(?:self_update|auto_update|updater)\b", fn)
+
+
+class TestRulesExternalized(unittest.TestCase):
+    """v1.6.24：确定性/项目规则集中在 rules/*.json，脚本只读规则（--rules 目录顶层键覆盖内置）。"""
+
+    ROOT = os.path.dirname(SCRIPTS)
+
+    def tearDown(self):
+        import ts_config as C
+        C.apply_rules(C.DEFAULT_RULES_DIR)
+
+    def test_all_rule_files_exist_with_keys(self):
+        need = {
+            "asset_rules.json": ["atlas_order", "missing_prefix", "asset_search_pref", "default_raw",
+                                 "default_found_dir", "facts_cache_dir", "default_work_dir"],
+            "classify.json": ["patterns", "categories", "thresholds", "notes"],
+            "naming.json": ["button_prefix", "clean_name", "junk_patterns", "reserved_names",
+                            "template_name", "item_reuse", "placeholder_texts", "text_node"],
+            "geometry.json": ["canvas", "canvas_match", "layout", "grid", "lists", "build", "regroup"],
+            "styles.json": ["button", "label"],
+            "render.json": ["font_candidates", "prefab_names", "paint_types", "canvas_bg",
+                            "fontclip_default_sheet"],
+            "scripts.json": ["item_list_comp", "button_script", "reddot_script", "scan_patterns"],
+            "prefab_rules.json": ["bind", "buttons", "progress", "star_row", "cost", "icon_item"],
+            "lanhu.json": ["base_url", "cookie_file", "detect", "naming"],
+            "bootstrap.json": ["laya_url", "mcp_json", "python_deps"],
+        }
+        for fn, keys in need.items():
+            p = os.path.join(self.ROOT, "rules", fn)
+            self.assertTrue(os.path.exists(p), fn)
+            d = json.load(io.open(p, encoding="utf-8"))
+            for k in keys:
+                self.assertIn(k, d, "%s 缺 %s" % (fn, k))
+
+    def test_scripts_do_not_hardcode_rules(self):
+        # 项目业务规则/uuid/字体/平台地址只应在 rules/ 里
+        bad_tokens = ("8880cee8-37d5-453a-97d6-63294b3faec4", "C:\\Windows\\Fonts",
+                      r"Reddot(\.ts)?$", "lanhuapp.com")
+        for fn in sorted(os.listdir(SCRIPTS)):
+            if not fn.endswith(".py"):
+                continue
+            src = io.open(os.path.join(SCRIPTS, fn), encoding="utf-8").read()
+            for tok in bad_tokens:
+                self.assertNotIn(tok, src, "%s 仍写死 %s" % (fn, tok))
+        # regroup 不再自带组件副本；render_check 不再写死画板/占位表/字体/深度
+        rg = io.open(os.path.join(SCRIPTS, "regroup.py"), encoding="utf-8").read()
+        self.assertIn("ITEM_LIST_COMP = C.ITEM_LIST_COMP", rg)
+        rc = io.open(os.path.join(SCRIPTS, "render_check.py"), encoding="utf-8").read()
+        for lit in ("W, H = 720, 1280", "PF_NAMES = {", "pdepth < 6",
+                    'sheet") or "0123456789"', 'fontSize", 20', "_FONT_CANDIDATES = ("):
+            self.assertNotIn(lit, rc, lit)
+
+    def test_rules_dir_override_applies(self):
+        import ts_config as C
+        d = tempfile.mkdtemp()
+        try:
+            def dump(name, obj):
+                with io.open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    json.dump(obj, f, ensure_ascii=False)
+            dump("geometry.json", {"canvas": {"w": 1080, "h": 1920},
+                                   "canvas_match": {"w": [1000, 1100], "h": [1800, 2000]}})
+            dump("classify.json", {"thresholds": {"screen_min_w": 900, "screen_min_h": 1500,
+                                                  "tile_min_w": 100, "tile_min_h": 100, "size_tol": 3}})
+            dump("naming.json", {"button_prefix": "zz_"})
+            dump("scripts.json", {"item_list_comp": [{"_$type": "t-uuid", "scriptPath": "x.ts"}]})
+            dump("lanhu.json", {"base_url": "https://example.test"})
+            dump("render.json", {"prefab_max_depth": 9})
+            C.apply_rules(d)
+            self.assertEqual((C.CANVAS_W, C.CANVAS_H), (1080, 1920))
+            self.assertEqual(C.GEOM["canvas_match"]["w"], [1000, 1100])
+            self.assertEqual(C.NAMING["button_prefix"], "zz_")
+            self.assertEqual(C.ITEM_LIST_COMP[0]["_$type"], "t-uuid")
+            self.assertEqual(C.LANHU["base_url"], "https://example.test")
+            self.assertEqual(C.RENDER["prefab_max_depth"], 9)
+            # 部分覆盖：未覆盖的顶层键仍来自内置 rules
+            self.assertIn("junk_patterns", C.NAMING)
+            self.assertEqual(C.CLASSIFY["categories"]["missing"], "缺素材/位图")
+            self.assertEqual(C.CLASSIFY["thresholds"]["screen_min_w"], 900)
+            self.assertIn("font_candidates", C.RENDER)
+            self.assertTrue(C.STYLES["button"]["state_nums"])
+        finally:
+            C.apply_rules(C.DEFAULT_RULES_DIR)
+            shutil.rmtree(d)

@@ -22,6 +22,7 @@ sys.path.insert(0, HERE)
 sys.stdout.reconfigure(encoding="utf-8")
 from laya_mcp import LayaMcp, ping
 
+import ts_config as C  # noqa: E402
 from common import default_project as _default_project
 
 
@@ -194,8 +195,9 @@ class Fixer:
             self.setk(actual, "height", _num(props["height"]))
         elif typ == "Label":
             self.setk(actual, "text", props.get("text", ""))
-            self.setk(actual, "fontSize", props.get("fontSize", 24))
-            self.setk(actual, "color", props.get("color", "#ffffff"))
+            tn = C.NAMING["text_node"]
+            self.setk(actual, "fontSize", props.get("fontSize", tn["default_size"]))
+            self.setk(actual, "color", props.get("color", tn["default_color"]))
             self.setk(actual, "fitContent", props.get("fitContent", "yes"))
             for k in ("bold", "stroke", "strokeColor", "leading", "wordWrap", "align", "valign"):
                 if k in props:
@@ -242,9 +244,11 @@ def _extract_item_units(specs, out_dir):
     links = []
     used_names = set()
     for u in specs:
+        ir = C.NAMING["item_reuse"]
+        vsuf = ir["view_suffix"]
         stem = u["file"][:-3] if u["file"].endswith(".lh") else u["file"]
-        if stem.endswith("View"):
-            stem = stem[:-4]
+        if stem.endswith(vsuf):
+            stem = stem[:-len(vsuf)]
         n_item = 0
         def walk(n):
             nonlocal n_item
@@ -253,7 +257,7 @@ def _extract_item_units(specs, out_dir):
             if n.get("type") == "List":
                 ch = n.get("children") or []
                 it = ch[0] if len(ch) == 1 else None
-                if it and it.get("type") == "Box" and it.get("props", {}).get("name") == "itemRender" and not it.get("prefab"):
+                if it and it.get("type") == "Box" and it.get("props", {}).get("name") == C.NAMING["template_name"] and not it.get("prefab"):
                     iw = it["props"].get("width", 0)
                     ih = it["props"].get("height", 0)
                     al = it.get("_alias")
@@ -263,7 +267,7 @@ def _extract_item_units(specs, out_dir):
                             walk(c)
                         return
                     n_item += 1
-                    nm = it.get("_itemName") or (stem + ("Item" if n_item == 1 else "Item%d" % n_item))
+                    nm = it.get("_itemName") or (stem + (ir["item_suffix"] if n_item == 1 else ir["item_nth_fmt"] % n_item))
                     while nm in used_names:
                         nm += "_"
                     used_names.add(nm)

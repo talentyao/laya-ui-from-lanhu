@@ -1,0 +1,55 @@
+{
+ "_doc": "离线渲染（render_check）与 List 模拟校验（list_check）的参数：兜底字体搜索路径、画板渲染尺寸（与 geometry.canvas 共用）、prefab 展开深度、占位文案、绘制节点类型。",
+ "font_candidates": [
+  "C:\\Windows\\Fonts\\msyh.ttc",
+  "C:\\Windows\\Fonts\\simhei.ttf",
+  "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+  "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+  "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+  "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+  "/System/Library/Fonts/PingFang.ttc",
+  "/Library/Fonts/Arial Unicode.ttf"
+ ],
+ "asset_exts": [
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".lh"
+ ],
+ "prefab_max_depth": 6,
+ "prefab_names": {
+  "89f7bd99": "HomeHeadResourceView",
+  "00b0bb56": "Button1",
+  "4b32ffc4": "Button2",
+  "b81c5e01": "IconItem",
+  "e2759059": "HeroHeadItem",
+  "f2ed88a3": "CommonHeadItem",
+  "c3e3c0e2": "CostIconText",
+  "a23ca623": "PanelProgressBar",
+  "8c222ffe": "CommonItem",
+  "2a559fea": "CommonDialogView"
+ },
+ "label_default_size": 20,
+ "button_label_default_size": 24,
+ "label_default_color": "#ffffff",
+ "label_default_stroke_color": "#000000",
+ "fontclip_default_sheet": "0123456789",
+ "overflow_tol": 3,
+ "canvas_bg": [
+  0,
+  0,
+  0,
+  255
+ ],
+ "paint_types": [
+  "Image",
+  "Label",
+  "Button",
+  "Prefab",
+  "List",
+  "Panel"
+ ],
+ "list_min_inter": 24,
+ "list_check_label_height": 22
+}

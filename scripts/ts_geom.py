@@ -5,7 +5,7 @@ import os
 import re
 
 import ts_config as C
-from ts_config import BUTTON_SCRIPT, REDDOT_SCRIPT, _name_eq
+from ts_config import _name_eq
 from ts_names import clean_name, norm_base, num, dedup
 
 
@@ -30,12 +30,13 @@ def extent(n):
             cb = [min(k[0] for k in kids), min(k[1] for k in kids),
                   max(k[2] for k in kids), max(k[3] for k in kids)]
             cbw, cbh = cb[2] - cb[0], cb[3] - cb[1]
-            # 「紧贴子层」= 自身矩形不比子层包围盒多出 max(16px, 15%)：编组 bounds 被撑大（组 277 720×1572 屏底堆了
-            # 画板外的多余图层、或整板 bounds）时退回子层包围盒
-            tight = (w <= cbw + max(24, 0.15 * cbw)) and (h <= cbh + max(24, 0.15 * cbh))
+            # 「紧贴子层」= 自身矩形不比子层包围盒多出 max(pad_px, pad_frac*)：编组 bounds 被撑大时退回子层包围盒
+            exr = C.GEOM["extent"]
+            tight = (w <= cbw + max(exr["pad_px"], exr["pad_frac"] * cbw)) and (h <= cbh + max(exr["pad_px"], exr["pad_frac"] * cbh))
+            et = exr["edge_tol"]
             own_ok = (w > 0 and h > 0 and cbw > 0 and cbh > 0
-                      and x - 2 <= cb[0] and y - 2 <= cb[1] and cb[2] <= x + w + 2 and cb[3] <= y + h + 2
-                      and (w * h) <= cbw * cbh * 2.5 and tight)
+                      and x - et <= cb[0] and y - et <= cb[1] and cb[2] <= x + w + et and cb[3] <= y + h + et
+                      and (w * h) <= cbw * cbh * exr["area_ratio"] and tight)
             # 容器自身矩形正常（紧贴子层）就用它；矩形明显畸大（整板 bounds）或子层越界时退回子节点包围盒
             if not own_ok:
                 box = cb
@@ -43,12 +44,12 @@ def extent(n):
 
 
 def _off_canvas(n):
-    """整层落在画板竖向范围之外（y≥1280 或 y+h≤0）：设计稿里常把多余状态/重复图层堆在屏下方，渲染不到也不该进 .lh。"""
+    """整层落在画板竖向范围之外（y≥画板高 或 y+h≤0）：设计稿里常把多余状态/重复图层堆在屏下方，渲染不到也不该进 .lh。"""
     e = extent(n)
-    return e[1] >= CANVAS_H or e[3] <= 0
+    return e[1] >= C.CANVAS_H or e[3] <= 0
 
 
-CANVAS_W, CANVAS_H = 720.0, 1280.0
+CANVAS_W, CANVAS_H = C.CANVAS_W, C.CANVAS_H
 
 
 def _node_wh(n, ctx=None):
@@ -103,7 +104,7 @@ def _shift_node(n, dx, dy):
 
 def _group_stem(nm):
     s = clean_name(nm or "")
-    for pre in ("img_", "bg_", "icon_", "pic_"):
+    for pre in C.NAMING["group_stem_prefixes"]:
         if s.lower().startswith(pre):
             s = s[len(pre):]
             break
@@ -180,19 +181,21 @@ def _ibox(n):
 
 def _isame_slot(a, b):
     """两个节点是否占据同一槽位（位置/尺寸近似，含轻微位移的缩放态变体）。"""
+    ss = C.GEOM["same_slot"]
     ax0, ay0, ax1, ay1 = a
     bx0, by0, bx1, by1 = b
     aw, ah, bw, bh = ax1 - ax0, ay1 - ay0, bx1 - bx0, by1 - by0
     if aw <= 0 or ah <= 0 or bw <= 0 or bh <= 0:
         return False
-    if abs((ax0 + ax1) / 2.0 - (bx0 + bx1) / 2.0) > 12 or abs((ay0 + ay1) / 2.0 - (by0 + by1) / 2.0) > 12:
+    tol = ss["center_tol"]
+    if abs((ax0 + ax1) / 2.0 - (bx0 + bx1) / 2.0) > tol or abs((ay0 + ay1) / 2.0 - (by0 + by1) / 2.0) > tol:
         return False
     iw = min(ax1, bx1) - max(ax0, bx0)
     ih = min(ay1, by1) - max(ay0, by0)
     if iw <= 0 or ih <= 0:
         return False
     inter = iw * ih
-    return inter / float(min(aw * ah, bw * bh)) >= 0.55 or inter / float(max(aw * ah, bw * bh)) >= 0.45
+    return inter / float(min(aw * ah, bw * bh)) >= ss["min_cover"] or inter / float(max(aw * ah, bw * bh)) >= ss["max_cover"]
 
 
 def _vkind(n):
@@ -204,48 +207,60 @@ def _vkind(n):
     return "image"
 
 
-_EFFECT_RE = re.compile(r"(色相|饱和度|色阶|曲线|亮度|对比度|Levels|Curves|Hue)", re.I)
+_EFFECT_RE = C.rx(C.NAMING["effect_re"], re.I)
+
+
+def _effect_re():
+    return C.rx(C.NAMING["effect_re"], re.I)
 
 
 def _vbase(nm):
     """变体归族键：去拷贝/缩放NN%/括号描述/尾数字、手滑下划线（img_phb_mq01缩放70% -> img_phb_mq）。"""
-    x = re.sub(r"[_\s]+", "_", clean_name(nm or ""))
-    x = re.sub(r"缩放\d+%?$", "", x)
-    x = re.sub(r"\d+%$", "", x)
+    vb = C.NAMING["vbase"]
+    x = C.rx(vb["underscore_clean"]).sub("_", clean_name(nm or ""))
+    x = C.rx(vb["scale_re"]).sub("", x)
+    x = C.rx(vb["percent_re"]).sub("", x)
     return norm_base(x).lower()
 
 
 def _compat(e, c):
-    """同类同槽位但不同名的两个元素能否算同一元素的变体（不同状态皮肤/文本），而不是两个独立元素。"""
+    """同类同槽位但不同名（不同状态皮肤/文本）的两个元素能否算同一元素的变体，而不是两个独立元素。"""
     k = e["kind"]
+    cm = C.GEOM["compat"]
     n1 = str(e["node"].get("name") or "")
     n2 = str(c.get("name") or "")
     if k == "text":
         s1, s2 = e["node"].get("textStyle") or {}, c.get("textStyle") or {}
-        return abs((s1.get("size") or 0) - (s2.get("size") or 0)) <= 2 and \
+        return abs((s1.get("size") or 0) - (s2.get("size") or 0)) <= cm["text_size_tol"] and \
             (s1.get("color") or "").lower() == (s2.get("color") or "").lower()
     if k == "image":
-        if n1.startswith("btn_") != n2.startswith("btn_"):
+        bp = C.NAMING["button_prefix"]
+        if n1.startswith(bp) != n2.startswith(bp):
             return False                       # 按钮 vs 状态章/图标：同槽位不同状态元素（都要进模板）
         b1, b2 = e["rel"], c["_rel"]
         w1, h1, w2, h2 = b1[2] - b1[0], b1[3] - b1[1], b2[2] - b2[0], b2[3] - b2[1]
-        return abs(w1 - w2) <= max(6, 0.12 * max(w1, w2)) and abs(h1 - h2) <= max(6, 0.12 * max(h1, h2))
+        return abs(w1 - w2) <= max(cm["image_min_tol"], cm["image_frac"] * max(w1, w2)) and \
+            abs(h1 - h2) <= max(cm["image_min_tol"], cm["image_frac"] * max(h1, h2))
     return False
 
 
 def _fact_script(ctx, kind):
-    """从项目事实里取脚本组件定义（uuid + scriptPath）；事实里没有时退回内置常量。"""
-    pat = {"button": r"Button\.ts$", "reddot": r"Reddot\.ts$"}.get(kind or "", r"$^")
+    """从项目事实里取脚本组件定义（uuid + scriptPath）；事实里没有时退回 rules/scripts.json 的定义。"""
+    pats = C.SCRIPT_RULES["fact_script_patterns"]
+    pat = pats.get(kind or "", "$^")
     facts = getattr(ctx, "facts", None) if ctx is not None else None
     if facts:
         for u, inf in (facts.get("scripts") or {}).items():
             sp = str(inf.get("scriptPath") or "")
             if re.search(pat, sp):
-                d = {"_$type": u, "scriptPath": sp}
                 if kind == "reddot":
-                    d["text"] = ""
+                    d = dict(C.REDDOT_SCRIPT)
+                    d["_$type"] = u
+                    d["scriptPath"] = sp
+                    return d
+                d = {"_$type": u, "scriptPath": sp}
                 return d
-    return dict(BUTTON_SCRIPT if kind == "button" else REDDOT_SCRIPT)
+    return dict(C.BUTTON_SCRIPT if kind == "button" else C.REDDOT_SCRIPT)
 
 
 def _button_comps(base, ctx=None):
@@ -286,13 +301,14 @@ def detect_button_selected(ctx, n, skin, nat, states, w, h):
         im = Image.open(os.path.join(ctx.atlas.assets, skin.replace("/", os.sep))).convert("RGBA")
     except Exception:
         return False
+    bs = C.GEOM["button_selected"]
     d = np.asarray(prev.crop((x, y, x + w, y + h)), dtype=np.float32)
     errs = []
     for k in range(states):
         st = im.crop((0, k * sh, nw, (k + 1) * sh)).resize((w, h), Image.LANCZOS)
         a = np.asarray(st, dtype=np.float32)
         al = a[..., 3:4] / 255.0
-        if float(al.mean()) < 0.05:
+        if float(al.mean()) < bs["alpha_min"]:
             errs.append(999.0)
             continue
         err = float((np.abs(a[..., :3] - d) * al).sum() / (al.sum() * 3.0))
@@ -301,46 +317,46 @@ def detect_button_selected(ctx, n, skin, nat, states, w, h):
     if best == 0:
         return False
     others = [e for i, e in enumerate(errs) if i != best]
-    return bool(errs[best] < min(others) * 0.9 and (min(others) - errs[best]) > 3.0)
+    return bool(errs[best] < min(others) * bs["best_ratio"] and (min(others) - errs[best]) > bs["min_delta"])
 
 
 def find_button_label(ctx, n, w, h):
     """按钮（多态/单态）上的设计稿文本层 → Button.label 或 Button 子 Label（工程标准 BagEquipView.barEquip/barHeroEquip 写法及子 Label 先例）。
     返回 (text_node, txt, size, color)；中心在按钮矩形 ±12 内、非进度数字、未被吸收。"""
     bx, by = n.get("x", 0), n.get("y", 0)
+    pad = C.GEOM["button_label"]["center_tol"]
+    label_re = C.PREFAB_CFG.get("progress", {}).get("label_re") or r"^\d+\s*/\s*\d+\s*%?$"
     for t in getattr(ctx, "siblings", None) or []:
         if id(t) in ctx.absorbed or id(t) in (getattr(ctx, "prefab_absorbed", None) or set()) or t.get("type") != "text":
             continue
         ts = t.get("textStyle") or {}
         txt = (ts.get("text") or "").strip()
-        if not txt or re.match(r"^\d+\s*/\s*\d+\s*%?$", txt):
+        if not txt or C.rx(label_re).match(txt):
             continue
         cx = t.get("x", 0) + t.get("width", 0) / 2.0
         cy = t.get("y", 0) + t.get("height", 0) / 2.0
-        if bx - 12 <= cx <= bx + w + 12 and by - 12 <= cy <= by + h + 12:
+        if bx - pad <= cx <= bx + w + pad and by - pad <= cy <= by + h + pad:
             return t, txt, int(round(ts.get("size") or 24)), (ts.get("color") or "#ffffff").lower()
     return None
 
 
 def _is_multistate(nat, w, h):
-    """竖排多态按钮图：宽≈节点宽、整图高≈节点高×2/3/4（上下叠了 up/down 态，如 btn_wujsz 120x204 用于 120x95 节点）。
-    这种图「自然尺寸」是整条多态带、不是显示尺寸，不能拿来做自然尺寸摆法拟合或宽高比比较。"""
+    """竖排多态按钮图：宽≈节点宽、整图高≈节点高×2/3/4（上下叠了 up/down 态）。"""
     nw, nh = nat
+    ms = C.GEOM["multistate"]
     if w <= 0 or h <= 0 or nw <= 0 or nh <= 0:
         return False
     rx, ry = nw / float(w), nh / float(h)
-    return abs(rx - 1) <= 0.2 and 2 <= round(ry) <= 4 and abs(ry - round(ry)) <= 0.15
+    return abs(rx - 1) <= ms["rx_tol"] and ms["min_states"] <= round(ry) <= ms["max_states"] and abs(ry - round(ry)) <= ms["ry_tol"]
 
 
 def _size_mismatch(nat, w, h):
-    """raw bbox 与素材自然尺寸「宽高比」明显不符（如带外发光/阴影的图层 bbox 被撑大、素材却不含效果）。
-    典型：官职「锦带吴钩」页签 btn_jdwg raw 154x131，素材 158x108（rx=1.03, ry=0.82）→ 纵拉 1.21 倍、顶上溢出。
-    只认宽高比变化（两轴缩放比例差 ≥10%）：等比缩放/微缩（158x108→154x105）不算；竖排多态按钮不算。"""
+    """raw bbox 与素材自然尺寸「宽高比」明显不符（阈值见 geometry.size_mismatch_ratio）。"""
     nw, nh = nat
     if w <= 0 or h <= 0 or nw <= 0 or nh <= 0 or _is_multistate(nat, w, h):
         return False
     rx, ry = nw / float(w), nh / float(h)
-    return abs(rx - ry) / max(rx, ry) >= 0.10
+    return abs(rx - ry) / max(rx, ry) >= C.GEOM["size_mismatch_ratio"]
 
 
 def count_nodes(ns):

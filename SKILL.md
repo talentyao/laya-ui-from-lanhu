@@ -26,7 +26,7 @@ agent_created: true
 4. **更新后验收**：`python -m compileall -q <技能目录>/scripts`（时间允许再跑 `python -W ignore -m unittest discover -s <技能目录>/tests`）；失败就回滚（git：`git -C <技能目录> reset --hard <更新前 HEAD>`；压缩包：从备份拷回）。回滚后照旧用旧版继续干活，并把原因告诉用户。
 5. **汇报**：更新成功说一句 `技能已从 v<旧> 更新到 v<新>（git 快进 / 覆盖安装）` 即可；已是最新不提；跳过或失败说清原因。更新完直接接着做用户的设计稿，不用请示。
 
-## 完整流程（v1.6.23：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.24：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -81,7 +81,13 @@ agent_created: true
 6. **复杂列表项抽成独立 `.lh` + `List`**：底框+星级+多行描述这类复杂行（如天赋/技能效果说明，参考 `pages/lingqi/item/LingqiSkillItem.lh`、`LingqiSkillEffItem.lh` 与 `pages/lingqi/view/LingqiSkillView.lh`）不要逐行静态铺开：先建独立 item `.lh`（运行时字段标 `_$var:true`，底框用九宫格，星条用 `HeroStarListItem`，描述用 `wordWrap+fitContent=height`），再在视图里用 `List`（`repeatX/Y`、`spaceY`、`scrollType:2`、挂 `ItemListRenderHandler.ts`）且 `itemTemplate._$ref` 指向该 item 的 prefab 实例（带 `width/height`）。固定行高取能容纳最多文本行的折中值，逐行不同文本/星数由运行时 `array` 填。
 7. **组件名只用 ASCII 标识符**（`^[A-Za-z_][A-Za-z0-9_]*$`，Laya 代码里直接 `view.xxx` 取节点，中文/全角符号没法当属性名）：`to_specs.py` 会先清洗——中文名的 Image/Button 用切图的 ASCII 基名（如 `底`→`img_com_yqqhd`），Label 用 `txt`、容器用 `box` 等兜底占位名、同级重名 `_2`，改名明细写在 `specs.decisions.md`「节点名 ASCII 化」。**模型复核时把这些占位名改成贴切的英文语义名**（参考工程习惯：`card01`、`titleBox`、`skillBox`、`bottomBox`、`txt_name`、`txt_default`、`txt_atk/hp/pdef`、`txt_skillName`、`txt_bonusTitle`、`cardLeft/cardRight`、`skinBonusBox`、`bonusContent`），保留设计稿文本在 `props.text` 里、`name` 不动中文。
 8. **从视觉上重新分组、语义命名与 item 化（1:1 还原之后做）**：`auto_group` 只按几何给出第一版分组，名字是 `grp_*`/`box_*` 占位。落盘并看过 `check_NN_side.png` 之后，模型做一次语义重分组：
-   - **写死点与模型判断边界（v1.6.15）**：项目专属目录顺序、前缀、阈值放 `rules/asset_rules.json`（`--rules <dir>` 整体覆盖），prefab 分派/别名/九宫格放 `rules/prefab_rules.json`、`rules/name_alias.json`、`rules/grid_db.json`；**脚本里不留业务皮肤名/正则 fallback**，规则缺项就跳过并记账，不让旧项目名幽灵生效；语义命名、List 区域判定、固定叠加层是否可接受仍由模型看 `specs.decisions.md` / `list_check.md` 写 plan 或复核结论。
+   - **写死点与模型判断边界（v1.6.24：规则全部集中 `rules/`，脚本只读规则）**：业务常量/正则/阈值/文案/平台参数都在 `rules/*.json`，`ts_config.apply_rules(rules_dir)` 一次热加载（内置 `rules/` 打底，`--rules <dir>` 同名文件**顶层键**部分覆盖）；脚本内不再写死项目 uuid/字体/平台地址/尺寸区间，规则缺项就跳过并记账：
+     - `naming.json`（切图名清理/ASCII 化/占位名/保留名/模板名 `itemRender`/item 复用命名/`button_prefix`/占位文案/文本默认字号颜色）
+     - `geometry.json`（画板尺寸与标准画板区间、`layout`/`grid`/`lists`/`build`/`regroup` 全部几何阈值）
+     - `styles.json`（按钮 `stateNum` 2/3 态推断、标签默认字号颜色与子 Label 名）、`render.json`（兜底字体、画布底色、prefab 展开深度/显示名、占位文案、`FontClip` 数字表、溢出容差、List 校验绘制类型）
+     - `scripts.json`（`ItemListRenderHandler`/`Button`/`Reddot` 组件 uuid+scriptPath、扫描正则）、`classify.json`（缺失分类正则/文案/排序/阈值/`missing.md` 图例）
+     - `asset_rules.json`（目录顺序/前缀/搜索偏好/默认 raw、found、work 目录/缓存）、`lanhu.json`（蓝湖 URL/cookie/UA、画板组与散件屏识别阈值/命名）、`prefab_rules.json`（公共 prefab 分派与检测阈值）、`name_alias.json`（乱名/占位层别名）、`grid_db.json`（九宫格经验）、`bootstrap.json`（MCP 端点/依赖/安装命令）
+     - 语义命名、List 区域判定、固定叠加层是否可接受仍由模型看 `specs.decisions.md` / `list_check.md` 写 plan 或复核结论。
    - **命名契约（v1.6.13，硬规则，别退化）**：语义名**只由模型给**——`.lh` 文件名用 PascalCase 语义名（`--names "组 254=BreakThroughRankAwardView,…"`，禁用 `View01/View02` 这类编号名，第一版就是 `BreakThroughBuffSelectView.lh` 这些）；节点名走 `regroup_plan.json`（如 `footerBar`/`buffBonusBox`/`cellCritUp`/`card01`/`selectBonusBox`）。`to_specs.py` 只做 ASCII 清洗 + **结构性层级整理**（`polish_tree`：空 Box 删、只有一个孩子的纯 Box 组塌缩、Root 唯一纯 Box 外壳拆掉；`--no-tidy` 可关），**不再按文案/皮肤猜语义名**（v1.6.14 同时澄清：`polish_tree` 的「单孩子纯 Box 组塌缩」只针对脚本自己生成的纯 Box 容器，**不动工程共用的 Button1/Button2 等 prefab 内部结构**）（曾产出 `txt_rank`/`txt_attrValue`/`box_color`/`txt_num` 这类满屏同构的「假可读」名，比占位名更读不出结构）；占位名节点登记在 `specs.decisions.md`「待语义命名」清单（路径 + 类型 + 文案/切图线索），看到清单就必须写 plan 改名（`itemRender` 是模板保留名，不改）。
    - `python scripts/regroup.py outline --specs <work>/specs.json --only XxxView --out <work>/outline.md`：每屏大纲（类型/名/相对父坐标/绝对 bbox/文本/切图），对照渲染图看哪些层视觉上是一体；
    - 写 `<work>/regroup_plan.json`：`{"views":[{"file":"XxxView.lh","ops":[...]}]}`。op：`rename{target,name,in?}`（语义名，如 `cellCritUp`/`card01`/`footerBar`/`tipBox`/`buffGridBox`；`in`=父作用域，解决同级同名）；`group{name,members}`（松散兄弟收进新 Box，按原 z 序）；`ungroup{target}`（拆 Box 孩子提级）；`to_list{name,members,item_name?}`（同规格 ±6px 且规则排列的多个兄弟 → `List` + itemRender 模板，挂 `ItemListRenderHandler.ts`）；
@@ -241,9 +247,9 @@ laya-ui-from-lanhu/
   SKILL.md  VERSION（本地版本，自动更新由模型按 SKILL.md 步骤执行）
   scripts/  bootstrap.py user_config.py lanhu_api.py fetch_raw.py project_facts.py to_specs.py regroup.py laya_mcp.py build_lh.py render_check.py pipeline.py
            ts_config.py ts_names.py ts_assets.py ts_geom.py ts_layout.py ts_lists.py ts_build.py（to_specs 的按职责拆分子模块）
-  rules/    grid_db.json name_alias.json prefab_rules.json（分派线索）bootstrap.json
+  rules/    grid_db.json name_alias.json prefab_rules.json（分派线索） asset_rules.json naming.json geometry.json styles.json scripts.json classify.json render.json lanhu.json bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（84 例离线单测）
+  tests/    test_offline.py（89 例离线单测）
 ```
 
 `to_specs.py` 是对外入口（CLI + 阶段编排 + 兼容 re-export，约 420 行），实现按职责在 `scripts/ts_*.py`，**改代码先看表**：

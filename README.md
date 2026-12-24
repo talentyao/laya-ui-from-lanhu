@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.23** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.24** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -152,7 +152,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置 / 版本与自动更新契约，共 84 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置 / 版本与自动更新契约 / 规则外置契约，共 89 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测（Ubuntu 上先装 `fonts-wqy-zenhei` 作为渲染兜底中文字体）、文本文件 LF 检查、常见密钥模式扫描。
@@ -173,13 +173,22 @@ scripts/
   build_lh.py                specs → .lh（IDE 建树落盘 + 落盘校正 + VALID 校验 + 清理临时 Root）
   render_check.py            .lh 离线渲染 vs design preview（工程默认字体 + 引擎文本排版语义 + label_overflow 告警）
 rules/
+  asset_rules.json           目录顺序/前缀/阈值/默认目录（raw、found、work、缓存、跳过目录）
+  naming.json                切图名清理/ASCII 化/占位名/保留名/模板名/item 复用命名/默认按钮前缀
+  geometry.json              画板尺寸、auto_group/网格/List/留白对齐/按钮选中/构图阈值
+  styles.json                按钮 stateNum 推断、默认字号/颜色/标签名
+  scripts.json               ItemListRenderHandler/Button.ts/Reddot.ts 组件 uuid 与 scriptPath、扫描正则
+  classify.json              缺失图层分类正则/文案/排序/阈值 + missing.md 图例
+  render.json                兜底字体候选、离线渲染默认色/字号/深度、FontClip 数字表、List 校验绘制类型
+  lanhu.json                 蓝湖 base_url/cookie/UA、画板组与散件屏识别阈值/命名格式
   grid_db.json               301 种切图九宫格经验值
   name_alias.json            乱名/占位层 ↔ 工程已有切图/预制体/动态资源（底/返回按钮/组 266/全服奖励/顶部/组 29=IconItem/元宝资源等顶部散件/道具头像 id/拼合截图位图登记等）
-  prefab_rules.json          公共 prefab 自动装配：bind（顶部→HomeHeadResourceView；元宝资源+铜钱资源→CommonTopResItem）、list_items（组 1 550×153→LimitGiftItem）
-  bootstrap.json             可选：内网 lanhu-mcp fork 地址
+  prefab_rules.json          公共 prefab 自动装配：bind（顶部→HomeHeadResourceView；元宝资源+铜钱资源→CommonTopResItem）、list_items（组 1 550×153→LimitGiftItem）、progress/star_row/cost/icon_item/common_head 阈值
+  bootstrap.json             可选：内网 lanhu-mcp fork 地址 + MCP 端点/mcp.json/依赖/安装命令
+  bg_rules.json              可选：按切图名指定背景层的 y/w/h（工程自备）
 vendor/lanhu-mcp/            蓝湖 MCP fork 源码（自动安装用）
 tests/
-  test_offline.py            离线单测
+  test_offline.py            离线单测（89 例）
   mcp_stdio_test.mjs         手工冒烟：stdio 握手列出 lanhu-mcp 工具并真实调一次（需已安装）
 ```
 
@@ -201,6 +210,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.24 | 规则外置收口：业务常量/正则/阈值/文案/平台参数全部进 `rules/*.json`（新增 `naming`/`geometry`/`styles`/`scripts`/`classify`/`render`/`lanhu`，扩展 `asset_rules`/`prefab_rules`/`bootstrap`）；`ts_config.apply_rules` 一次热加载、`--rules <dir>` 顶层键部分覆盖；脚本内不再写死业务 uuid/字体/平台地址；单测 89 例 |
 | v1.6.23 | 位图数字条 `FontClip` / prefab 实例隐藏态 `visible:false` / 根 `bgColor` 三类模型可写结构：`build_lh` 透传 prefab `visible`，`render_check` 支持 `FontClip`（按 `sheet` 切字形格画 `value`，`align` 居中）与根 `bgColor` 铺底；秘境冲榜两屏实测 MAE 109.99→34.78、85.13→37.72；单测 86 例 |
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
 | v1.6.22 | 自动更新（模型执行、不写死脚本）：新增 `VERSION` 作为本地版本事实源；`SKILL.md` 顶部「自动更新」节规定每对话首次启用时模型查 GitHub `releases/latest` 对比 `VERSION`，新版才更新（git 干净快进 / 压缩包备份后覆盖 / 有本地改动不动文件 / 离线不重试 / 更新后 compileall 自检失败回滚）；脚本不联网不改文件；单测 84 例 |

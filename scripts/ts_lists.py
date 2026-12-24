@@ -8,8 +8,9 @@ import re
 import shutil
 from collections import defaultdict
 
+import ts_config as C
 from ts_geom import (extent, _rarea, _rinter, _ibox, _isame_slot, _vkind, _vbase,
-                     _compat, _EFFECT_RE)
+                     _compat)
 from ts_names import clean_name, norm_base, num
 
 
@@ -19,27 +20,28 @@ def find_groups(nodes):
     for c in conts:
         by[norm_base(c.get("name", ""))].append(c)
     groups = []
+    lc = C.GEOM["lists"]
     for base, mem in by.items():
         if len(mem) < 2:
             continue
         cnts = sorted(len(m.get("children", [])) for m in mem)
         med = cnts[len(cnts) // 2]
-        tol = max(3, int(med * 0.25))
+        tol = max(lc["group_child_tol_px"], int(med * lc["group_child_tol_frac"]))
         if any(abs(len(m.get("children", [])) - med) > tol for m in mem):
             continue
-        # 同组容器必须同尺寸（宽高各自在 ±10% 内）：同名归并会把「组 11」这种整块灰槽(233x103)和
+        # 同组容器必须同尺寸（宽高各自在容差内）：同名归并会把「组 11」这种整块灰槽(233x103)和
         # 单个加成格「组 288」(104x107) 算成一组，不卡尺寸会生成错位的 gridList 并把灰槽吞掉
         ews = sorted(extent(m)[2] - extent(m)[0] for m in mem)
         ehs = sorted(extent(m)[3] - extent(m)[1] for m in mem)
         mw, mh = ews[len(ews) // 2], ehs[len(ehs) // 2]
-        if any(abs((extent(m)[2] - extent(m)[0]) - mw) > max(6, 0.1 * mw) or
-               abs((extent(m)[3] - extent(m)[1]) - mh) > max(6, 0.1 * mh) for m in mem):
+        if any(abs((extent(m)[2] - extent(m)[0]) - mw) > max(lc["group_size_tol_px"], lc["group_size_tol_frac"] * mw) or
+               abs((extent(m)[3] - extent(m)[1]) - mh) > max(lc["group_size_tol_px"], lc["group_size_tol_frac"] * mh) for m in mem):
             continue
         ms = sorted(mem, key=lambda n: (n.get("y", 0), n.get("x", 0)))
         rows = []
         for m in ms:
             cy = extent(m)[1]
-            if rows and abs(cy - rows[-1]["y"]) <= 8:
+            if rows and abs(cy - rows[-1]["y"]) <= lc["group_row_tol"]:
                 rows[-1]["items"].append(m)
             else:
                 rows.append({"y": cy, "items": [m]})
@@ -48,17 +50,17 @@ def find_groups(nodes):
         cols = max(len(r["items"]) for r in rows)
         if cols <= 1:
             minxs = [extent(r["items"][0])[0] for r in rows]
-            if max(minxs) - min(minxs) > 10:
+            if max(minxs) - min(minxs) > lc["group_col_align_tol"]:
                 continue
             hs = [extent(r["items"][0])[3] - extent(r["items"][0])[1] for r in rows]
-            if max(hs) - min(hs) > max(8, 0.08 * sorted(hs)[len(hs) // 2]):
+            if max(hs) - min(hs) > max(lc["group_height_tol_px"], lc["group_height_tol_frac"] * sorted(hs)[len(hs) // 2]):
                 continue
             if len(rows) >= 2:
                 ys = [extent(r["items"][0])[1] for r in rows]
                 diffs = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)]
                 if len(diffs) >= 2:
                     m = sum(diffs) / len(diffs)
-                    if any(abs(d - m) > max(3, m * 0.08) for d in diffs):
+                    if any(abs(d - m) > max(lc["group_pitch_tol_px"], m * lc["group_pitch_tol_frac"]) for d in diffs):
                         continue
         else:
             if len(set(len(r["items"]) for r in rows)) != 1:
@@ -69,7 +71,7 @@ def find_groups(nodes):
                 if len(xs) >= 2:
                     diffs = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
                     avg = sum(diffs) / len(diffs)
-                    if max(diffs) - min(diffs) > max(3, avg * 0.08):
+                    if max(diffs) - min(diffs) > max(lc["group_pitch_tol_px"], avg * lc["group_pitch_tol_frac"]):
                         bad = True
                         break
             if bad:
@@ -87,7 +89,7 @@ class Ctx:
         self.project = project
         self.search = search
         self.copy_found = copy_found
-        self.found_dir = found_dir or "atlas/_found"
+        self.found_dir = found_dir or C.ASSET_RULES["default_found_dir"]
         self._pf_uuid = {}
         self._pf_def = {}
         self.preview_path = None
@@ -97,7 +99,7 @@ class Ctx:
         self.siblings = []         # 当前兄弟 raw 节点（供 Button 吸收同区域的文本层）
         self.absorbed = set()      # 已被 Button 吸收的 raw 文本节点 id
         self.origin = (0, 0)       # 当前画板在拼接 preview.png 中的偏移 (left, top)
-        self.board = (720, 1280)   # 当前画板尺寸（preview 裁切兜底时限制在画板矩形内）
+        self.board = (C.CANVAS_W, C.CANVAS_H)   # 当前画板尺寸（preview 裁切兜底时限制在画板矩形内）
         self.cover_missing = False # --cover-missing：缺失位图从 preview.png 裁出当视觉占位
 
     def preview(self):
@@ -136,7 +138,7 @@ class Ctx:
             nodes, by_name = [], {}
 
             def walk(n, ox, oy, depth):
-                if depth > 8:
+                if depth > C.GEOM["lists"]["prefab_max_depth"]:
                     return
                 x, y = n.get("x", 0) or 0, n.get("y", 0) or 0
                 w, h = n.get("width", 0) or 0, n.get("height", 0) or 0
@@ -203,7 +205,8 @@ class Ctx:
         （assets/<found_dir>/_pv/_pv_*.png 及其 .meta），避免占位图残留进工程 atlas。返回删掉的 png 数。"""
         if not self.project:
             return 0
-        d = os.path.join(self.project, "assets", self.found_dir.replace("/", os.sep), "_pv")
+        pv_dir, pv_pre = C.ASSET_RULES["cover_pv_dir"], C.ASSET_RULES["cover_pv_prefix"]
+        d = os.path.join(self.project, "assets", self.found_dir.replace("/", os.sep), pv_dir)
         if not os.path.isdir(d):
             return 0
         n = 0
@@ -212,7 +215,7 @@ class Ctx:
         except Exception:
             return 0
         for fn in names:
-            if not fn.startswith("_pv_"):
+            if not fn.startswith(pv_pre):
                 continue
             if fn.endswith(".png"):
                 n += 1
@@ -254,9 +257,10 @@ class Ctx:
         data = buf.getvalue()
         tag = hashlib.md5(data).hexdigest()[:8]
         slug = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff]+", "", str(n.get("name") or "")) or "layer"
-        fn = "_pv_%s_%dx%d_%s.png" % (slug[:20], im.width, im.height, tag)
+        ar = C.ASSET_RULES
+        fn = "%s%s_%dx%d_%s.png" % (ar["cover_pv_prefix"], slug[:C.GEOM["lists"]["pv_slug_max"]], im.width, im.height, tag)
         try:
-            d = os.path.join(self.project, "assets", self.found_dir.replace("/", os.sep), "_pv")
+            d = os.path.join(self.project, "assets", self.found_dir.replace("/", os.sep), ar["cover_pv_dir"])
             os.makedirs(d, exist_ok=True)
             dst = os.path.join(d, fn)
             if not os.path.exists(dst):
@@ -264,7 +268,7 @@ class Ctx:
                     f.write(data)
         except Exception:
             return None
-        return self.found_dir.rstrip("/") + "/_pv/" + fn, x0, y0, im.width, im.height
+        return self.found_dir.rstrip("/") + "/" + ar["cover_pv_dir"] + "/" + fn, x0, y0, im.width, im.height
 
 
 def _parent_info(parent):
@@ -286,7 +290,7 @@ def _main_image(n):
             continue
         ce = extent(c)
         w, h = ce[2] - ce[0], ce[3] - ce[1]
-        if cw <= 0 or w < 0.9 * cw:
+        if cw <= 0 or w < C.GEOM["lists"]["main_image_min_width_frac"] * cw:
             continue
         if best is None or w * h > best[0]:
             best = (w * h, norm_base(str(c.get("name") or "")), w)
@@ -310,13 +314,14 @@ def find_vstack_groups(nodes, exclude_ids=None):
     for (mk, w, x), mem in buckets.items():
         if len(mem) < 2:
             continue
+        lc = C.GEOM["lists"]
         mem.sort(key=lambda n: extent(n)[1])
         runs, cur, gaps = [], [mem[0]], []
         for n in mem[1:]:
             pb = extent(cur[-1])[3]
             y = extent(n)[1]
             gap = y - pb
-            ok = -2 <= gap <= 24 and (not gaps or abs(gap - gaps[0]) <= 4)
+            ok = lc["vstack_gap_min"] <= gap <= lc["vstack_gap_max"] and (not gaps or abs(gap - gaps[0]) <= lc["vstack_gap_tol"])
             if ok:
                 gaps.append(gap)
                 cur.append(n)
@@ -345,6 +350,7 @@ def merge_contained_stacks(nodes):
             continue
         buckets[(int(round(w)), int(round(h)), int(round(ex[0])))].append(n)
     stacks = []
+    lc = C.GEOM["lists"]
     for k, mem in buckets.items():
         if len(mem) < 2:
             continue
@@ -352,9 +358,9 @@ def merge_contained_stacks(nodes):
         ys = [extent(m)[1] for m in mem]
         pitch = ys[1] - ys[0]
         h = k[1]
-        if pitch <= h - 1 or pitch - h > max(24, 0.35 * h):   # 行高可不同：内层 94 高行距 122（gap 28）也要认
+        if pitch <= h - lc["stack_min_pitch_gap"] or pitch - h > max(lc["stack_max_gap_px"], lc["stack_max_gap_frac"] * h):
             continue
-        if any(abs((ys[i + 1] - ys[i]) - pitch) > 4 for i in range(len(ys) - 1)):
+        if any(abs((ys[i + 1] - ys[i]) - pitch) > lc["stack_pitch_tol"] for i in range(len(ys) - 1)):
             continue
         stacks.append({"mem": mem, "gap": pitch - h, "pitch": pitch, "area": k[0] * k[1],
                        "ys": [e for e in ys]})
@@ -375,18 +381,19 @@ def merge_contained_stacks(nodes):
                 if A["area"] <= B["area"] or len(A["mem"]) != len(B["mem"]):
                     continue
                 # 行高可不同（外层 116 / 内层 94），叠套判据看行距一致 + 每行内层落在该行外层里
-                if abs(A.get("pitch", 0) - B.get("pitch", 0)) > 2:
+                if abs(A.get("pitch", 0) - B.get("pitch", 0)) > lc["stack_pitch_match_tol"]:
                     continue
                 if any(id(m) in removed for m in A["mem"]) or any(id(m) in removed for m in B["mem"]):
                     continue
                 ok = True
+                pad = lc["stack_contain_pad"]
                 for a, b in zip(A["mem"], B["mem"]):
                     ea, eb = extent(a), extent(b)
-                    if not (eb[0] >= ea[0] - 4 and eb[1] >= ea[1] - 4 and eb[2] <= ea[2] + 4 and eb[3] <= ea[3] + 4):
+                    if not (eb[0] >= ea[0] - pad and eb[1] >= ea[1] - pad and eb[2] <= ea[2] + pad and eb[3] <= ea[3] + pad):
                         ok = False
                         break
                     # 纵向叠套行（不是并排两格）：内层在外层的横向中部/内部且没盖满整行高也算，但必须纵向重叠大
-                    if _rinter(ea, eb) < 0.8 * _rarea(eb):
+                    if _rinter(ea, eb) < lc["stack_min_inter_frac"] * _rarea(eb):
                         ok = False
                         break
                 if not ok:
@@ -423,15 +430,18 @@ def absorb_inside_rows(nodes):
     if not rows:
         return nodes, set()
     removed = set()
+    lc = C.GEOM["lists"]
+    pad = lc["rows_inside_pad"]
+    max_area = lc["rows_inside_max_area_frac"] * C.CANVAS_W * C.CANVAS_H
     for n in nodes:
         if n.get("_merge_key") is not None or n.get("type") == "container":
             continue
         en = extent(n)
-        if en[2] - en[0] <= 0 or en[3] - en[1] <= 0 or (en[2] - en[0]) * (en[3] - en[1]) > 0.25 * 720 * 1280:
+        if en[2] - en[0] <= 0 or en[3] - en[1] <= 0 or (en[2] - en[0]) * (en[3] - en[1]) > max_area:
             continue                                     # 整屏底图/大浮层不吸
         for r in rows:
             er = extent(r)
-            if en[0] >= er[0] - 2 and en[1] >= er[1] - 2 and en[2] <= er[2] + 2 and en[3] <= er[3] + 2:
+            if en[0] >= er[0] - pad and en[1] >= er[1] - pad and en[2] <= er[2] + pad and en[3] <= er[3] + pad:
                 r["children"] = [n] + list(r.get("children") or [])
                 r.setdefault("_absorbed", []).append(str(n.get("name")))   # 记账：行内动态层（模板只留首行那份，其余行是同槽位变体）
                 removed.add(id(n))
@@ -448,8 +458,9 @@ def find_flat_rows(nodes, exclude_ids=None):
     伴生层必须整个落在行带内（不能把整屏背景/弹窗底图这些中心恰好靠近行中心的大图层吞进来）。
     同几行既被行背景容器、又被行内容容器命中时只保留覆盖更全的那组（面积大的 = 带底框的那组）。"""
     exclude_ids = exclude_ids or set()
+    lc = C.GEOM["lists"]
     cands = [n for n in nodes if n.get("type") in ("unknown", "image", "container")
-             and (n.get("width") or 0) >= 200 and (n.get("height") or 0) >= 80 and id(n) not in exclude_ids]
+             and (n.get("width") or 0) >= lc["flat_min_w"] and (n.get("height") or 0) >= lc["flat_min_h"] and id(n) not in exclude_ids]
     by = defaultdict(list)
     for n in cands:
         by[(norm_base(n.get("name", "")), num(n.get("width", 0)), num(n.get("height", 0)))].append(n)
@@ -460,24 +471,25 @@ def find_flat_rows(nodes, exclude_ids=None):
         ms = sorted(mem, key=lambda n: (n.get("y", 0), n.get("x", 0)))
         xs = [extent(n)[0] for n in ms]
         ys = [extent(n)[1] for n in ms]
-        if max(xs) - min(xs) > 10:
+        if max(xs) - min(xs) > lc["flat_col_align_tol"]:
             continue
         diffs = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)]
         pitch = sum(diffs) / len(diffs)
-        if pitch <= h + 2 or any(abs(d - pitch) > max(3, pitch * 0.08) for d in diffs):
+        if pitch <= h + lc["flat_min_gap"] or any(abs(d - pitch) > max(lc["flat_pitch_tol_px"], pitch * lc["flat_pitch_tol_frac"]) for d in diffs):
             continue
         x0, y0 = xs[0], ys[0]
         mid = {id(m) for m in ms}
         companions = [[] for _ in ms]
+        xpad, ypad = lc["flat_comp_xpad"], lc["flat_comp_ypad"]
         for n in nodes:
             if id(n) in mid or id(n) in exclude_ids:
                 continue
             ex = extent(n)
-            # 整层必须落在某一行带内（左右 ±10、上下 ±6），大底盘/整屏图不会被误收
-            if ex[2] < x0 - 10 or ex[0] > x0 + w + 10:
+            # 整层必须落在某一行带内（左右 ±xpad、上下 ±ypad），大底盘/整屏图不会被误收
+            if ex[2] < x0 - xpad or ex[0] > x0 + w + xpad:
                 continue
             i = min(range(len(ms)), key=lambda z: abs((ex[1] + ex[3]) / 2.0 - (ys[z] + h / 2.0)))
-            if ys[i] - 6 <= ex[1] and ex[3] <= ys[i] + h + 6:
+            if ys[i] - ypad <= ex[1] and ex[3] <= ys[i] + h + ypad:
                 companions[i].append(n)
         members = list(ms) + [n for cs in companions for n in cs]
         cand_out.append({"base": base, "rows": ms, "template": ms[0],
@@ -511,6 +523,7 @@ def merge_row_variants(tpl_children, other_items, tb, stats, list_label):
         b = _ibox(c)
         entries.append({"node": c, "kind": _vkind(c), "key": _vbase(c.get("name")) if _vkind(c) != "text" else "",
                         "rel": (b[0] - tx0, b[1] - ty0, b[2] - tx0, b[3] - ty0), "variants": []})
+    effect_re = C.rx(C.NAMING["effect_re"], re.I)
     extras, rows_n = [], 0
     for it in other_items:
         if not isinstance(it, dict) or it.get("type") != "container":
@@ -520,10 +533,10 @@ def merge_row_variants(tpl_children, other_items, tb, stats, list_label):
         dx, dy = ob[0] - tx0, ob[1] - ty0
         todo = []
         for c in it.get("children") or []:
-            if not isinstance(c, dict) or _EFFECT_RE.search(str(c.get("name") or "")):
+            if not isinstance(c, dict) or effect_re.search(str(c.get("name") or "")):
                 continue
             cb = _ibox(c)
-            if cb[2] <= cb[0] or cb[3] <= cb[1] or cb[0] >= 720 * 2 and False:
+            if cb[2] <= cb[0] or cb[3] <= cb[1]:
                 continue
             c2 = dict(c)
             c2["_rel"] = (cb[0] - ob[0], cb[1] - ob[1], cb[2] - ob[0], cb[3] - ob[1])
@@ -579,7 +592,7 @@ def merge_row_variants(tpl_children, other_items, tb, stats, list_label):
                     # 不并进模板
                     s1 = e["node"].get("textStyle") or {}
                     al = str(s1.get("align") or "")
-                    if abs((s1.get("size") or 0) - (s2.get("size") or 0)) <= 2 and \
+                    if abs((s1.get("size") or 0) - (s2.get("size") or 0)) <= C.GEOM["compat"]["text_size_tol"] and \
                             al == str(s2.get("align") or ""):
                         if al == "left":
                             ax1, ax2 = e["rel"][0], c["_rel"][0]          # 左对齐：看左边缘
@@ -588,7 +601,7 @@ def merge_row_variants(tpl_children, other_items, tb, stats, list_label):
                         else:
                             ax1 = (e["rel"][0] + e["rel"][2]) / 2.0        # 居中/默认：看中心
                             ax2 = (c["_rel"][0] + c["_rel"][2]) / 2.0
-                        if _isame_slot(e["rel"], c["_rel"]) or abs(ax1 - ax2) <= 10:
+                        if _isame_slot(e["rel"], c["_rel"]) or abs(ax1 - ax2) <= C.GEOM["lists"]["row_variant_align_tol"]:
                             dup = e
                             break
             else:

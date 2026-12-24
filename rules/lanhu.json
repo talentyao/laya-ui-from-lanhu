@@ -1,0 +1,51 @@
+{
+ "_doc": "蓝湖取数（scripts/lanhu_api.py / fetch_raw.py）参数：平台地址/登录态路径/请求头默认、画板组识别与散件屏几何阈值、跳过图层名与命名格式。",
+ "base_url": "https://lanhuapp.com",
+ "referer": "https://lanhuapp.com/web/",
+ "cookie_file": "~/.lanhu-mcp/cookie.json",
+ "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+ "slice_scale_default": 2.0,
+ "skip_name": "背景",
+ "skip_prefixes": [
+  "__lanhu",
+  "_annotation"
+ ],
+ "board_types": [
+  "layerSection",
+  "groupLayer",
+  "group"
+ ],
+ "detect": {
+  "board_w": [
+   650,
+   920
+  ],
+  "board_h": [
+   1240,
+   1320
+  ],
+  "full_min_w": 650,
+  "full_min_h": 1200,
+  "canon_w": [
+   700,
+   770
+  ],
+  "canon_h": [
+   1240,
+   1320
+  ],
+  "single_board_max_w": 820,
+  "single_board_min_outside": 6,
+  "single_board_ratio": 2,
+  "match_tol": 12,
+  "stretched_min_layers": 4,
+  "overlay_max_dist": 160
+ },
+ "naming": {
+  "floating_fmt": "散件屏@%s(%s)",
+  "floating_base_max": 18,
+  "floating_fallback": "散件",
+  "default_board": "画板1",
+  "dup_suffix": "#"
+ }
+}

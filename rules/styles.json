@@ -1,0 +1,33 @@
+{
+ "_doc": "默认控件样式约定：Button 多态/页签状态推断、选中态文字色、默认字号、子 Label 兜底名等。ts_build 生成 Button/Label 与 render_check 渲染默认值都从这里取。",
+ "button": {
+  "state_nums": [
+   2,
+   3
+  ],
+  "state_ratio_tol": 0.25,
+  "vertical_min_aspect": 1.55,
+  "vertical_width_min_frac": 0.8,
+  "vertical_width_tol": 4,
+  "whole_height_tol": 2,
+  "short_tab_tol_px": 12,
+  "short_tab_tol_frac": 0.15,
+  "label_size_default": 24,
+  "label_colors_default": "#56596b,#56596b,#56596b",
+  "label_color_up_unselected": "#676989",
+  "label_color_down_selected": "#fffdfa",
+  "label_center_tol": 6,
+  "child_label_name": "txt_label",
+  "min_w": 30,
+  "min_h": 30,
+  "prefab_bind_min_w": 60,
+  "prefab_bind_min_h": 30,
+  "size_tol": 1
+ },
+ "label": {
+  "align": "center",
+  "valign": "middle",
+  "fit_content": "yes",
+  "default_color": "#ffffff"
+ }
+}

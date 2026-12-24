@@ -22,19 +22,19 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ts_config as C  # noqa: E402
+from user_config import load as load_user_config  # noqa: E402
+
 if __name__ == "__main__":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
-ITEM_LIST_COMP = [{"_$type": "8880cee8-37d5-453a-97d6-63294b3faec4",
-                   "scriptPath": "../src/script/ItemListRenderHandler.ts"}]
+# 规则统一来自 rules/scripts.json（不再在脚本里留副本）
+ITEM_LIST_COMP = C.ITEM_LIST_COMP
 
 
 def _project():
-    try:
-        cfg = json.load(open(os.path.expanduser("~/.laya-ui-from-lanhu/config.json"), encoding="utf-8"))
-        return cfg.get("project") or ""
-    except Exception:
-        return ""
+    return load_user_config().get("project") or ""
 
 
 class PSizes:
@@ -81,7 +81,7 @@ def shift(n, dx, dy):
     return m
 
 
-ASCII = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+ASCII = C.rx(C.NAMING["patterns"]["ascii_ident"])
 
 
 def outline_tree(n, ps, depth, ox, oy, lines, only_names=None):
@@ -182,16 +182,18 @@ def apply_ops(tree, ops, ps, log):
             rs = [rect(ch[k], ps) for k in idxs]
             ws = [r[2] - r[0] for r in rs]
             hs = [r[3] - r[1] for r in rs]
-            if max(ws) - min(ws) > 6 or max(hs) - min(hs) > 6:
+            rg = C.GEOM["regroup"]
+            if max(ws) - min(ws) > rg["size_tol_px"] or max(hs) - min(hs) > rg["size_tol_px"]:
                 raise SystemExit("to_list: 成员尺寸不一致，不能当一个 item 模板")
-            order = sorted(idxs, key=lambda k: (round(rs[idxs.index(k)][1] / 8.0), rs[idxs.index(k)][0]))
+            q = rg["row_quantum"]
+            order = sorted(idxs, key=lambda k: (round(rs[idxs.index(k)][1] / q), rs[idxs.index(k)][0]))
             rs = [rect(ch[k], ps) for k in order]
             w, h = ws[0], hs[0]
             # 分列/分行：按中心 y 聚类成行
             rows = []
             for r in rs:
                 cy = (r[1] + r[3]) / 2.0
-                if rows and abs(cy - rows[-1]["cy"]) <= h * 0.5:
+                if rows and abs(cy - rows[-1]["cy"]) <= h * rg["row_center_frac"]:
                     rows[-1]["r"].append(r)
                 else:
                     rows.append({"cy": cy, "r": [r]})
@@ -221,7 +223,7 @@ def apply_ops(tree, ops, ps, log):
                 lw, lh = xs[-1] - xs[0] + w, h
             x0, y0 = rs[0][0], rs[0][1]
             tpl = shift(ch[order[0]], x0, y0)
-            tpl["props"]["name"] = op.get("item_name") or "itemRender"
+            tpl["props"]["name"] = op.get("item_name") or C.NAMING["template_name"]
             lst = {"type": "List", "props": {"name": op["name"], "x": num(x0), "y": num(y0), "width": num(lw), "height": num(lh),
                                              "repeatX": rx, "repeatY": ry, "spaceX": num(sx), "spaceY": num(sy),
                                              "scrollType": 2, "_comp": ITEM_LIST_COMP}, "children": [tpl]}

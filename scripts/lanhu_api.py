@@ -18,8 +18,16 @@ import urllib.parse
 
 import requests
 
-BASE_URL = "https://lanhuapp.com"
-COOKIE_FILE = os.path.join(os.path.expanduser("~"), ".lanhu-mcp", "cookie.json")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ts_config as C  # noqa: E402
+
+LH = C.LANHU
+BASE_URL = LH["base_url"]
+COOKIE_FILE = os.path.expanduser(LH["cookie_file"])
+
+
+def _int_canvas():
+    return int(C.CANVAS_W), int(C.CANVAS_H)
 
 
 class LanhuError(RuntimeError):
@@ -81,9 +89,10 @@ class Lanhu:
     def __init__(self, cookie=None, ua=None, cookie_file=None):
         c, u = (cookie, ua) if cookie else load_auth(cookie_file)
         self.s = requests.Session()
+        lh = C.LANHU
         self.s.headers.update({
-            "User-Agent": u or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Referer": "https://lanhuapp.com/web/",
+            "User-Agent": u or lh["user_agent"],
+            "Referer": lh["referer"],
             "Accept": "application/json, text/plain, */*",
             "Cookie": c,
             "request-from": "web",
@@ -130,18 +139,19 @@ class Lanhu:
         r.raise_for_status()
         sketch = r.json()
         meta = sketch.get("meta") or {}
-        slice_scale = sketch.get("sliceScale") or sketch.get("exportScale") or meta.get("sliceScale") or 2
+        sd = C.LANHU["slice_scale_default"]
+        slice_scale = sketch.get("sliceScale") or sketch.get("exportScale") or meta.get("sliceScale") or sd
         is_figma = (meta.get("host") or {}).get("name") == "figma"
         try:
             slice_scale = float(slice_scale)
         except Exception:
-            slice_scale = 2.0
+            slice_scale = sd
         return {"sketch": sketch, "slice_scale": slice_scale, "is_figma": is_figma, "preview_url": preview_url}
 
     def download_image(self, url):
         if url.startswith("//"):
             url = "https:" + url
-        r = self.s.get(url, timeout=120, headers={"Accept": "image/*", "Referer": "https://lanhuapp.com/web/"})
+        r = self.s.get(url, timeout=120, headers={"Accept": "image/*", "Referer": C.LANHU["referer"]})
         r.raise_for_status()
         return r.content
 
@@ -207,7 +217,7 @@ def _to_node(layer, ox, oy):
     if not layer or layer.get("visible") is False or layer.get("opacity") == 0:
         return None
     name = str(layer.get("name") or "")
-    if name.startswith("__lanhu") or name.startswith("_annotation"):
+    if name.startswith(tuple(C.LANHU["skip_prefixes"])):
         return None
     box = layer_box(layer)
     node = {"name": name, "type": classify_layer(layer),
@@ -248,15 +258,17 @@ def is_artboard_layer(layer):
         return False
     if layer.get("type") == "backgroundLayer":
         return False
+    lh = C.LANHU
+    det = lh["detect"]
     name = str(layer.get("name") or "").strip()
-    if name == "背景":
+    if name == lh["skip_name"]:
         return False
     if not (isinstance(layer.get("layers"), list) and len(layer["layers"]) > 0):
         return False
-    if layer.get("type") not in ("layerSection", "groupLayer", "group"):
+    if layer.get("type") not in lh["board_types"]:
         return False
     b = layer_box(layer)
-    return 650 <= b["width"] <= 920 and 1240 <= b["height"] <= 1320
+    return det["board_w"][0] <= b["width"] <= det["board_w"][1] and det["board_h"][0] <= b["height"] <= det["board_h"][1]
 
 
 def extract_artboards(sketch):
@@ -270,21 +282,24 @@ def _hidden_or_bg(l):
     if l.get('type') == 'backgroundLayer':
         return True
     nm = str(l.get('name') or '')
-    if nm.strip() == '背景' or nm.startswith('__lanhu') or nm.startswith('_annotation'):
+    if nm.strip() == C.LANHU["skip_name"] or nm.startswith(tuple(C.LANHU["skip_prefixes"])):
         return True
     return False
 
 
 def _is_full_size_layer(l):
     """整屏大小的位图/图层（>=650x1200）——散件平铺的一屏常由它定义边界。"""
+    det = C.LANHU["detect"]
     b = layer_box(l)
-    return b["width"] >= 650 and b["height"] >= 1200
+    return b["width"] >= det["full_min_w"] and b["height"] >= det["full_min_h"]
 
 
 def _canon_size(b):
     """画板组尺寸规范化：正常范围保留原值；被溢出撑大的组（如 803 宽）按 720x1280 建屏。"""
-    w = b["width"] if 700 <= b["width"] <= 770 else 720
-    h = b["height"] if 1240 <= b["height"] <= 1320 else 1280
+    det = C.LANHU["detect"]
+    cw, ch = _int_canvas()
+    w = b["width"] if det["canon_w"][0] <= b["width"] <= det["canon_w"][1] else cw
+    h = b["height"] if det["canon_h"][0] <= b["height"] <= det["canon_h"][1] else ch
     return w, h
 
 
@@ -307,8 +322,12 @@ def _collect(sketch):
     cand = [l for l in vis if is_artboard_layer(l)]
     cand_ids = {id(x) for x in cand}
     outside = [l for l in vis if id(l) not in cand_ids and not _hidden_or_bg(l)]
-    bw = _num(board.get("width")) or 720
-    bh = _num(board.get("height")) or 1280
+    lh = C.LANHU
+    det = lh["detect"]
+    tol = det["match_tol"]
+    cw, ch = _int_canvas()
+    bw = _num(board.get("width")) or cw
+    bh = _num(board.get("height")) or ch
 
     def add_flat(name, raw_kids, ox=0, oy=0, w=None, h=None):
         nodes[name] = [k for k in (_to_node(c, ox, oy) for c in raw_kids) if k is not None]
@@ -316,8 +335,8 @@ def _collect(sketch):
                           "children": len(nodes[name])})
 
     # 单屏散件稿：板宽只有一屏，且画板组不存在或只是夹带的页签栏组
-    if bw <= 820 and ((not cand and outside) or (cand and len(outside) >= 6 and len(outside) > 2 * len(cand))):
-        add_flat(str(board.get("name") or "").strip() or "画板1", [l for l in vis if not _hidden_or_bg(l)])
+    if bw <= det["single_board_max_w"] and ((not cand and outside) or (cand and len(outside) >= det["single_board_min_outside"] and len(outside) > det["single_board_ratio"] * len(cand))):
+        add_flat(str(board.get("name") or "").strip() or lh["naming"]["default_board"], [l for l in vis if not _hidden_or_bg(l)])
         return artboards, nodes
 
     # ---------- 多屏：画板组 + 散件屏
@@ -338,23 +357,23 @@ def _collect(sketch):
             # Sketch 编组 bounds 被撑大的画板组（如 2921x1607 跨了多屏，中心落进别的屏里）：
             # 自身 left/top 没被任何屏占用、是组且把已有屏整个包住 → 仍按它自己的 left/top 建一屏
             r0, t0, r1, t1 = b["left"], b["top"], b["left"] + b["width"], b["top"] + b["height"]
-            stretched = (l.get("type") in ("layerSection", "groupLayer", "group")
-                         and len(l.get("layers") or []) >= 4
+            stretched = (l.get("type") in lh["board_types"]
+                         and len(l.get("layers") or []) >= det["stretched_min_layers"]
                          and r0 <= hit["left"] and t0 <= hit["top"] and r1 >= hit["rect"][2] and t1 >= hit["rect"][3]
-                         and not any(abs(s["left"] - r0) <= 12 and abs(s["top"] - t0) <= 12 for s in screens))
+                         and not any(abs(s["left"] - r0) <= tol and abs(s["top"] - t0) <= tol for s in screens))
             if not stretched:
                 continue
-            screens.append({"left": r0, "top": t0, "width": 720, "height": 1280,
-                            "rect": (r0, t0, r0 + 720, t0 + 1280),
+            screens.append({"left": r0, "top": t0, "width": cw, "height": ch,
+                            "rect": (r0, t0, r0 + cw, t0 + ch),
                             "group": l, "overlays": [], "bg_name": ""})
             continue
-        if any(abs(s["left"] - b["left"]) <= 12 and abs(s["top"] - b["top"]) <= 12 for s in screens):
+        if any(abs(s["left"] - b["left"]) <= tol and abs(s["top"] - b["top"]) <= tol for s in screens):
             continue
-        screens.append({"left": b["left"], "top": b["top"], "width": 720, "height": 1280,
-                        "rect": (b["left"], b["top"], b["left"] + 720, b["top"] + 1280),
+        screens.append({"left": b["left"], "top": b["top"], "width": cw, "height": ch,
+                        "rect": (b["left"], b["top"], b["left"] + cw, b["top"] + ch),
                         "group": None, "overlays": [], "bg_name": str(l.get("name") or "")})
     if not screens:
-        add_flat(str(board.get("name") or "").strip() or "画板1", [l for l in vis if not _hidden_or_bg(l)])
+        add_flat(str(board.get("name") or "").strip() or lh["naming"]["default_board"], [l for l in vis if not _hidden_or_bg(l)])
         return artboards, nodes
 
     # 顶层图层归属最近的一屏（矩形距离，平手时看中心距离）
@@ -368,7 +387,7 @@ def _collect(sketch):
             key = (round(d, 2), abs(cx - (r[0] + r[2]) / 2.0) + abs(cy - (r[1] + r[3]) / 2.0))
             if bestkey is None or key < bestkey:
                 best, bestkey = si, key
-        if best is not None and bestkey[0] <= 160:
+        if best is not None and bestkey[0] <= det["overlay_max_dist"]:
             screens[best]["overlays"].append(l)
 
     order = {id(l): i for i, l in enumerate(vis)}
@@ -386,14 +405,14 @@ def _collect(sketch):
     def _foreign(child, own_si):
         # 只认「成组的图层」（layerSection/groupLayer/group 且有子层）：整屏背景位图 bbox 也等于屏，
         # 但那是本屏的底图，不能按 bbox 误杀
-        if child.get("type") not in ("layerSection", "groupLayer", "group") or not (child.get("layers") or []):
+        if child.get("type") not in lh["board_types"] or not (child.get("layers") or []):
             return False
         cb = layer_box(child)
         for si, rid, rb in refs:
             if si == own_si:
                 continue
-            if abs(cb["left"] - rb["left"]) <= 12 and abs(cb["top"] - rb["top"]) <= 12 \
-                    and abs(cb["width"] - rb["width"]) <= 12 and abs(cb["height"] - rb["height"]) <= 12:
+            if abs(cb["left"] - rb["left"]) <= tol and abs(cb["top"] - rb["top"]) <= tol \
+                    and abs(cb["width"] - rb["width"]) <= tol and abs(cb["height"] - rb["height"]) <= tol:
                 return True
         return False
 
@@ -409,14 +428,15 @@ def _collect(sketch):
             name = str(g.get("name") or "")
         else:
             raw_kids = list(s["overlays"])
-            base = s.get("bg_name") or (str(raw_kids[0].get("name") or "") if raw_kids else "散件")
-            name = "散件屏@%s(%s)" % (int(round(ox)), base[:18])
+            base = s.get("bg_name") or (str(raw_kids[0].get("name") or "") if raw_kids else lh["naming"]["floating_fallback"])
+            nmf = lh["naming"]
+            name = nmf["floating_fmt"] % (int(round(ox)), base[:nmf["floating_base_max"]])
         # 宽 >720 的嵌套整组副本不属于本屏（项目默认 720x1280，超过 720 必是另一个独立 UI）
         raw_kids = [c for c in raw_kids if not _foreign(c, si)]
         base_name = name
         seen[base_name] = seen.get(base_name, 0) + 1
         if seen[base_name] > 1:
-            name = base_name + "#" + str(seen[base_name])
+            name = base_name + lh["naming"]["dup_suffix"] + str(seen[base_name])
         kids = [k for k in (_to_node(c, ox, oy) for c in raw_kids) if k is not None]
         artboards.append({"name": name, "left": ox, "top": oy, "width": s["width"], "height": s["height"],
                           "children": len(kids)})
@@ -431,7 +451,7 @@ def to_raw_design(sketch):
         "boardName": str(board.get("name") or ""),
         "boardWidth": _num(board.get("width")),
         "boardHeight": _num(board.get("height")),
-        "sliceScale": _num(sketch.get("sliceScale")) or 2,
+        "sliceScale": _num(sketch.get("sliceScale")) or C.LANHU["slice_scale_default"],
         "artboards": artboards,
         "nodes": nodes,
     }

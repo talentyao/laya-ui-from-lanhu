@@ -23,8 +23,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.stdout.reconfigure(encoding="utf-8")
 import render_check as RC  # noqa: E402
+import ts_config as C  # noqa: E402
 
-PAINT = ("Image", "Label", "Button", "Prefab", "List", "Panel")
+PAINT = tuple(C.RENDER["paint_types"])
 
 # prefab 的 uuid -> 路径 索引在一次进程内共享（AssetIndex 默认每次渲染都重建全会话扫描）
 _SHARED = {}
@@ -155,7 +156,7 @@ def scan_unlinked(tree, list_name):
         if iw <= 0 or ih <= 0:
             continue
         inter = iw * ih
-        if inter < 24:
+        if inter < C.RENDER["list_min_inter"]:
             continue
         if nd["idx"] > lidx:
             # 叠在 List 之上：若它自身是被别的上层容器包着的整块浮层，也照实列出让模型判断
@@ -189,7 +190,8 @@ def _frame(d_lh, assets, list_name, single):
     return img
 
 
-def _label_bar(width, text, height=22):
+def _label_bar(width, text, height=None):
+    height = height or C.RENDER["list_check_label_height"]
     bar = Image.new("RGB", (max(1, width), height), (18, 18, 18))
     ImageDraw.Draw(bar).text((4, 3), text, font=RC._truetype(RC.FONT, 13), fill=(255, 255, 255))
     return bar
@@ -241,14 +243,15 @@ def main():
             above, below_cnt = scan_unlinked(u["tree"], li["name"])
             # 并排图：设计稿 | 只放1个item | 按repeat静态铺开
             gap = 6
+            bar_h = C.RENDER["list_check_label_height"]
             w, h = ref.size
-            strip = Image.new("RGB", (w * 3 + gap * 2, h + 22), (12, 12, 12))
+            strip = Image.new("RGB", (w * 3 + gap * 2, h + bar_h), (12, 12, 12))
             strip.paste(_label_bar(w, "设计稿(同区域)"), (0, 0))
             strip.paste(_label_bar(w, "模拟: 只放 1 个 item"), (w + gap, 0))
             strip.paste(_label_bar(w, "模拟: %dx%d 项静态" % (li["rx"], li["ry"])), (2 * (w + gap), 0))
-            strip.paste(ref, (0, 22))
-            strip.paste(c_one, (w + gap, 22))
-            strip.paste(c_multi, (2 * (w + gap), 22))
+            strip.paste(ref, (0, bar_h))
+            strip.paste(c_one, (w + gap, bar_h))
+            strip.paste(c_multi, (2 * (w + gap), bar_h))
             fn = "list_%02d_%s.png" % (u["index"], li["name"])
             strip.save(os.path.join(specs_dir, fn))
             oriented = "纵向 x%d" % li["ry"] if li["ry"] >= li["rx"] else "横向 x%d" % li["rx"]

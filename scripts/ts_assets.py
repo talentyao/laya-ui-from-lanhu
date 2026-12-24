@@ -13,7 +13,8 @@ def _norm_cands(nm):
     """图层名规整候选：去掉设计稿手滑打出的空格/重复下划线后再比（img_jbxt__xbt3 -> img_jbxt_xbt3）。"""
     s = str(nm or "").strip()
     out = []
-    for v in (re.sub(r"_+", "_", s.replace(" ", "_")), re.sub(r"_+", "_", s.replace(" ", "")), s.replace(" ", "")):
+    collapse = C.rx(C.NAMING["patterns"]["repeat_underscore"])
+    for v in (collapse.sub("_", s.replace(" ", "_")), collapse.sub("_", s.replace(" ", "")), s.replace(" ", "")):
         v = v.strip("_")
         if v and v != s and v not in out:
             out.append(v)
@@ -44,7 +45,7 @@ class Atlas:
         try:
             i = C.ATLAS_ORDER.index(parts[1])
         except ValueError:
-            i = 99
+            i = C.ASSET_RULES["atlas_rank_fallback"]
         return (i, len(rel), rel)
 
     def natural_size(self, rel):
@@ -84,8 +85,11 @@ class Atlas:
     @staticmethod
     def _strip_desc(nm):
         """去掉「缩放90」「（缩放90）」「透明度到80%」「选中」等设计器状态描述（半角/全角括号、*NN% 都认）。"""
-        s = re.sub(r"\s*[（(]\s*(?:缩放|透明度|改色|选中|置灰|高亮|透明)[^（）()]*[）)]\s*$", "", nm)
-        s = re.split(r"[_]?(?:缩放|透明度|改色|选中|置灰|高亮|透明)", s)[0]
+        s = nm
+        sd = C.NAMING["status_desc"]
+        for pat in sd["strip"]:
+            s = C.rx(pat).sub("", s)
+        s = C.rx(sd["split"]).split(s)[0]
         return s.strip()
 
     @classmethod
@@ -94,9 +98,11 @@ class Atlas:
         for base in (cls._strip_desc(nm), nm):
             if base and base != nm and base not in out:
                 out.append(base)
+        num_tail = C.rx(C.NAMING["patterns"]["num_tail"])
+        skip_suffix = C.NAMING["fuzzy"]["suffix_skip"]
         for x in list(out) + [nm]:
-            m = re.match(r"^(.*?)(\d+)$", x)
-            if m and not x.endswith("）"):
+            m = num_tail.match(x)
+            if m and not x.endswith(skip_suffix):
                 out.append(m.group(1))
         res = []
         for x in out:
@@ -144,14 +150,15 @@ def _bbox_fit(bb, sz, w, h):
         return None
     if bb[0] <= 0 and bb[1] <= 0 and bb[2] >= W and bb[3] >= H:
         return None                                  # 没有透明留白
+    bf = C.GEOM["bbox_fit"]
     rx, ry = W / float(w), H / float(h)
-    if abs(rx - ry) / max(rx, ry) < 0.10:
-        return None                                  # 整张与节点宽高比一致（差 <10%）：照旧拉伸到节点框即可，不改摆放
+    if abs(rx - ry) / max(rx, ry) < bf["ratio_diff"]:
+        return None                                  # 整张与节点宽高比一致：照旧拉伸到节点框即可，不改摆放
                                                      # （这里不套 _is_multistate：竖排多态是 btn_ 切图的特征，而 162x245 的名字底正好 4 倍高）
     cw, ch = bb[2] - bb[0], bb[3] - bb[1]
     if cw <= 0 or ch <= 0:
         return None
-    if abs(cw / float(w) - 1) <= 0.2 and abs(ch / float(h) - 1) <= 0.2:
+    if abs(cw / float(w) - 1) <= bf["content_tol"] and abs(ch / float(h) - 1) <= bf["content_tol"]:
         return (bb[0], bb[1], cw, ch)
     return None
 
@@ -159,16 +166,17 @@ def _bbox_fit(bb, sz, w, h):
 class SearchIndex:
     """美术资源目录（如 .../ui_export）里的散图索引：切图名 -> 绝对路径。"""
     EXTS = (".png", ".jpg", ".jpeg", ".webp")
-    PREF = tuple(C.ASSET_RULES["asset_search_pref"])
+    PREF = ()
 
     def __init__(self, dirs):
         self.dirs = [os.path.abspath(d) for d in dirs if d and os.path.isdir(d)]
+        exts = tuple(C.ASSET_RULES.get("search_exts") or self.EXTS)
         self.idx = defaultdict(list)
         for d in self.dirs:
             for root, _dirs, files in os.walk(d):
                 for f in files:
                     stem, ext = os.path.splitext(f)
-                    if ext.lower() in self.EXTS:
+                    if ext.lower() in exts:
                         p = os.path.join(root, f)
                         key = stem.strip().lower()
                         for k in [key] + _norm_cands(key):
@@ -181,7 +189,8 @@ class SearchIndex:
 
     def _pref(self, p):
         parts = p.replace("\\", "/").split("/")
-        r = min([parts.index(x) for x in self.PREF if x in parts] or [99])
+        prefs = C.ASSET_RULES.get("asset_search_pref") or []
+        r = min([parts.index(x) for x in prefs if x in parts] or [C.ASSET_RULES["search_rank_fallback"]])
         return (r, len(parts), p)
 
     def rel(self, p):
@@ -221,12 +230,14 @@ class SearchIndex:
         sz = self.size(p)
         if not sz or not w or not h or sz[0] <= 0 or sz[1] <= 0:
             return True
+        sf = C.GEOM["search_fit"]
         rx, ry = sz[0] / float(w), sz[1] / float(h)
-        if abs(rx - 1) <= 0.2 and abs(ry - 1) <= 0.2:
+        if abs(rx - 1) <= sf["ratio_tol"] and abs(ry - 1) <= sf["ratio_tol"]:
             return True
-        if abs(rx - ry) <= 0.15 and 1.4 <= rx <= 4.5:
+        if abs(rx - ry) <= sf["scale_ratio_tol"] and sf["scale_min"] <= rx <= sf["scale_max"]:
             return True
-        if is_btn and abs(rx - 1) <= 0.2 and 2 <= round(ry) <= 4 and abs(ry - round(ry)) <= 0.15:
+        if is_btn and abs(rx - 1) <= sf["btn_ratio_tol"] and sf["btn_states_min"] <= round(ry) <= sf["btn_states_max"] \
+                and abs(ry - round(ry)) <= sf["btn_ry_tol"]:
             return True
         if self.bbox_fit(p, w, h):
             return True

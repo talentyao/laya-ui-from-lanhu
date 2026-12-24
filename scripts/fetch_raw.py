@@ -16,13 +16,14 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lanhu_api as LA
+import ts_config as C
 
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("url")
-    ap.add_argument("--out", default=None, help="输出目录（默认 ./lanhu_raw）")
+    ap.add_argument("--out", default=None, help="输出目录（默认 ./<rules asset_rules.default_raw>）")
     ap.add_argument("--image-id", default=None, help="显式指定设计稿 id（覆盖 URL 里的）")
     ap.add_argument("--list", action="store_true", help="列出项目内所有设计稿")
     ap.add_argument("--keyword", default=None, help="配合 --list 过滤名称")
@@ -51,14 +52,15 @@ def main():
             print("%3d  %-28s %4sx%-4s %s" % (i + 1, d["name"], d["width"], d["height"], d["id"]))
         sys.exit(2)
 
-    out = os.path.abspath(args.out or "lanhu_raw")
+    out = os.path.abspath(args.out or C.ASSET_RULES["default_raw"])
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
     res = api.get_design_json(p["team_id"], p["project_id"], iid)
     raw = LA.to_raw_design(res["sketch"])
     if not raw["artboards"]:
-        print("!! 没识别到 720x1280 画板（board=%s %sx%s，顶层可见层 %d 个）" % (
-            raw["boardName"], raw["boardWidth"], raw["boardHeight"], len((res["sketch"].get("board") or {}).get("visible") or [])))
+        print("!! 没识别到 %dx%d 画板（board=%s %sx%s，顶层可见层 %d 个）" % (
+            int(C.CANVAS_W), int(C.CANVAS_H), raw["boardName"], raw["boardWidth"], raw["boardHeight"],
+            len((res["sketch"].get("board") or {}).get("visible") or [])))
     name = raw["boardName"]
     try:
         _, designs = api.list_designs(p["team_id"], p["project_id"])

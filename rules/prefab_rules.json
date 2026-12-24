@@ -1,10 +1,20 @@
 {
- "_doc": "公共 prefab 的分派线索（dataless anchors，只写「设计稿里哪些层组合 = 工程里的哪个公共 prefab」这一项目惯例；prefab 内部子节点 id / 真实 overrides 样例 / 脚本组件 uuid 一律由 project_facts.py 现扫工程得到，不在这里硬编码）。bind：detect 每项都要在同级命中（name+尺寸 或 skin=切图基名）；absorb 列出的层由 prefab 实例吸收；size_from_detect 用命中层尺寸做实例宽高；fill_text 把同区域设计稿文本填进 prefab 占位文案；override_bg 同步背景尺寸。kind=head_cluster：头像框+框内头像 → CommonHeadItem。progress：<底图> 与 <底图>$bar 成对 → PanelProgressBar。list_items：平铺等距行模板 → List.itemRender 直接用该 prefab。prefab 路径相对 <项目>/assets/，uuid 从同名 .meta 读，缺 .meta 则规则不生效。",
+ "_doc": "公共 prefab 的分派线索（dataless anchors，只写「设计稿里哪些层组合 = 工程里的哪个公共 prefab」这一项目惯例；prefab 内部子节点 id / 真实 overrides 样例 / 脚本组件 uuid 一律由 project_facts.py 现扫工程得到；脚本组件见 rules/scripts.json）。bind：detect 每项都要在同级命中（name+尺寸 或 skin=切图基名）；absorb 列出的层由 prefab 实例吸收；size_from_detect 用命中层尺寸做实例宽高；fill_text 把同区域设计稿文本填进 prefab 占位文案；override_bg 同步背景尺寸。kind=head_cluster：头像框+框内头像 → CommonHeadItem。progress：<底图> 与 <底图>$bar 成对 → PanelProgressBar。list_items：平铺等距行模板 → List.itemRender 直接用该 prefab。prefab 路径相对 <项目>/assets/，uuid 从同名 .meta 读，缺 .meta 则规则不生效。",
  "progress": {
   "prefab": "pages/common/PanelProgressBar.lh",
   "suffix": "$bar",
   "name": "bar",
-  "label_re": "^\\d+\\s*/\\s*\\d+\\s*%?$"
+  "label_re": "^\\d+\\s*/\\s*\\d+\\s*%?$",
+  "label_pad": 2,
+  "default_font_size": 20,
+  "stroke": 1,
+  "stroke_color": "#56575f",
+  "slots": {
+   "bg": "bgImg",
+   "bar_region": "pbPl",
+   "bar_img": "pbImg",
+   "label": "pbLb"
+  }
  },
  "bind": [
   {
@@ -73,6 +83,7 @@
    "size_from_detect": true,
    "fill_text": true,
    "override_bg": true,
+   "bg_target": "imgBg",
    "why": "弹窗底图 img_com_ejtk（宽 668，sizeGrid 223,0,175,0,0）：工程 207 处用 CommonDialogView（imgBg+labTitle+imgClose+btnClose）；实例只给 height 覆盖，标题/关闭图由设计稿文本与子层填入"
   },
   {
@@ -90,6 +101,9 @@
     "lvBgImg",
     "vipBgImg"
    ],
+   "frame_range": [80, 140],
+   "head_range": [40, 130],
+   "center_pad": 4,
    "why": "头像框(img_mp_*/img_zjm_txk*)+框内头像(img_wj_head*/head_*)：工程 95 处用 CommonHeadItem；静态预览用 overrides 把设计稿框/头像贴图填进 img_zjm_txk2/headImg 并隐藏 prefab 自带的等级/VIP/默认框"
   }
  ],
@@ -112,6 +126,15 @@
   "skin": "img_com_star",
   "list_child": "listStar",
   "name": "starList",
+  "star_size": 48,
+  "max_size": 64,
+  "min_count": 3,
+  "row_tol_px": 2,
+  "row_tol_frac": 0.2,
+  "size_tol": 2,
+  "gap_break_mul": 1.6,
+  "pitch_tol_px": 2,
+  "pitch_tol_frac": 0.12,
   "why": "多颗星统一 HeroStarListItem 预制体（工程 60 处，内部 listStar 叶模板 img_com_star 48×48、默认 repeatX=5 spaceX=-5）：设计稿里横排等距的同尺寸 img_com_star 合成一个实例，anchor 0.5、scale=单星尺寸÷48，用 overrides 把 repeatX/spaceX/width 调成设计稿星数/星距"
  },
  "cost": {
@@ -120,6 +143,12 @@
   "text_child": "decLb",
   "name": "costItem",
   "icon_max": 56,
+  "icon_min": 20,
+  "gap_min": -4,
+  "gap_max": 18,
+  "edge_pad": 4,
+  "y_offset": 20,
+  "default_font_size": 22,
   "text_re": "^\\d[\\d.,]*万?(/\\d[\\d.,]*万?)?$",
   "why": "消耗/货币显示：小图标 + 紧挨着的数量文本 → CostIconText 预制体（内部 icon Image 102×102 scale 0.4 + decLb Label x=40）；工程 FairnessTalentView/FairnessSummonView/Act10014_1View 等 36 处的写法，icon.skin 与 decLb.text 用 overrides 填设计值"
  },
@@ -128,6 +157,7 @@
   "w": 102,
   "h": 102,
   "tol": 4,
+  "fit_tol": 3,
   "list_name": "listAward",
   "why": "道具/奖励格：工程 281 处用 IconItem（102×102 空壳，运行时按 itemId 填图标与数量），奖励列表惯例 List 名 listAward、repeatX=个数、spaceX=列距-102、itemRender=IconItem 预制体实例（IconTweenItem 是同一格子的入场动画变体，只有 13 处）",
   "name": "IconItem",

@@ -29,6 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import user_config as UC  # noqa: E402
+import ts_config as C  # noqa: E402
 sys.stdout.reconfigure(encoding="utf-8")
 
 
@@ -93,7 +94,7 @@ def main():
     if not sdirs:
         print("! 未配置缺失图片搜索路径（asset_search），本次只查工程 atlas；找不到的图片会在缺图清单里提醒")
 
-    work = os.path.abspath(args.work or os.path.join("lanhu_out", name))
+    work = os.path.abspath(args.work or os.path.join(C.ASSET_RULES["default_work_dir"], name))
     os.makedirs(work, exist_ok=True)
     raw_args = [args.url, "--out", work]
     run("fetch_raw.py", raw_args, allow_codes=(0, 2))

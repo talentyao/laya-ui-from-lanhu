@@ -4,13 +4,17 @@ import copy
 from collections import defaultdict
 
 import ts_config as C
-from ts_config import ITEM_LIST_COMP
 from ts_geom import (_degenerate, extent, _off_canvas, _node_wh, _rect, _rarea, _rinter,
                      _runion, _shift_node, _group_stem, CANVAS_W, CANVAS_H,
                      _srect, _shift_spec, _spec_kind, _spec_des, _isame_slot, _vbase)
 from ts_names import clean_name, dedup, norm_base, num
 
 AREA = CANVAS_W * CANVAS_H
+
+
+def _canvas_area():
+    return C.CANVAS_W * C.CANVAS_H
+
 def _ag_make_group(members, nm, kind, used):
         r = _runion([e["r"] for e in members])
         gx, gy = r[0], r[1]
@@ -28,12 +32,16 @@ def _ag_inset(ents_list, idxs, g):
 
 def _ag_surface_absorb(ents, used, log):
     # ---- A 底板吸收（从小到大处理底板，角标/小底板先成组再被更大的底板吸收）----
+    lg = C.GEOM["layout"]
+    area = _canvas_area()
+    max_a = area * C.SURFACE_MAX_FRAC
+    cover = lg["surface_absorb_cover"]
     while True:
         cand = sorted((_rarea(ents[i]["r"]), i) for i, e in enumerate(ents)
-                      if e["kind"] is None and e["n"].get("type") == "Image" and 0 < _rarea(ents[i]["r"]) <= AREA * C.SURFACE_MAX_FRAC)
+                      if e["kind"] is None and e["n"].get("type") == "Image" and 0 < _rarea(ents[i]["r"]) <= max_a)
         done = False
         surfs = [(i, _rarea(e["r"]), e["r"]) for i, e in enumerate(ents)
-                 if e["kind"] is None and e["n"].get("type") == "Image" and 0 < _rarea(e["r"]) <= AREA * C.SURFACE_MAX_FRAC]
+                 if e["kind"] is None and e["n"].get("type") == "Image" and 0 < _rarea(e["r"]) <= max_a]
         for sa, i in cand:
             s = ents[i]
             sr = s["r"]
@@ -46,11 +54,11 @@ def _ag_surface_absorb(ents, used, log):
                 ea = _rarea(e["r"])
                 if ea <= 0 or ea >= sa:
                     continue
-                if _rinter(e["r"], sr) / ea < 0.7:
+                if _rinter(e["r"], sr) / ea < cover:
                     continue
                 # 只归「最上层盖住它的那块底板」：提示气泡的气泡底画在加成格之上，压住格子的那行字属于气泡，
                 # 不能被格子底图吸走（否则气泡只剩半截）
-                top = max((si for si, ar, rr in surfs if ar > ea and _rinter(e["r"], rr) / ea >= 0.7), default=i)
+                top = max((si for si, ar, rr in surfs if ar > ea and _rinter(e["r"], rr) / ea >= cover), default=i)
                 if top != i:
                     continue
                 mem.append(j)
@@ -72,6 +80,7 @@ def _ag_surface_absorb(ents, used, log):
 
 def _ag_collapse(ents, ctx, used):
     # ---- B1 单孩子 Box 壳（孩子和盒子一样大且贴 0,0）→ 用孩子替换 ----
+    ct = C.GEOM["layout"]["collapse_tol"]
     def collapse(ents):
         out = []
         for e in ents:
@@ -80,7 +89,7 @@ def _ag_collapse(ents, ctx, used):
             if n.get("type") == "Box" and len(ch) == 1:
                 c = ch[0]
                 cr = _rect(c, ctx)
-                if abs(cr[0]) <= 3 and abs(cr[1]) <= 3 and abs(cr[2] - (r[2] - r[0])) <= 3 and abs(cr[3] - (r[3] - r[1])) <= 3:
+                if abs(cr[0]) <= ct and abs(cr[1]) <= ct and abs(cr[2] - (r[2] - r[0])) <= ct and abs(cr[3] - (r[3] - r[1])) <= ct:
                     c2 = _shift_node(c, -r[0], -r[1])
                     c2["props"]["name"] = dedup(used, (c2.get("props") or {}).get("name") or "box")
                     out.append({"n": c2, "r": r, "kind": e["kind"] or ("surface" if id(c) in C.AUTO_NODE_IDS else None)})
@@ -91,6 +100,7 @@ def _ag_collapse(ents, ctx, used):
 
 def _ag_dissolve(ents, ctx, used, log):
     # ---- B2 散装托盘：Box 的孩子全是同规格、互不相交的底板小组（组 11 = 并排两格）→ 提级为独立小组 ----
+    lg = C.GEOM["layout"]
     def dissolve(ents):
         out = []
         for e in ents:
@@ -98,10 +108,10 @@ def _ag_dissolve(ents, ctx, used, log):
             ch = n.get("children") or []
             if n.get("type") == "Box" and len(ch) >= 2 and all(c.get("type") == "Box" and (c.get("children") or []) and id(c) in C.AUTO_NODE_IDS for c in ch):
                 crs = [_rect(c, ctx) for c in ch]
-                disj = all(_rinter(crs[a], crs[b]) <= 0.02 * max(1.0, min(_rarea(crs[a]), _rarea(crs[b])))
+                disj = all(_rinter(crs[a], crs[b]) <= lg["dissolve_inter_frac"] * max(1.0, min(_rarea(crs[a]), _rarea(crs[b])))
                            for a in range(len(ch)) for b in range(a + 1, len(ch)))
                 areas = [_rarea(x) for x in crs]
-                if disj and areas and max(areas) <= min(areas) * 1.6:
+                if disj and areas and max(areas) <= min(areas) * lg["dissolve_area_ratio"]:
                     log("%s(托盘) 拆成 %d 个独立小组" % ((n.get("props") or {}).get("name"), len(ch)))
                     for c, cr in zip(ch, crs):
                         c2 = _shift_node(c, -r[0], -r[1])
@@ -114,6 +124,7 @@ def _ag_dissolve(ents, ctx, used, log):
 
 def _ag_merge_overlap(ents, used, log):
     # ---- C1 相交 Box 合并 ----
+    lg = C.GEOM["layout"]
     def merge_overlap(ents):
         while True:
             hit = None
@@ -127,7 +138,7 @@ def _ag_merge_overlap(ents, used, log):
                     inter = _rinter(ents[i]["r"], ents[j]["r"])
                     # 两块大小相当（min/max ≥ 0.5）且相交 ≥ 较小者 60% 才算同一块（标题+分割线 与 格子区）；
                     # 小卡片整个落在大容器里(面积差几个量级)不算——那是从属关系，不能并进外层
-                    if inter >= 0.6 * min(ra, rb) and min(ra, rb) >= 0.5 * max(ra, rb):
+                    if inter >= lg["merge_overlap_frac"] * min(ra, rb) and min(ra, rb) >= lg["merge_area_ratio"] * max(ra, rb):
                         hit = (i, j, inter / min(ra, rb))
                         break
                 if hit:
@@ -145,14 +156,16 @@ def _ag_merge_overlap(ents, used, log):
     return merge_overlap(ents)
 
 def _ag_band_leaves(ents, used, log):
-    # ---- C2 行带：散层（文字/小图/小 prefab/Button）上下间隙 ≤12 且左右间隙 ≤12 的连通块 → 一行 Box ----
+    # ---- C2 行带：散层（文字/小图/小 prefab/Button）上下间隙 ≤band_gap 且左右间隙 ≤band_gap 的连通块 → 一行 Box ----
+    lg = C.GEOM["layout"]
+    area = _canvas_area()
     def band_leaves(ents):
         def ok(e):
             t = e["n"].get("type")
             a = _rarea(e["r"])
-            if a <= 0 or a > AREA * C.SURFACE_MAX_FRAC or e["kind"] is not None or t in ("Box", "List"):
+            if a <= 0 or a > area * C.SURFACE_MAX_FRAC or e["kind"] is not None or t in ("Box", "List"):
                 return False
-            return t in ("Label", "Image", "Button", "Prefab") and (t != "Prefab" or a <= AREA * 0.05)
+            return t in lg["band_types"] and (t != "Prefab" or a <= area * lg["band_prefab_area_frac"])
         idx = [i for i, e in enumerate(ents) if ok(e)]
         par = {i: i for i in idx}
         def find(x):
@@ -160,11 +173,12 @@ def _ag_band_leaves(ents, used, log):
                 par[x] = par[par[x]]
                 x = par[x]
             return x
+        gap = lg["band_gap"]
         for a in range(len(idx)):
             for b in range(a + 1, len(idx)):
                 i, j = idx[a], idx[b]
                 ri, rj = ents[i]["r"], ents[j]["r"]
-                if max(ri[1], rj[1]) - min(ri[3], rj[3]) <= 12 and max(ri[0], rj[0]) - min(ri[2], rj[2]) <= 12:
+                if max(ri[1], rj[1]) - min(ri[3], rj[3]) <= gap and max(ri[0], rj[0]) - min(ri[2], rj[2]) <= gap:
                     par[find(i)] = find(j)
         comp = defaultdict(list)
         for i in idx:
@@ -219,6 +233,7 @@ def _ag_merge_grid_lists(ents, stats, log):
         return not contains
 
     def merge_grid_lists(ents):
+        lg = C.GEOM["layout"]
         buckets = defaultdict(list)
         for i, e in enumerate(ents):
             n = e["n"]
@@ -242,10 +257,10 @@ def _ag_merge_grid_lists(ents, stats, log):
                 a, b = ents[cur[-1]], ents[i]
                 pitch = b["r"][1] - a["r"][1]
                 if len(cur) == 1:
-                    ok = pitch >= (a["r"][3] - a["r"][1]) * 0.8
+                    ok = pitch >= (a["r"][3] - a["r"][1]) * lg["gridlist_min_pitch_frac"]
                 else:
                     p0 = ents[cur[1]]["r"][1] - ents[cur[0]]["r"][1]
-                    ok = abs(pitch - p0) <= max(2.0, p0 * 0.02)
+                    ok = abs(pitch - p0) <= max(lg["gridlist_pitch_tol_px"], p0 * lg["gridlist_pitch_tol_frac"])
                 if ok and not any(k not in cur and k != i and blocks(ents[k]["r"], ents[cur[0]]["r"], b["r"])
                                   for k in range(len(ents))):
                     cur.append(i)
@@ -285,7 +300,6 @@ def auto_group(kids, ctx=None, stats=None):
     """
     if not C.AUTO_GROUP or len(kids) < 2:
         return kids
-    AREA = CANVAS_W * CANVAS_H
     ents = [{"n": k, "r": _rect(k, ctx), "kind": None} for k in kids]
     used = set((k.get("props") or {}).get("name") for k in kids)
     glog = stats.setdefault("groups", []) if stats is not None else None
@@ -318,7 +332,8 @@ def tidy(ents):
     if len(mov) + len(overlay) < 2:
         return ents
     slots = sorted(mov + overlay)
-    new = sorted((ents[i] for i in mov), key=lambda e: (round(e["r"][1] / 8.0), e["r"][0])) + [ents[i] for i in sorted(overlay)]
+    q = C.GEOM["layout"]["tidy_row_quantum"]
+    new = sorted((ents[i] for i in mov), key=lambda e: (round(e["r"][1] / q), e["r"][0])) + [ents[i] for i in sorted(overlay)]
     out = list(ents)
     for pos, e in zip(slots, new):
         out[pos] = e
@@ -358,10 +373,11 @@ def _merge_spec_variants(tpl_children, other_cells, stats=None, label=""):
                 continue                       # 同槽位同文本：数据变体，忽略
             if k == "text":
                 p1, p2 = entries, c.get("props") or {}
+                cm = C.GEOM["compat"]
                 for e in entries:
                     q = e["node"].get("props") or {}
                     if e["kind"] == "text" and _isame_slot(e["rect"], r) and \
-                            abs(num(q.get("fontSize", 0) or 0) - num(p2.get("fontSize", 0) or 0)) <= 2 and \
+                            abs(num(q.get("fontSize", 0) or 0) - num(p2.get("fontSize", 0) or 0)) <= cm["text_size_tol"] and \
                             str(q.get("color") or "").lower() == str(p2.get("color") or "").lower():
                         hit = e
                         break
@@ -374,7 +390,9 @@ def _merge_spec_variants(tpl_children, other_cells, stats=None, label=""):
                     if str((e["node"].get("props") or {}).get("skin") or "") == str((c.get("props") or {}).get("skin") or ""):
                         hit = e
                         break
-                    if abs(w1 - w2) <= max(6, 0.12 * max(w1, w2)) and abs(h1 - h2) <= max(6, 0.12 * max(h1, h2)):
+                    cm = C.GEOM["compat"]
+                    if abs(w1 - w2) <= max(cm["image_min_tol"], cm["image_frac"] * max(w1, w2)) and \
+                            abs(h1 - h2) <= max(cm["image_min_tol"], cm["image_frac"] * max(h1, h2)):
                         hit = e
                         break
             elif k == "container":
@@ -402,6 +420,7 @@ def _pg_cxy(r):
     return ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0)
 
 def _pg_collect(children):
+    gr = C.GEOM["grid"]
     used = set((c.get("props") or {}).get("name") for c in children if isinstance(c, dict))
     box_bases = set(norm_base(((c.get("props") or {}).get("name")) or "") for c in children
                     if isinstance(c, dict) and c.get("type") == "Box" and (c.get("children") or []))
@@ -411,11 +430,11 @@ def _pg_collect(children):
             continue
         r = _srect(n)
         w, h = r[2] - r[0], r[3] - r[1]
-        if w < 48 or h < 48:
+        if w < gr["min_cell"] or h < gr["min_cell"]:
             continue
         ch = n.get("children") or []
         inner = None
-        if 2 <= len(ch) <= 3:
+        if gr["wrap_children_min"] <= len(ch) <= gr["wrap_children_max"]:
             for c in ch:
                 if not isinstance(c, dict) or c.get("type") != "Box" or not (c.get("children") or []):
                     continue
@@ -425,7 +444,8 @@ def _pg_collect(children):
                 # （否则卡片自身「底图 + 内容 Box」也会被误拆成内容 Box）
                 if norm_base(((c.get("props") or {}).get("name")) or "") not in box_bases:
                     continue
-                if cw * chh >= 0.5 * w * h and cr[0] >= -1 and cr[1] >= -1 and cr[2] <= w + 1 and cr[3] <= h + 1:
+                et = gr["wrap_edge_tol"]
+                if cw * chh >= gr["wrap_inner_area_frac"] * w * h and cr[0] >= -et and cr[1] >= -et and cr[2] <= w + et and cr[3] <= h + et:
                     inner = (c, (r[0] + cr[0], r[1] + cr[1], r[0] + cr[2], r[1] + cr[3]))
                     break
         if inner is not None:
@@ -433,24 +453,26 @@ def _pg_collect(children):
             wrappers.add(id(n))
         else:
             cells.append({"n": n, "r": r, "wrap": None})
-    if len(cells) < 3:
+    if len(cells) < gr["min_cells"]:
         return None
     return (cells, wrappers, used)
 
 def _pg_fam(cells):
+    gr = C.GEOM["grid"]
     wmed = sorted(c["r"][2] - c["r"][0] for c in cells)[len(cells) // 2]
     hmed = sorted(c["r"][3] - c["r"][1] for c in cells)[len(cells) // 2]
     fam = [c for c in cells
-           if abs((c["r"][2] - c["r"][0]) - wmed) <= max(8, 0.12 * wmed)
-           and abs((c["r"][3] - c["r"][1]) - hmed) <= max(8, 0.12 * hmed)]
-    if len(fam) < 3:
+           if abs((c["r"][2] - c["r"][0]) - wmed) <= max(gr["family_tol_px"], gr["family_tol_frac"] * wmed)
+           and abs((c["r"][3] - c["r"][1]) - hmed) <= max(gr["family_tol_px"], gr["family_tol_frac"] * hmed)]
+    if len(fam) < gr["min_cells"]:
         return None
     mw = sorted(c["r"][2] - c["r"][0] for c in fam)[len(fam) // 2]
     mh = sorted(c["r"][3] - c["r"][1] for c in fam)[len(fam) // 2]
     return (fam, mw, mh)
 
 def _pg_rows_runs(fam, mh):
-    tol_y = max(6.0, 0.10 * mh)
+    gr = C.GEOM["grid"]
+    tol_y = max(gr["row_tol_px"], gr["row_tol_frac"] * mh)
     rows = []
     for c in sorted(fam, key=lambda c: _pg_cxy(c["r"])[1]):
         cy = _pg_cxy(c["r"])[1]
@@ -467,7 +489,7 @@ def _pg_rows_runs(fam, mh):
         for c in cs[2:]:
             p0 = _pg_cxy(seg[-1]["r"])[0] - _pg_cxy(seg[-2]["r"])[0]
             p1 = _pg_cxy(c["r"])[0] - _pg_cxy(seg[-1]["r"])[0]
-            if abs(p1 - p0) <= max(4.0, 0.06 * max(p0, p1)):
+            if abs(p1 - p0) <= max(gr["pitch_tol_px"], gr["pitch_tol_frac"] * max(p0, p1)):
                 seg.append(c)
             else:
                 runs.append((ri, seg))
@@ -476,12 +498,13 @@ def _pg_rows_runs(fam, mh):
     return (rows, runs)
 
 def _pg_cands(rows, runs, children, wrappers, mh):
+    gr = C.GEOM["grid"]
     cands = []
     for ri, seg in runs:
         k = len(seg)
         xs = [_pg_cxy(c["r"])[0] for c in seg]
         pitchX = (xs[-1] - xs[0]) / float(k - 1)
-        tol_x = max(8.0, 0.05 * pitchX)
+        tol_x = max(gr["col_tol_px"], gr["col_tol_frac"] * pitchX)
 
         def compat(rj):
             ocs = sorted(rows[rj]["cells"], key=lambda c: _pg_cxy(c["r"])[0])
@@ -498,7 +521,7 @@ def _pg_cands(rows, runs, children, wrappers, mh):
             if ocs is None:
                 break
             gap = last_cy - rows[rj]["cy"]
-            if gap < mh * 0.8 or (gap0 is not None and abs(gap - gap0) > max(4.0, 0.10 * gap0)):
+            if gap < mh * gr["row_gap_min_frac"] or (gap0 is not None and abs(gap - gap0) > max(gr["row_gap_tol_px"], gr["row_gap_tol_frac"] * gap0)):
                 break
             above.append((rj, ocs))
             last_cy, gap0 = rows[rj]["cy"], gap
@@ -508,17 +531,17 @@ def _pg_cands(rows, runs, children, wrappers, mh):
             if ocs is None:
                 break
             gap = rows[rj]["cy"] - last_cy
-            if gap < mh * 0.8 or (gap0 is not None and abs(gap - gap0) > max(4.0, 0.10 * gap0)):
+            if gap < mh * gr["row_gap_min_frac"] or (gap0 is not None and abs(gap - gap0) > max(gr["row_gap_tol_px"], gr["row_gap_tol_frac"] * gap0)):
                 break
             below.append((rj, ocs))
             last_cy, gap0 = rows[rj]["cy"], gap
         grid = list(reversed(above)) + [(ri, seg)] + below
-        if len(grid) == 1 and k < 3:
+        if len(grid) == 1 and k < gr["min_cells"]:
             continue
         cys = [rows[rj]["cy"] for rj, _ in grid]
         if len(cys) >= 3:
             ds = [cys[i + 1] - cys[i] for i in range(len(cys) - 1)]
-            if max(ds) - min(ds) > max(4.0, 0.06 * max(ds)):
+            if max(ds) - min(ds) > max(gr["row_pitch_tol_px"], gr["row_pitch_tol_frac"] * max(ds)):
                 continue
         cells_g = [c for _, sg in grid for c in sg]
         grect = (min(c["r"][0] for c in cells_g), min(c["r"][1] for c in cells_g),
@@ -531,9 +554,9 @@ def _pg_cands(rows, runs, children, wrappers, mh):
             if id(n) in mids or id(n) in wrappers:
                 continue
             inter = _rinter(grect, _srect(n))
-            if inter <= 16:
+            if inter <= gr["overlay_skip_px"]:
                 continue
-            if inter > 0.30 * ga:
+            if inter > gr["overlay_max_frac"] * ga:
                 bad = True
                 break
             overlays.append(n)
@@ -572,7 +595,8 @@ def _pg_emit(cd, cur, used, used_ids, mw, mh, stats):
     used_ids.update(id(c["n"]) for c in cells_g)
     grect = cd["grect"]
     ox, oy = grect[0], grect[1]
-    tps = [c for c in cells_g if abs((c["r"][2] - c["r"][0]) - mw) <= 1 and abs((c["r"][3] - c["r"][1]) - mh) <= 1]
+    ttol = C.GEOM["grid"]["template_size_tol"]
+    tps = [c for c in cells_g if abs((c["r"][2] - c["r"][0]) - mw) <= ttol and abs((c["r"][3] - c["r"][1]) - mh) <= ttol]
     tp = (tps or cells_g)[0]
     tpl_children = [copy.deepcopy(c) for c in tp["n"].get("children") or []]
     others = [[copy.deepcopy(c) for c in (cc["n"].get("children") or [])] for cc in cells_g if cc is not tp]
@@ -598,7 +622,7 @@ def _pg_emit(cd, cur, used, used_ids, mw, mh, stats):
     lst = {"type": "List", "props": {"name": nm, "x": num(ox), "y": num(oy),
                                      "width": num(W), "height": num(totalH),
                                      "repeatX": k, "repeatY": nrows, "spaceX": num(sx), "spaceY": num(sy),
-                                     "scrollType": 2, "_comp": ITEM_LIST_COMP}, "children": [item]}
+                                     "scrollType": 2, "_comp": C.ITEM_LIST_COMP}, "children": [item]}
     # 成员格 + 其外层高亮框包装整块删掉（内容都已进 item 模板）；其余浮动叠加层（提示气泡等）挪到 List 之后
     mem_ids = set(id(c["n"]) for c in cells_g) | set(id(c["wrap"]) for c in cells_g if c["wrap"] is not None)
     ov_ids = set(id(o) for o in cd["overlays"])
@@ -639,7 +663,7 @@ def promote_grids(children, stats=None):
     高亮框/光效包壳（v1.6.12）：Box（2~3 孩子、含 1 个 ≥50% 面积的同族子 Box）→ 子 Box 当格子，
     外壳整块移除，边框/光效子节点平移并进模板最上层（item 选中态特性，不作 List 叠加层）；
     压在网格上的浮动提示（气泡等，与网格区交集 ≤30%）保留为上层兄弟并记 decisions，>30% 压住就不算网格。"""
-    if not children or len(children) < 3:
+    if not children or len(children) < C.GEOM["grid"]["min_cells"]:
         return children
     cxy = _pg_cxy
     got = _pg_collect(children)

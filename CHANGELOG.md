@@ -2,6 +2,38 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.24] - 2026-12-24
+
+继续推进「脚本不写死项目规则」：把散落在 `scripts/` 里的业务常量 / 正则 / 阈值 / 文案 / 平台参数全部收进 `rules/*.json`，脚本只保留算法与通用兜底；`to_specs.py --rules <dir>` 经 `ts_config.apply_rules()` 一次性热加载全部规则（内置 `rules/` 打底、同名文件顶层键部分覆盖）。行为零变化：原有 86 例单测全过、各入口 `--help` 冒烟正常。
+
+### Added
+
+- 新建规则文件（均带 `_doc` 说明，`--rules <dir>` 可整体或部分覆盖）：
+  - `rules/naming.json`：切图名清理正则、ASCII 化与类型兜底名、占位(junk)名正则、保留名、`template_name`、`item_reuse` 命名（`View`/`Item` 后缀与第 N 个格式）、`button_prefix`、占位文案 `placeholder_texts`、`text_node` 默认字号/颜色/折行高度比、`status_desc`、`fuzzy`、`effect_re`、`vbase`、`group_stem_prefixes`、`view_names`、`dedup`。
+  - `rules/geometry.json`：画板尺寸与标准画板匹配区间、`extent`/`same_slot`/`compat`/`multistate`/`size_mismatch_ratio`、`bbox_fit`（透明留白对齐）、`search_fit`（素材尺寸拟合）、`button_selected`/`button_label`、`layout`（auto_group 吸收/塌缩/合并/操作行带阈值）、`grid`（promote_grids 网格与叠加层阈值）、`lists`（找 List/变高 List/嵌套合并/行变体阈值）、`build`（按钮/文本/List 落位与检测容差）、`regroup`（重分组工具尺寸/成行量化）。
+  - `rules/styles.json`：按钮 `stateNum` 2/3 态推断（比例/纵横比/高宽容差/短表容差）、默认字号与字色、标签默认值、子 Label 名。
+  - `rules/scripts.json`：`ItemListRenderHandler.ts` / `Button.ts` / `Reddot.ts` 组件 uuid+scriptPath、`fact_script_patterns`、`scan_patterns`。
+  - `rules/classify.json`：图层名/默认名/纯色/中文正则、缺失分类文案与排序、整屏/大图阈值、`missing.md` 图例 `notes`。
+  - `rules/render.json`：兜底字体候选、渲染画布底色、prefab 展开深度与显示名表、占位文案、`FontClip` 默认数字表、字号/颜色默认值、溢出容差、List 校验绘制类型/最小交集面积/标签条高。
+  - `rules/lanhu.json`：蓝湖 base URL/Referer/cookie 路径/UA、画板组与整屏图层识别区间、散件屏/浮层归属阈值、跳过图层名与前缀、散件屏命名格式。
+  - `rules/asset_rules.json` 增补：`atlas_rank_fallback`/`search_rank_fallback`、`search_exts`、`default_raw`、`default_found_dir`、`cover_pv_dir`/`cover_pv_prefix`、`facts_skip_dirs`/`meta_scan_skip_dirs`、`facts_cache_dir`/`facts_cache_key_len`、`default_work_dir`。
+  - `rules/prefab_rules.json` 增补：`progress` 槽位/字号/描边/`label_pad`、`common_head`/`star_row`/`cost`/`icon_item`/`common_dialog` 检测阈值与子节点名。
+  - `rules/bootstrap.json` 增补：`laya_url`、`mcp_json`、`cookie_file`、`install_dir`、`fallback_dirs`、`python_deps`/`required_deps`、`npm_install_cmd`/`npm_build_cmd`、`mcp_names`。
+- `ts_config.py` 成为唯一规则入口：`_merged()`（内置打底 + 自定义目录顶层键覆盖）、`apply_rules(rules_dir)` 一次性重载到模块全局、`rx()` 正则编译缓存；新增全局 `NAMING/GEOM/STYLES/RENDER/SCRIPT_RULES/CLASSIFY/LANHU`。
+- 单测 +3（89 例）：`TestRulesExternalized`——规则文件与必需键齐全；脚本里不再出现业务 uuid / 字体路径 / 平台域名等写死字面量（`regroup.py` 不再带组件副本、`render_check.py` 不再写死画板与占位表）；临时 rules 目录部分覆盖后 `apply_rules` 热生效且未覆盖键保留内置值。
+
+### Changed
+
+- `ts_names/ts_assets/ts_geom/ts_layout/ts_lists/ts_build`：全部阈值/正则/名字/文案/uuid 改为读 `C.NAMING/GEOM/STYLES/CLASSIFY/SCRIPT_RULES/ASSET_RULES`，不再各自持有 `ITEM_LIST_COMP`/`BUTTON_SCRIPT` 等副本；`ICON_ITEM_DEFAULT` 常量删除。
+- `to_specs.py`：`setup_config` 改调 `C.apply_rules(args.rules)`；`--raw` 默认由 `ASSET_RULES.default_raw` 决定；画板匹配区间与默认尺寸读 `GEOM.canvas_match`/`CANVAS_W/H`；分类常量改读 `C.ACTIONABLE/C.CONFIRM_ONLY/C.MISSING_ORDER`；`missing.md` 图例读 `CLASSIFY.notes`。
+- `render_check.py` / `list_check.py`：渲染参数与绘制类型读 `render.json`；`regroup.py` 模板名/尺寸阈值读 `naming.json`/`geometry.json`；`project_facts.py` 的扫描正则/skip 目录/缓存目录读 `scripts.json`/`asset_rules.json`；`lanhu_api.py`/`fetch_raw.py` 读 `lanhu.json` 与 `asset_rules.json`；`build_lh.py` 的 Label 默认值与 item 命名读 `naming.json`；`bootstrap.py`/`laya_mcp.py`/`pipeline.py` 的入口地址、依赖与默认工作目录读 `bootstrap.json`/`asset_rules.json`。
+- `SKILL.md`「写死点与模型判断边界」更新为完整规则文件清单；`README.md` 目录树与版本表、`SKILL.md` 目录树与单测例数同步；`VERSION` 升 1.6.24。
+
+### 验证
+
+- `python -m unittest discover -s tests -p "test_*.py"`：89 例全过（原 86 例零回归 + 3 例新契约）。
+- `python -m compileall -q scripts tests` 通过；render_check/regroup/list_check/project_facts/to_specs/build_lh/bootstrap/fetch_raw/pipeline/user_config `--help` 冒烟均正常退出。
+
 ## [1.6.23] - 2026-12-24
 
 秘境冲榜稿（`image_id=5b2b42a7-…`）模型复核时撞到的三类结构，脚本侧原来要么落错、要么画不出：位图数字条被当普通 `Image` 压成花字、找不到办法把「另一种行状态」的按钮并进 item 模板、整屏大背景缺图时渲染黑底。本版把这三类做成**模型可手写、落盘与渲染都支持**的能力（自动识别未做，仍由模型对着渲染图判断并改 `specs.json`）。

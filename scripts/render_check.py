@@ -15,21 +15,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.stdout.reconfigure(encoding="utf-8")
 from common import default_project as _default_project
+import ts_config as C
 
 
 DEFAULT_PROJECT = _default_project()
 # 默认字体（工程没有 PlayerSettings.defaultFont 时的兜底）：按平台找第一个存在的字体，
 # 不能写死 Windows 路径——CI 在 Linux 上跑，找不到字体会让文本排版/溢出检查全部失效。
-_FONT_CANDIDATES = (
-    r"C:\Windows\Fonts\msyh.ttc",
-    r"C:\Windows\Fonts\simhei.ttf",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "/System/Library/Fonts/PingFang.ttc",
-    "/Library/Fonts/Arial Unicode.ttf",
-)
+_FONT_CANDIDATES = tuple(C.RENDER["font_candidates"])
 
 
 def _default_font():
@@ -51,10 +43,8 @@ def _truetype(path, size):
             return ImageFont.load_default(size=size)
         except Exception:
             return ImageFont.load_default()
-PF_NAMES = {"89f7bd99": "HomeHeadResourceView", "00b0bb56": "Button1", "4b32ffc4": "Button2", "b81c5e01": "IconItem",
-            "e2759059": "HeroHeadItem", "f2ed88a3": "CommonHeadItem", "c3e3c0e2": "CostIconText",
-            "a23ca623": "PanelProgressBar", "8c222ffe": "CommonItem", "2a559fea": "CommonDialogView"}
-W, H = 720, 1280
+PF_NAMES = dict(C.RENDER["prefab_names"])
+W, H = C.CANVAS_W, C.CANVAS_H
 
 
 def slice9(im, w, h, grid):
@@ -77,7 +67,7 @@ def slice9(im, w, h, grid):
 
 class AssetIndex:
     """uuid -> 资源绝对路径（惰性遍历 assets 下的 *.meta，仅在遇到 res:// 或 prefab 实例时才建）。"""
-    EXTS = (".png", ".jpg", ".jpeg", ".webp", ".lh")
+    EXTS = tuple(C.RENDER["asset_exts"])
 
     def __init__(self, assets):
         self.assets = assets
@@ -222,7 +212,8 @@ def _project_font(assets):
 
 def render_lh(d_lh, assets):
     # v1.6.23：根节点 bgColor 先铺底色（设计稿大背景缺图时模型会按取样色写 root.bgColor）
-    _bg = _color(d_lh.get("bgColor"), (0, 0, 0, 255)) if d_lh.get("bgColor") else (0, 0, 0, 255)
+    _bg0 = tuple(C.RENDER["canvas_bg"])
+    _bg = _color(d_lh.get("bgColor"), _bg0) if d_lh.get("bgColor") else _bg0
     canvas = Image.new("RGBA", (W, H), _bg)
     stat = {"image": 0, "label": 0, "box": 0, "list": 0, "button": 0, "prefab": 0, "label_overflow": 0, "placeholder": 0}
     missing = []
@@ -303,7 +294,8 @@ def render_lh(d_lh, assets):
             dr.text((left + lx, top + y0 + i * pitch), ln, font=fnt, fill=fill, anchor="la",
                     stroke_width=sw, stroke_fill=_color(stroke_color, (0, 0, 0, 255)))
         # 溢出：横向超框（未折行时）或纵向超框（固定高、非自适应）
-        over = (not word_wrap and block_w > bw + 3) or block_h > bh + 3
+        tol = C.RENDER["overflow_tol"]
+        over = (not word_wrap and block_w > bw + tol) or block_h > bh + tol
         return bool(over and bw > 0 and bh > 0)
 
     def draw(node, ox, oy, pdepth=0, count=True, ovr=None, xf=None):
@@ -334,7 +326,7 @@ def render_lh(d_lh, assets):
         if node.get("_$prefab"):
             if count:
                 stat["prefab"] += 1
-            pf = load_prefab(node["_$prefab"]) if pdepth < 6 else None
+            pf = load_prefab(node["_$prefab"]) if pdepth < C.RENDER["prefab_max_depth"] else None
             if pf is not None:
                 # 展开 prefab：把实例当透明容器，按实例位置画 prefab 根下的子节点（子节点坐标相对 prefab 根）
                 # 实例自身的 scale/anchor 传给内部子节点（如 HeroStarListItem 的 scale 0.4~0.8）
@@ -456,12 +448,12 @@ def render_lh(d_lh, assets):
                     paste(im, left, top)
             label = node.get("label")
             if label and str(label).strip():
-                cols = str(node.get("labelColors") or "#ffffff").split(",")
+                cols = str(node.get("labelColors") or C.RENDER["label_default_color"]).split(",")
                 # Laya.Button 选中态 state=2（down），两态按钮的 labelColors 也是 up,over,down 三值
                 li = 2 if (sn > 1 and node.get("selected")) else 0
                 col = cols[li] if li < len(cols) else cols[0]
-                if draw_label(str(label), left, top, w or 0, h or 0, node.get("labelSize", 24), col,
-                              node.get("labelStroke", 0) or 0, node.get("labelStrokeColor", "#000000"),
+                if draw_label(str(label), left, top, w or 0, h or 0, node.get("labelSize", C.RENDER["button_label_default_size"]), col,
+                              node.get("labelStroke", 0) or 0, node.get("labelStrokeColor", C.RENDER["label_default_stroke_color"]),
                               "center", "middle") and pdepth == 0:
                     stat["label_overflow"] += 1
                     stat.setdefault("_ovf", []).append("btn:" + str(label)[:24])
@@ -475,7 +467,7 @@ def render_lh(d_lh, assets):
             # v1.6.23：位图数字条（skin=0-9 字形横条，sheet="0123456789"）按字形格切出来画 value
             stat["fontclip"] = stat.get("fontclip", 0) + 1
             skin = node.get("skin")
-            sheet = node.get("sheet") or "0123456789"
+            sheet = node.get("sheet") or C.RENDER["fontclip_default_sheet"]
             val = str(node.get("value", ""))
             if not skin or not val:
                 return
@@ -514,11 +506,11 @@ def render_lh(d_lh, assets):
             if not text:
                 return
             # prefab 内部（运行时才填数据的模板）的默认占位文案不画，避免 "Label/label" 干扰对比
-            if pdepth > 0 and text in ("Label", "label", "Title", "title"):
+            if pdepth > 0 and text in C.NAMING["placeholder_texts"]["render_label"]:
                 return
             left, top = x - (w or 0) * ax, y - (h or 0) * ay
-            over = draw_label(text, left, top, w or 0, h or 0, node.get("fontSize", 20) * sy1, node.get("color", "#ffffff"),
-                              node.get("stroke", 0) or 0, node.get("strokeColor", "#000000"),
+            over = draw_label(text, left, top, w or 0, h or 0, node.get("fontSize", C.RENDER["label_default_size"]) * sy1, node.get("color", C.RENDER["label_default_color"]),
+                              node.get("stroke", 0) or 0, node.get("strokeColor", C.RENDER["label_default_stroke_color"]),
                               node.get("align") or "left", node.get("valign") or "top",
                               (node.get("leading", 0) or 0) * sy1, bool(node.get("wordWrap")))
             # 溢出只统计设计稿里固定尺寸的文本：fitContent=yes 引擎会自适应宽高，不会溢出；

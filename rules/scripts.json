@@ -1,0 +1,26 @@
+{
+ "_doc": "工程脚本组件定义（_$comp 的 _$type uuid + scriptPath）与工程扫描识别脚本用的正则。ts_config 统一加载；regroup.py / ts_build.py / project_facts.py 都从 ts_config 取，改工程脚本 uuid 只改这里。",
+ "item_list_comp": [
+  {
+   "_$type": "8880cee8-37d5-453a-97d6-63294b3faec4",
+   "scriptPath": "../src/script/ItemListRenderHandler.ts"
+  }
+ ],
+ "button_script": {
+  "_$type": "6efc0bff-dcfd-4946-a4a3-4514bedd16e8",
+  "scriptPath": "../src/script/Button.ts"
+ },
+ "reddot_script": {
+  "_$type": "dab216fb-3ecf-492b-ad7c-6a08b016aec2",
+  "scriptPath": "../src/script/prefab/Reddot.ts",
+  "text": ""
+ },
+ "fact_script_patterns": {
+  "button": "Button\\.ts$",
+  "reddot": "Reddot\\.ts$"
+ },
+ "scan_patterns": {
+  "reddot": "Reddot(\\.ts)?$",
+  "button": "(^|/)Button(\\.ts)?$"
+ }
+}

@@ -5,7 +5,15 @@ import os
 import urllib.error
 import urllib.request
 
-URL = os.environ.get("LAYA_MCP_URL") or "http://127.0.0.1:18090/ai/mcp"
+def _default_url():
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "bootstrap.json")
+    try:
+        return json.load(open(p, encoding="utf-8")).get("laya_url") or "http://127.0.0.1:18090/ai/mcp"
+    except Exception:
+        return "http://127.0.0.1:18090/ai/mcp"
+
+
+URL = os.environ.get("LAYA_MCP_URL") or _default_url()
 
 
 def _parse_body(body, content_type):

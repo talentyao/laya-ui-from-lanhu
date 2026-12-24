@@ -1,7 +1,13 @@
 # -*- coding: utf-8 -*-
-"""切图名清理、占位名登记与结构整理（脚本只做确定性结构处理，不猜语义名）。"""
+"""切图名清理、占位名登记与结构整理（脚本只做确定性结构处理，不猜语义名）。
+命名规则（清理正则/ASCII 兜底/占位名模式/保留名/格式）全部来自 rules/naming.json。"""
 import os
-import re
+
+import ts_config as C
+
+
+def _rx(pat, flags=0):
+    return C.rx(pat, flags)
 
 
 def num(v):
@@ -14,47 +20,50 @@ def clean_name(n):
     while prev != n:
         prev = n
         n = n.strip()
-        n = re.sub(r"\s+拷贝(\s+\d+)?$", "", n).strip()
-        n = re.sub(r"\s*\*\d+[%％]$", "", n).strip()
-        n = re.sub(r"\s*[（(]\s*(?:缩放|透明度|改色|选中|置灰|高亮|透明)[^（）()]*[）)]$", "", n).strip()
-    n = re.sub(r"\s+\$", "$", n)
-    n = re.sub(r"\s+", "_", n)
+        for pat, rep in C.NAMING["clean_name"]:
+            n = _rx(pat).sub(rep, n)
+        n = n.strip()
+    for pat, rep in C.NAMING["clean_name_tail"]:
+        n = _rx(pat).sub(rep, n)
     return n
 
 
 def norm_base(nm):
-    return re.sub(r"_?\d+$", "", clean_name(nm))
+    return _rx(C.NAMING["norm_base"]).sub("", clean_name(nm))
 
 
 def dedup(used, name):
     if name not in used:
         used.add(name)
         return name
-    i = 2
-    while "%s_%d" % (name, i) in used:
+    cfg = C.NAMING["dedup"]
+    i = cfg["start"]
+    while cfg["pattern"] % (name, i) in used:
         i += 1
-    nm = "%s_%d" % (name, i)
+    nm = cfg["pattern"] % (name, i)
     used.add(nm)
     return nm
 
 
-ASCII_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-NON_IDENT = re.compile(r"[^A-Za-z0-9_]+")
-NAME_FALLBACK = {"Label": "txt", "Button": "btn", "Image": "img", "Box": "box", "Panel": "panel",
-                 "List": "list", "ListRender": "list", "Prefab": "node"}
+def _ascii_re():
+    return _rx(C.NAMING["patterns"]["ascii_ident"])
+
+
+ASCII_IDENT = _ascii_re()
 
 
 def ascii_ident(name, typ=None):
     """把设计稿层名/文本名转成合法 ASCII 标识符：非 [A-Za-z0-9_] 折叠成 _；
-    结果为空或以数字开头时用类型前缀兜底（txt/box/img/btn/list/node）。已是 ASCII 标识符的原样返回。"""
-    if ASCII_IDENT.match(name or ""):
+    结果为空或以数字开头时用类型前缀兜底。已是 ASCII 标识符的原样返回。"""
+    if _ascii_re().match(name or ""):
         return name
-    s = re.sub(r"_+", "_", NON_IDENT.sub("_", name or "")).strip("_")
-    fb = NAME_FALLBACK.get(typ or "", "node")
+    s = _rx(C.NAMING["patterns"]["non_ident"]).sub("_", name or "")
+    s = _rx(C.NAMING["patterns"]["collapse_underscore"]).sub("_", s).strip("_")
+    fb = C.NAMING["fallback_names"].get(typ or "", C.NAMING["fallback_default"])
     if not s:
         return fb
     if s[0].isdigit():
-        return fb + "_" + s
+        return fb + C.NAMING["digit_prefix_sep"] + s
     return s
 
 
@@ -68,9 +77,9 @@ def sanitize_names(kids, renames):
         if old is not None:
             src = old
             sk = p.get("skin")
-            if not ASCII_IDENT.match(old or "") and sk and n.get("type") in ("Image", "Button"):
+            if not _ascii_re().match(old or "") and sk and n.get("type") in ("Image", "Button"):
                 stem = os.path.splitext(os.path.basename(str(sk)))[0]
-                if ASCII_IDENT.match(stem):
+                if _ascii_re().match(stem):
                     src = stem
             new = ascii_ident(src, n.get("type"))
             new = dedup(used, new)
@@ -81,24 +90,15 @@ def sanitize_names(kids, renames):
             sanitize_names(n["children"], renames)
 
 
-_GENERIC_NAME = re.compile(r"^(?:btn|txt|img|box|panel|list|node|label|item|cell|group|container|layer|image)(?:_\d+)*$")
-_NUMERIC_TAIL_NAME = re.compile(r"^(?:txt|img|btn|box|grp|node|group|item|panel|container|cell|label|list)_\d+(?:_\d+)*$")
-_HEX_NAME = re.compile(r"^(?=[0-9a-f]*\d)[0-9a-f]{6,10}$")
-_HEX_PREFIX_NAME = re.compile(r"^(?:box|grp|img|btn|txt|node)_(?=[0-9a-f]*\d)[0-9a-f]{4,8}(?:_\d+)*$")
-_DIGITS_NAME = re.compile(r"^\d+$")
-_ITEM_ID_NAME = re.compile(r"^i\d{2,}$")
-
-
 def _junk_name(nm):
     nm = nm or ""
-    return (not nm or bool(_GENERIC_NAME.match(nm) or _NUMERIC_TAIL_NAME.match(nm)
-                           or _HEX_NAME.match(nm) or _HEX_PREFIX_NAME.match(nm)
-                           or _DIGITS_NAME.match(nm) or _ITEM_ID_NAME.match(nm)))
+    return not nm or any(_rx(pat).match(nm) for pat in C.NAMING["junk_patterns"])
 
 
 def _tidy_kids(kids, stats, log):
     """递归整理一组兄弟节点：先处理子 Box（删空 / 塌缩单孩子纯组）。"""
     flat = []
+    reserved = tuple(C.NAMING["reserved_names"])
     for n in kids:
         t = n.get("type")
         p = n.get("props") or {}
@@ -106,7 +106,7 @@ def _tidy_kids(kids, stats, log):
             if n.get("children"):
                 n["children"] = _tidy_kids(n["children"], stats, log)
             pure = not p.get("bgColor") and not p.get("skin") and not p.get("graphics")
-            if pure and p.get("name") not in ("itemRender", "Root"):
+            if pure and p.get("name") not in reserved:
                 ch = n.get("children") or []
                 if not ch:
                     log.append("移除空 Box `%s`" % (p.get("name") or ""))
@@ -137,7 +137,7 @@ def _junk_notes(kids, stats, path=""):
             t = n.get("type")
             hint = ""
             if t == "Label":
-                hint = re.sub(r"\s+", " ", p.get("text") or "")[:20]
+                hint = _rx(C.NAMING["patterns"]["text_space"]).sub(" ", p.get("text") or "")[:20]
             elif p.get("skin"):
                 hint = os.path.splitext(os.path.basename(str(p.get("skin"))))[0]
             out.append("%s/%s  [%s%s]" % (path or "", nm, t, (" " + hint) if hint else ""))
@@ -146,13 +146,14 @@ def _junk_notes(kids, stats, path=""):
 
 
 def polish_tree(kids, stats):
-    """v1.6.13 收尾：删空 Box、塌缩单孩子纯 Box 组、Root 唯一纯 Box 外壳拆壳；登记待语义命名节点。"""
+    """删空 Box、塌缩单孩子纯 Box 组、Root 唯一纯 Box 外壳拆壳；登记待语义命名节点。"""
     log = stats.setdefault("tidy", [])
     kids = _tidy_kids(kids, stats, log)
+    reserved = tuple(C.NAMING["reserved_names"])
     while len(kids) == 1 and kids[0].get("type") == "Box":
         b = kids[0]
         p = b.get("props") or {}
-        if p.get("bgColor") or p.get("skin") or p.get("name") == "itemRender" or not (b.get("children") or []):
+        if p.get("bgColor") or p.get("skin") or p.get("name") in reserved or not (b.get("children") or []):
             break
         bx, by = num(p.get("x", 0) or 0), num(p.get("y", 0) or 0)
         ch = b["children"]
@@ -181,9 +182,9 @@ def parse_names(s):
 
 
 def resolve_view_names(arts, name, names_map, prefix):
+    vn = C.NAMING["view_names"]
     out = []
     used = set()
-    ascii_ok = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
     for i, a in enumerate(arts):
         an = a["name"]
         v = names_map.get(an)
@@ -195,14 +196,14 @@ def resolve_view_names(arts, name, names_map, prefix):
             if name and len(arts) == 1:
                 v = name
             elif prefix:
-                v = "%s_%d" % (prefix, i + 1)
-            elif ascii_ok.match(clean_name(an)):
+                v = vn["prefix_fmt"] % (prefix, i + 1)
+            elif _ascii_re().match(clean_name(an)):
                 v = clean_name(an)
             else:
-                v = "View%02d" % (i + 1)
-        base, k = v, 2
+                v = vn["fallback_fmt"] % (i + 1)
+        base, k = v, vn["dedup_start"]
         while v in used:                       # 同名画板（归一后撞名）自动加后缀，避免互相覆盖
-            v = "%s_%d" % (base, k)
+            v = vn["dedup_fmt"] % (base, k)
             k += 1
         used.add(v)
         out.append(v)
@@ -210,4 +211,4 @@ def resolve_view_names(arts, name, names_map, prefix):
 
 
 def ascii_ok_name(v):
-    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", v or ""))
+    return bool(_ascii_re().match(v or ""))
