@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.12** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.13** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -16,7 +16,7 @@
                              render_check.py ──► check_01_side.png（左设计稿 / 右 .lh 渲染；默认跑）
 ```
 
-> **完整流程（v1.6.12）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格 + 行内动态层吸进 item + item 模板合并多个 item 的状态特性（含选中态高亮框并入模板）+ 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
+> **完整流程（v1.6.13）**：`pipeline.py` 固定跑 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先、变形走九宫格 + 行内动态层吸进 item + item 模板合并多个 item 的状态特性（含选中态高亮框并入模板）+ 规则网格优先成 gridList）→ build_lh（落盘校正 + IDE `VALID`）→ render_check（离线渲染 + 并排图 + MAE）→ list_check（List 区域模拟只放 1 个 / N 项静态 item + 非联动叠加层扫描，出 `list_check.md` + `list_NN_<name>.png`）`，v1.3 起功能一个不少，也不提供跳过开关；脚本全跑完约几十秒，出完**必须展示对比图**（`check_sheet.png` / `check_NN_side.png` + `list_*.png`）再汇报，List 区域由模型逐区判定。
 
 ## 特性
 
@@ -199,6 +199,7 @@ tests/
 | 版本 | 要点 |
 |---|---|
 | v1.6.8 | 嵌套同行合并：外层行容器 + 内层玩家信息行（行数同/行距同/内层落在外层内）→ 合成单 List（View01 `rowList r1x5 594x604`，不再出 `rowList_2`）；明确「大模型必须参与结构复核」：脚本出事实、模型判结构，认不出由模型 `regroup.py`/改 specs 兜底并回写规则 |
+| v1.6.13 | 命名交回模型 + 层级整理：`to_specs.py` 不再按文案/皮肤猜语义名（撤掉 `txt_rank`/`txt_attrValue`/`box_color` 这类同构名），只做结构整理（空 Box 删、单孩子纯 Box 组塌缩、Root 唯一纯 Box 外壳拆掉）并把占位名记进 decisions.md「待语义命名」；语义名由模型写 `regroup_plan.json` 经 `regroup.py apply` 落地（`.lh` 名同样用模型给的 PascalCase 语义名，第一版 BreakThrough*View 风格）；`btn_com_huangs/lans` 不再包 `Button1/Button2` prefab、直接生成单态 `Button`（去重复的 `btn` 包装层）；实测 12 `.lh` VALID、单测 69 例 |
 | v1.6.12 | 纠正 v1.6.11：选中态高亮框属于 item 内部状态特性、不作 List 叠加层——`promote_grids` 把高亮/光效外壳整块移除、边框子节点平移并进 item 模板最上层（`_shift_spec`）；View03 补丁 `patch_v1612_view03.py` 把 `img_com_djxz` 并进模板 `grp_mp_zi2`；View03 `buffGridList` 与 View06 `gridList` 的叠加嫌疑消失，`list_check` 剩气泡/固定栏可接受（v1612，67 例单测） |
 | v1.6.11 | item 模板合并多个 item 的状态特性（`merge_row_variants`：同槽位变体只记账，独有状态元素并进模板，并放在绘制最上层）；规则网格大胆优先成 `gridList`（`promote_grids`：4x2 加成格 / 3x1 选择卡，高亮框拆壳、气泡/外框作上层叠加层；View06 两个网格自动成 List，新出 `View06Item.lh`/`View06Item2.lh`） |
 | v1.6.10 | 按钮上的设计稿文字跟着按钮走：单态 `sn==1` 也吸收——文字居中→`Button.label`（`labelColors` 字色三连）；不居中（切图透明留白把节点撑高，如 View01 `btn_bjxt_hynv02` 172×120@-60 的「积分排名」）→Button 子 Label（设计稿坐标、anchor 0.5）；不再留成同级独立 `txt` 被按钮盖住；render_check 画 Button 子节点 |

@@ -855,9 +855,10 @@ class TestToSpecs(unittest.TestCase):
         os.makedirs(d, exist_ok=True)
         Image.new("RGBA", size, color).save(os.path.join(d, name))
 
-    def test_button_skin_to_button1_prefab(self):
-        # 通用按钮皮肤（btn_com_huangs / btn_com_lans）→ Button1/Button2 预制体实例：
-        # x,y 取按钮中心 + anchor 0.5，设计稿文字写进内部 btn.label/labelSize/labelColors；--reddot 点名时挂到实例 _$comp
+    def test_button_skin_plain_button_not_prefab(self):
+        # v1.6.13：通用按钮皮肤（btn_com_huangs / btn_com_lans）直接生成单态 Button 节点（Button.ts），
+        # 不再包 Button1/Button2 prefab（预制体根 Box 下唯一子节点 `btn` 是重复命名/多余包装层）；
+        # 设计稿文字进 Button.label/labelSize/labelColors（文字在按钮矩形正中时）；--reddot 点名时挂 Reddot.ts
         u1 = "00b0bb56-1111-4111-8111-111111111111"
         pf = {"_$ver": 1, "_$id": "r", "_$type": "Box", "name": "Box", "width": 200, "height": 73, "_$child": [
             {"_$id": "5wbpev2p", "_$type": "Button", "name": "btn", "x": 100, "y": 37, "width": 200, "height": 73,
@@ -874,21 +875,26 @@ class TestToSpecs(unittest.TestCase):
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
-        self.assertEqual(len(kids), 1, out)              # 文字被按钮吸收
+        self.assertEqual(len(kids), 1, out)              # 文字被按钮吸收，不单独成节点
         b = kids[0]
-        self.assertEqual((b["type"], b["prefab"], b["prefab_path"]), ("Prefab", u1, "pages/common/Button1.lh"))
+        self.assertEqual(b["type"], "Button")            # 不是 Prefab 实例
+        self.assertNotIn("prefab", b)
         p = b["props"]
-        self.assertEqual((p["name"], p["x"], p["y"], p["anchorX"], p["anchorY"]), ("btn_com_huangs", 360, 1060.5, 0.5, 0.5))
-        self.assertNotIn("width", p)                      # 与 prefab 根同尺寸时不覆盖宽高（人类写法）
-        self.assertEqual(b["overrides"], [{"_$override": "5wbpev2p", "label": "返回玩法", "labelSize": 28,
-                                           "labelColors": "#a25e1b,#a25e1b,#a25e1b"}])
-        self.assertNotIn("_comp", p)
-        self.assertIn("button_prefab:btn_com_huangs", open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read())
+        self.assertEqual((p["name"], p["x"], p["y"], p["width"], p["height"]),
+                         ("btn_com_huangs", 260, 1024, 200, 73))
+        self.assertEqual((p["skin"], p["stateNum"]), ("atlas/common/btn_com_huangs.png", 1))
+        self.assertEqual((p["label"], p["labelSize"], p["labelColors"]), ("返回玩法", 28, "#a25e1b,#a25e1b,#a25e1b"))
+        self.assertEqual([c["scriptPath"] for c in p["_comp"]], ["../src/script/Button.ts"])
+        self.assertNotIn("5wbpev2p", json.dumps(b))       # 没有 prefab overrides
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("btn_com_huangs", dec)
+        self.assertIn("Button.label", dec)
         r = self._run("--reddot", "btn_com_huangs")
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         b = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"][0]
-        self.assertEqual([c["scriptPath"] for c in b["props"]["_comp"]], ["../src/script/prefab/Reddot.ts"])
+        self.assertEqual([c["scriptPath"] for c in b["props"]["_comp"]],
+                         ["../src/script/Button.ts", "../src/script/prefab/Reddot.ts"])
 
     def test_star_row_to_hero_star_list_item(self):
         # 横排等距同尺寸 img_com_star → HeroStarListItem 实例：anchor 0.5、scale=单星÷48、override listStar 的 repeatX/spaceX/width
@@ -990,10 +996,68 @@ class TestToSpecs(unittest.TestCase):
         out = r.stdout.decode("utf-8", "replace")
         self.assertEqual(r.returncode, 0, out)
         kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
-        self.assertEqual([k["props"]["name"] for k in kids], ["bigGroup"], out)
-        b = kids[0]["props"]
-        self.assertEqual((b["x"], b["y"], b["width"], b["height"]), (100, 200, 320, 260))
+        # v1.6.13：bigGroup 变成贴在 (100,200) 320x260 的纯 Box 外壳（无底色/皮肤）→ Root 唯一子 Box 拆壳，两个孩子提级到 Root
+        self.assertEqual(sorted((k["props"]["name"], k["props"]["x"], k["props"]["y"]) for k in kids),
+                         [("img_com_kls", 120, 360), ("img_com_kls_2", 100, 200)])
+        self.assertEqual([(k["props"]["width"], k["props"]["height"]) for k in kids], [(300, 100), (300, 100)])
         self.assertIn("画板外残留", out)
+        self.assertIn("外壳拆掉", open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read())
+
+    def test_tidy_collapse_single_child_pure_box(self):
+        # v1.6.13 层级整理（只动结构、不改名）：纯 Box 组只有一个孩子 → 不单独成组（孩子提级、保持绝对位置）；
+        # decisions.md 记账「单孩子组塌缩」
+        self._atlas_img("img_com_kls.png", (100, 100))
+        self._write_raw([
+            {"name": "外壳", "type": "container", "x": 50, "y": 60, "width": 200, "height": 150, "visible": True, "children": [
+                {"name": "img_com_kls", "type": "unknown", "x": 10, "y": 20, "width": 100, "height": 100, "visible": True}]},
+        ])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        kids = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))[0]["tree"]["children"]
+        self.assertEqual(len(kids), 1, out)
+        k = kids[0]
+        self.assertEqual((k["type"], k["props"]["name"]), ("Image", "img_com_kls"))   # 组 `box` 不再单独成层
+        self.assertEqual((k["props"]["x"], k["props"]["y"]), (10, 20))                # 塌缩后绝对位置不变
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("单孩子组塌缩", dec)
+        self.assertIn("层级整理", dec)
+
+    def test_junk_names_flagged_not_guessed(self):
+        # v1.6.13：脚本不再按文案/皮肤猜语义名（txt_rank/txt_attrValue/box_color 那种满屏同构的「假可读」）；
+        # 占位名原样保留，只在 decisions.md「待语义命名」登记（路径 + 类型 + 文案/切图线索），由模型写 regroup_plan.json 改语义名
+        self._atlas_img("img_com_kls.png", (300, 200))
+        self._write_raw([
+            {"name": "img_com_kls", "type": "unknown", "x": 100, "y": 100, "width": 300, "height": 200, "visible": True},
+            {"name": "txt", "type": "text", "x": 160, "y": 120, "width": 80, "height": 24, "visible": True,
+             "textStyle": {"text": "排名", "size": 22, "color": "#333333"}},
+            {"name": "grp_273", "type": "container", "x": 100, "y": 400, "width": 300, "height": 120, "visible": True, "children": [
+                {"name": "txt", "type": "text", "x": 120, "y": 430, "width": 200, "height": 24, "visible": True,
+                 "textStyle": {"text": "剩余可选总次数：123次", "size": 22, "color": "#333333"}},
+                {"name": "img_com_kls", "type": "unknown", "x": 300, "y": 430, "width": 60, "height": 60, "visible": True}]},
+        ])
+        r = self._run()
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 0, out)
+        specs = json.load(open(os.path.join(self.work, "specs.json"), encoding="utf-8"))
+        got = []
+
+        def walk(n):
+            got.append(n["props"]["name"])
+            for c in n.get("children") or []:
+                walk(c)
+
+        for k in specs[0]["tree"]["children"]:
+            walk(k)
+        self.assertIn("grp_273", got)                    # 占位名不再被脚本「猜」成 box_xxx
+        self.assertIn("txt", got)                        # 也不再按文案变成 txt_rank / txt_remainCount 之类
+        for guessed in ("txt_rank", "txt_remainCount", "txt_count", "txt_tip", "box_color", "box_cnt", "box_num"):
+            self.assertNotIn(guessed, got)
+        dec = open(os.path.join(self.work, "specs.decisions.md"), encoding="utf-8").read()
+        self.assertIn("待语义命名", dec)
+        self.assertIn("grp_273", dec)
+        self.assertIn("排名", dec)                        # 登记占位名时附带文案线索，便于模型命名
+        self.assertNotIn("命名可读化", dec)
 
     def test_render_prefab_anchor_uses_root_size_when_instance_has_no_width(self):
         # 人类 Button1 写法：实例只有 x/y/anchor 0.5、不写 width/height；渲染按 prefab 根尺寸算锚点偏移
@@ -1918,3 +1982,28 @@ class TestItemStateMergeAndTileGrid(unittest.TestCase):
         # 单行 2 格不成网格（太像普通两按钮并排）
         two = [card("c", 0, 0), card("c_2", 190, 0)]
         self.assertEqual(len(to_specs.promote_grids(two, {"lists": [], "list_notes": []})), 2)
+
+
+class TestNamingContract(unittest.TestCase):
+    """v1.6.13 命名契约（防回退）：语义名只由模型给（.lh 名走 --names、节点名走 regroup_plan.json），
+    脚本不猜语义名、通用按钮不包 Button1/Button2 包装 prefab。"""
+
+    def test_common_button_rules_are_plain_not_prefab(self):
+        # btn_com_huangs / btn_com_lans 直接生成单态 Button（plain），不得回退成包 Button1/Button2 prefab（重复 `btn` 命名）
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        rules = json.load(open(os.path.join(root, "rules", "prefab_rules.json"), encoding="utf-8"))
+        bs = {b["skin"]: b for b in rules["buttons"]}
+        for sk in ("btn_com_huangs", "btn_com_lans"):
+            self.assertTrue(bs[sk].get("plain"), bs[sk])
+            self.assertNotIn("prefab", bs[sk])
+            self.assertNotIn("label_child", bs[sk])
+
+    def test_to_specs_has_no_semantic_role_guessing(self):
+        # 脚本不再按文案/皮肤把占位名改写成 txt_rank/txt_attrValue/box_color 这类「假可读」名；
+        # 占位名只登记进 decisions.md「待语义命名」，由模型写 regroup_plan.json 改成语义名
+        for fn in ("_label_role", "_box_new_name"):
+            self.assertFalse(hasattr(to_specs, fn), fn)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        src = open(os.path.join(root, "scripts", "to_specs.py"), encoding="utf-8").read()
+        self.assertIn("待语义命名", src)
+        self.assertIn("polish_tree", src)

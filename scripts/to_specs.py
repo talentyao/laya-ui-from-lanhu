@@ -536,6 +536,100 @@ def sanitize_names(kids, renames):
             sanitize_names(n["children"], renames)
 
 
+# ============ 层级整理（v1.6.13：结构性、无歧义；命名不猜） ============
+# ① 空 Box（无孩子且无 bgColor/skin/graphics）删；
+# ② 只有一个孩子的纯 Box 组不单独成组（孩子提级、坐标加上组偏移）；
+# ③ 视图 Root 下唯一的纯 Box 外壳拆掉（子节点提级到 Root）。
+# ★ 命名：脚本只做 ASCII 清洗（sanitize_names），**不按文案/皮肤猜语义名**（那样出来的
+#   txt_rank / txt_attrValue / box_color / txt_num 满屏同构，读不出界面结构）。
+#   仍是占位名的节点（类型兜底 txt/btn、纯数字后缀 txt_3、原始层号 box_284、哈希、i215…）
+#   记进 decisions.md「待语义命名」，由模型看 outline 写语义名 plan → regroup.py apply。
+_GENERIC_NAME = re.compile(r"^(?:btn|txt|img|box|panel|list|node|label|item|cell|group|container|layer|image)(?:_\d+)*$")
+_NUMERIC_TAIL_NAME = re.compile(r"^(?:txt|img|btn|box|grp|node|group|item|panel|container|cell|label|list)_\d+(?:_\d+)*$")
+_HEX_NAME = re.compile(r"^(?=[0-9a-f]*\d)[0-9a-f]{6,10}$")
+_HEX_PREFIX_NAME = re.compile(r"^(?:box|grp|img|btn|txt|node)_(?=[0-9a-f]*\d)[0-9a-f]{4,8}(?:_\d+)*$")
+_DIGITS_NAME = re.compile(r"^\d+$")
+_ITEM_ID_NAME = re.compile(r"^i\d{2,}$")
+
+
+def _junk_name(nm):
+    nm = nm or ""
+    return (not nm or bool(_GENERIC_NAME.match(nm) or _NUMERIC_TAIL_NAME.match(nm)
+                           or _HEX_NAME.match(nm) or _HEX_PREFIX_NAME.match(nm)
+                           or _DIGITS_NAME.match(nm) or _ITEM_ID_NAME.match(nm)))
+
+
+def _tidy_kids(kids, stats, log):
+    """递归整理一组兄弟节点：先处理子 Box（删空 / 塌缩单孩子纯组）。"""
+    flat = []
+    for n in kids:
+        t = n.get("type")
+        p = n.get("props") or {}
+        if t == "Box":
+            if n.get("children"):
+                n["children"] = _tidy_kids(n["children"], stats, log)
+            pure = not p.get("bgColor") and not p.get("skin") and not p.get("graphics")
+            if pure and p.get("name") not in ("itemRender", "Root"):
+                ch = n.get("children") or []
+                if not ch:
+                    log.append("移除空 Box `%s`" % (p.get("name") or ""))
+                    stats["tidy_drop"] = stats.get("tidy_drop", 0) + 1
+                    continue
+                if len(ch) == 1:
+                    c = ch[0]
+                    cp = c.setdefault("props", {})
+                    cp["x"] = num(num(cp.get("x", 0) or 0) + num(p.get("x", 0) or 0))
+                    cp["y"] = num(num(cp.get("y", 0) or 0) + num(p.get("y", 0) or 0))
+                    log.append("单孩子组塌缩 `%s` → 子节点 `%s` 提级" % (p.get("name") or "", cp.get("name") or ""))
+                    stats["tidy_collapse"] = stats.get("tidy_collapse", 0) + 1
+                    n = c
+        elif t == "List":
+            if n.get("children"):
+                n["children"] = _tidy_kids(n["children"], stats, log)
+        flat.append(n)
+    return flat
+
+
+def _junk_notes(kids, stats, path=""):
+    """收集仍是占位名的节点（给模型写语义命名 plan 用）。"""
+    out = stats.setdefault("junk", [])
+    for n in kids:
+        p = n.get("props") or {}
+        nm = p.get("name") or ""
+        if _junk_name(nm):
+            t = n.get("type")
+            hint = ""
+            if t == "Label":
+                hint = re.sub(r"\s+", " ", p.get("text") or "")[:20]
+            elif p.get("skin"):
+                hint = os.path.splitext(os.path.basename(str(p.get("skin"))))[0]
+            out.append("%s/%s  [%s%s]" % (path or "", nm, t, (" " + hint) if hint else ""))
+        if n.get("children"):
+            _junk_notes(n["children"], stats, (path + "/" if path else "") + nm)
+
+
+def polish_tree(kids, stats):
+    """v1.6.13 收尾：删空 Box、塌缩单孩子纯 Box 组、Root 唯一纯 Box 外壳拆壳；登记待语义命名节点。"""
+    log = stats.setdefault("tidy", [])
+    kids = _tidy_kids(kids, stats, log)
+    while len(kids) == 1 and kids[0].get("type") == "Box":
+        b = kids[0]
+        p = b.get("props") or {}
+        if p.get("bgColor") or p.get("skin") or p.get("name") == "itemRender" or not (b.get("children") or []):
+            break
+        bx, by = num(p.get("x", 0) or 0), num(p.get("y", 0) or 0)
+        ch = b["children"]
+        for c in ch:
+            cp = c.setdefault("props", {})
+            cp["x"] = num(num(cp.get("x", 0) or 0) + bx)
+            cp["y"] = num(num(cp.get("y", 0) or 0) + by)
+        log.append("视图 Root 唯一子 Box `%s` 外壳拆掉（%d 个子节点提级到 Root）" % (p.get("name"), len(ch)))
+        stats["tidy_collapse"] = stats.get("tidy_collapse", 0) + 1
+        kids = ch
+    _junk_notes(kids, stats)
+    return kids
+
+
 def _degenerate(n):
     """空容器/零尺寸容器（如跨屏残留的 `组 271 拷贝` -2300,0 0x0）：不参与包围盒，也不生成节点。"""
     if n.get("type") != "container":
@@ -3213,6 +3307,7 @@ def main():
                     help="模型决定：要挂 Reddot.ts 的按钮，逗号分隔的层名或切图基名，如 btn_djxp,btn_com_mzmy（不给则不挂；工程先例只作提示）")
     ap.add_argument("--refresh-facts", action="store_true", help="重新扫描工程 .lh 更新项目事实缓存")
     ap.add_argument("--no-group", action="store_true", help="不做自动分组（默认把视觉上在一起的兄弟层自动收进 Box 组；模型可用 regroup.py 再分组）")
+    ap.add_argument("--no-tidy", action="store_true", help="不做层级整理（不删空 Box / 不塌缩单孩子纯 Box 组 / 不拆 Root 外壳）")
     ap.add_argument("--cover-missing", action="store_true",
                     help="缺图兜底：atlas 和素材目录都没有的位图（整屏拼合图/PSD 像素层）从整板 preview.png 裁出当占位图，存 assets/<found-dir>/_pv/；仅供视觉对照，含已烤进的字/头像，不可直接上线")
     args = ap.parse_args()
@@ -3296,6 +3391,8 @@ def main():
         kids = convert_children(nodes, 0, 0, stats, ctx)
         renames = []
         sanitize_names(kids, renames)
+        if not args.no_tidy:
+            kids = polish_tree(kids, stats)
         if renames:
             stats["renames"] = renames
             ren_all.append((vn + args.suffix + ".lh", renames))
@@ -3312,7 +3409,7 @@ def main():
                 "origin": [a["left"], a["top"]], "tree": {"type": "Box", "props": root_props, "children": kids}}
         out.append(unit)
         decs.append((unit["file"], stats.get("decisions") or [], stats.get("groups") or [], stats.get("pxfit") or [], stats.get("coverlog") or [],
-                     stats.get("lists") or [], stats.get("list_notes") or []))
+                     stats.get("lists") or [], stats.get("list_notes") or [], stats.get("tidy") or [], stats.get("junk") or []))
         for k in ("image", "label", "box", "list", "button", "prefab", "grid", "fuzzy", "wrap", "found", "alias", "colors"):
             total[k] += len(stats[k]) if k in ("fuzzy", "found", "alias", "colors", "prefab") else stats[k]
         total["skip"] += len(stats["skip"])
@@ -3334,7 +3431,7 @@ def main():
         print("[%d] %-16s -> %-24s img=%2d lbl=%2d(折行%d) box=%2d list=%d grid=%d fuzzy=%d found=%d alias=%d color=%d skip=%2d  %s" % (
             i + 1, a["name"], unit["file"], stats["image"], stats["label"], stats["wrap"], stats["box"], stats["list"],
             stats["grid"], len(stats["fuzzy"]), len(stats["found"]), len(stats["alias"]), len(stats["colors"]),
-            len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + ("pxfit=%d  " % len(stats.get("pxfit") or []) if stats.get("pxfit") else "") + ("cover=%d  " % len(stats.get("coverlog") or []) if stats.get("coverlog") else "") + "; ".join(stats["lists"])[:60]))
+            len(stats["skip"]), ("grp=%d  " % len(stats.get("groups") or []) if stats.get("groups") else "") + ("pxfit=%d  " % len(stats.get("pxfit") or []) if stats.get("pxfit") else "") + ("cover=%d  " % len(stats.get("coverlog") or []) if stats.get("coverlog") else "") + ("待命名%d  " % len(stats.get("junk") or []) if stats.get("junk") else "") + "; ".join(stats["lists"])[:60]))
 
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     # ---- 决策记录：脚本自动做了什么、依据是什么、哪些留给模型确认 ----
@@ -3342,7 +3439,7 @@ def main():
     dl = ["# 自动装配决策记录（供模型复核，可推翻）", "",
           "> 脚本只负责按项目事实/几何特征给出**默认装配**并如实记账；判断类的东西（红点、选中态、整图页签、占位文本）都在下表里列明依据。",
           "> 复核方式：看 `check_sheet.png` / `check_1..N_side.png`；要改就直接改 `specs.json`（它就是 build_lh 的输入）后重跑 `build_lh.py` + `render_check.py`。", ""]
-    for fn, ds, gs, pxs, cvs, lsts, lnotes in decs:
+    for fn, ds, gs, pxs, cvs, lsts, lnotes, tidys, junks in decs:
         dl += ["## %s" % fn, ""]
         pf = [d for d in ds if d["kind"] == "prefab"]
         bt = [d for d in ds if d["kind"] == "button"]
@@ -3378,6 +3475,24 @@ def main():
             dl += ["**preview 裁切占位（%d）**（`--cover-missing` 兜底：这些位图工程 atlas 和素材目录都没有，从整板 preview 裁出**只为视觉对照**；图里烤进了文字/头像/按钮，不可直接上线，需美术补切图后重跑替换）" % len(cvs), ""]
             dl += ["- %s" % x for x in cvs]
             dl += [""]
+    tidys_any = any(d[7] for d in decs)
+    if tidys_any:
+        dl += ["## 层级整理（脚本自动，v1.6.13；只动结构、不改名）", "",
+               "> 单孩子纯 Box 组不单独成组（孩子提级、坐标已加组偏移）；空 Box 删除；Root 唯一纯 Box 外壳拆掉。", ""]
+        for fn3, ds3, gs3, pxs3, cvs3, lsts3, lnotes3, tidyl, _jk in decs:
+            if tidyl:
+                dl.append("- `%s`: %s" % (fn3, "；".join(tidyl)[:1600]))
+        dl.append("")
+    junk_any = any(j for *_, j in decs)
+    if junk_any:
+        dl += ["## 待语义命名（脚本不猜名字；交模型）", "",
+               "> 下列节点名仍是占位名（类型兜底 `txt`/`btn`、数字后缀 `txt_3`/`txt_898985`、原始层号 `box_284`/`grp_273`、哈希、动态 id `i215`）。",
+               "> 做法：`python scripts/regroup.py outline --specs specs.json --out outline.md` 看结构 → 写 `regroup_plan.json`（`rename{target,name,in}` 等）→ `python scripts/regroup.py apply --specs specs.json --plan regroup_plan.json` → 重跑 `build_lh.py`。",
+               "> `itemRender` 是模板保留名，不要改。", ""]
+        for fn4, ds4, gs4, pxs4, cvs4, lsts4, lnotes4, tidyl, junks in decs:
+            if junks:
+                dl.append("- `%s`（%d 个）: %s%s" % (fn4, len(junks), "；".join(junks[:90]), " …" if len(junks) > 90 else ""))
+        dl.append("")
     if ren_all:
         dl += ["## 节点名 ASCII 化（脚本自动，占位名，建议模型改成贴切的英文语义名后重跑 build）", "",
                "> 规则：组件名只保留 `[A-Za-z0-9_]`，中文/全角符号去掉后若为空或以数字开头，用类型兜底前缀（txt/box/img/btn/list/node）；同级重名加 `_2`。`text` 属性仍是设计稿原文，只是 `name` 不动中文。", ""]

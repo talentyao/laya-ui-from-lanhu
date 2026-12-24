@@ -50,15 +50,13 @@
  "buttons": [
   {
    "skin": "btn_com_huangs",
-   "prefab": "pages/common/Button1.lh",
-   "label_child": "btn",
-   "why": "金色主按钮：公平竞技场/武将/招募等界面的人类写法都是 Button1 预制体实例（btnFight/btnBack/btnAct/btnReturn…，x,y 取按钮中心 + anchor 0.5），设计稿上的按钮文字用 overrides 填进 btn.label；同皮肤裸 Button 也存在，但新界面优先预制体"
+   "plain": true,
+   "why": "金色主按钮：v1.6.13 起直接生成单态 Button（skin=对应切图、挂 Button.ts、文字吸收进 Button.label）——工程里 Button1 预制体只是「Box(Button.ts) + 单个子 Button `btn`」一层包装，层级上表现为只有一个 `btn` 的单元素组（重复命名、徒增复杂度），不再自动包 prefab"
   },
   {
    "skin": "btn_com_lans",
-   "prefab": "pages/common/Button2.lh",
-   "label_child": "btn",
-   "why": "蓝色次按钮：Button2 预制体实例（btnReturn 等），写法同 Button1"
+   "plain": true,
+   "why": "蓝色次按钮：直接生成单态 Button（同 btn_com_huangs，不再包 Button2 预制体）"
   }
  ],
  "star_row": {

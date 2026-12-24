@@ -2,6 +2,27 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.13] - 2026-12-24
+
+主人评审意见落地：**只有一个孩子的纯 Box 组不单独成组**、**按钮不再包 `btn` 包装预制体**、**命名可读性回到第一版做法（模型语义命名）**。
+
+### Changed
+
+- **命名交回模型（撤掉 v1.6.13 草稿里的脚本猜名）**：`to_specs.py` 不再按文案/皮肤把占位名改写成 `txt_rank` / `txt_attrValue` / `box_color` / `txt_num` 这类满屏同构的「假可读」名（结构读不出来，比占位名更差）。只保留 `sanitize_names` ASCII 清洗，并把仍是占位名的节点（`txt`、`txt_3`、`box_284`、`grp_273`、`a6aab9`、`i215` …）连同**路径 + 类型 + 文案/切图线索**登记进 `specs.decisions.md`「待语义命名（脚本不猜名字；交模型）」。语义名由模型看 `regroup.py outline` 后写 `regroup_plan.json`、`regroup.py apply` 落地（第一版做法：`footerBar` / `buffBonusBox` / `cellCritUp` / `card01` / `selectBonusBox` …）。
+- **层级整理 `polish_tree`（只动结构、不改名；`--no-tidy` 可关）**：① 空 Box（无孩子且无 bgColor/skin/graphics）删除；② 只有一个孩子的纯 Box 组塌缩——孩子提级、坐标加组偏移、绝对位置不变；③ 视图 Root 唯一的纯 Box 外壳拆掉（孩子提级到 Root）。记账进 decisions.md「层级整理（脚本自动，v1.6.13；只动结构、不改名）」。
+- **通用按钮皮肤不再包 `Button1/Button2` prefab**：`rules/prefab_rules.json` 的 `buttons` 两条改 `plain: true` → `btn_com_huangs` / `btn_com_lans` 直接生成单态 `Button`（`stateNum=1`、`skin` 对应切图、挂 `Button.ts`、文字居中→`Button.label/labelSize/labelColors`、偏在可见内容区→子 Label；`--reddot` 仍可追加 `Reddot.ts`）。去掉预制体根 Box 下唯一子节点 `btn` 的重复命名与多余包装层。
+- `.lh` 文件名同步回第一版语义名（`--names "组 254=BreakThroughRankAwardView,组 278=BreakThroughRewardView,组 277 拷贝=BreakThroughBuffRelpaceView,组 10 拷贝=BreakThroughBuffPresetOpenView,组 10=BreakThroughBuffPresetView,散件屏@2300(组 277)=BreakThroughBuffSelectView,组 7=BreakThroughView"`）。
+
+### 实测（`jun02/skilltest/bt_cc03_v1613/`）
+
+- `to_specs`：`img=137 label=118(折行12) box=35 list=5 button=13 prefab=9 grid=46 group=91 pxfit=1`；待命名 130 个（View01 15 / View02 4 / View03 27 / View04 21 / View05 12 / View06 15 / View07 36）；层级整理 3 处 Root 纯 Box 外壳拆掉（`box_8`×2、`box_277`）。
+- 模型 `regroup_plan.json`：161 条 `rename`（View01~06 全量语义命名；View06 沿用第一版词表 `footerBar`/`img_panelBg`/`buffBonusBox`/`buffTitleBox`/`txtBuffTitle`/`buffGridBox`/`tipBox`/`txtTipTitle`/`txtTipBonus`/`selectBonusBox`/`txtSelectTitle`，新增 `cardGrid`/`cardBody`/`cardItem`/`cardBadge`/`txtCardBonus` 等）。
+- View03 复核补丁 `patch_v1613_view03b.py`（语义名版）：4×2 `buffGridList`（rel(9,140) 527×282，模板 107×132），选中框 `img_cardSelected` 并进模板 `cardItem` (−10,−7)，当前加成值 `txtCurrentValue` 挂回 `currentBonusCard`（Label 锚点 0.5/0.5 → 相对 (49.5,132)，abs 左上 (304,464)）。
+- 交付 12 个 `.lh` 全 VALID：`BreakThroughRankAwardView` / `Reward` / `BuffRelpace` / `BuffPresetOpen` / `BuffPreset` / `BuffSelect` / `BreakThroughView` + 5 个 Item（`BreakThroughBuffSelectItem`、`BreakThroughBuffSelectItem2` 等）。旧 `View01~07*.lh` 已从工程输出目录清除。
+- `render_check` MAE：11.43 / 10.70 / 16.18 / 13.46 / 13.40 / 14.63 / 37.28；`label_overflow=0`、`placeholder=0`。
+- `list_check`：5 个 List，嫌疑 2（`rankList` 固定栏 `img_selfRankBg`/`txtSelfTag`；`buffGridList` 提示气泡 `img_tipBg`/`txtTipTitle`/`txtTipBonus`）——均为固定层可接受；`stageList`/`buffGridList(View03)`/`cardGrid` OK。
+- 单测 69 例全过：新增 `test_tidy_collapse_single_child_pure_box`、`test_junk_names_flagged_not_guessed`、`TestNamingContract`（按钮规则必须 `plain` 无 prefab；`to_specs` 不得再有 `_label_role`/`_box_new_name` 猜名）；`test_button_skin_to_button1_prefab` → `test_button_skin_plain_button_not_prefab`；容器边界用例改断言 Root 纯 Box 外壳拆掉、孩子提级到 Root。
+
 ## [1.6.12] - 2026-12-24
 
 纠正 v1.6.11 对选中态高亮框的处理：**高亮框属于 item 内部的状态特性**，不得作为压在 List 上的叠加层（「List 区域严禁多层叠加」）。
