@@ -561,6 +561,46 @@ def merge_row_variants(tpl_children, other_items, tb, stats, list_label):
             if hit is not None:
                 _rec_variant(hit, c)
                 continue
+            # 变高 item（v1.6.17）：只是行高不同把同样的元素挪了位置（同基名 / 同文案 / 同容器），
+            # 不是新状态 —— 记成变体，不要把同一个元素重复并进模板（否则 item 里出现 _2/_3 重复组）
+            dup = None
+            if ck == "text":
+                t2 = ((c.get("textStyle") or {}).get("text") or "").strip()
+                s2 = c.get("textStyle") or {}
+                for e in entries:
+                    if e["kind"] != "text":
+                        continue
+                    t1 = ((e["node"].get("textStyle") or {}).get("text") or "").strip()
+                    if t2 and t1 == t2:
+                        dup = e
+                        break
+                    # 同字号同对齐的文本：同槽位（或变高行里上下挪了位置、只是左对齐相同）就是同一槽位
+                    # 文案的数据变体（运行时填；颜色可不同，如 5星/6星 行首行高亮色 vs 后续行灰色），
+                    # 不并进模板
+                    s1 = e["node"].get("textStyle") or {}
+                    al = str(s1.get("align") or "")
+                    if abs((s1.get("size") or 0) - (s2.get("size") or 0)) <= 2 and \
+                            al == str(s2.get("align") or ""):
+                        if al == "left":
+                            ax1, ax2 = e["rel"][0], c["_rel"][0]          # 左对齐：看左边缘
+                        elif al in ("right",):
+                            ax1, ax2 = e["rel"][2], c["_rel"][2]          # 右对齐：看右边缘
+                        else:
+                            ax1 = (e["rel"][0] + e["rel"][2]) / 2.0        # 居中/默认：看中心
+                            ax2 = (c["_rel"][0] + c["_rel"][2]) / 2.0
+                        if _isame_slot(e["rel"], c["_rel"]) or abs(ax1 - ax2) <= 10:
+                            dup = e
+                            break
+            else:
+                kb = _vbase(c.get("name"))
+                if kb:
+                    for e in entries:
+                        if e["kind"] == ck and e.get("key") == kb:
+                            dup = e
+                            break
+            if dup is not None:
+                _rec_variant(dup, c)
+                continue
             nc = {k: v for k, v in c.items() if k != "_rel"}
             nc["x"], nc["y"] = c.get("x", 0) - dx, c.get("y", 0) - dy
             extras.append(nc)

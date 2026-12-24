@@ -1903,6 +1903,34 @@ class TestItemStateMergeAndTileGrid(unittest.TestCase):
         self.assertIn("并入 1 个独有状态元素（4）", ln)
         self.assertIn("同槽位变体", ln)
 
+    def test_variable_height_rows_do_not_duplicate_template_nodes(self):
+        # v1.6.17：变高行里「星条/底图/文案」只是随行高上下挪了位置（文案还可能首行高亮色 vs 后续行灰色），
+        # 属于同一槽位数据的变体，不能当成独有状态元素重复并进模板（否则 item 里出现重叠文案与 _2/_3 重复组）
+        def row(nm, y, h, desc, color, sy):
+            def img(n2, yy, w, hh):
+                return {"name": n2, "type": "unknown", "x": 73, "y": yy, "width": w, "height": hh, "visible": True}
+            return {"name": nm, "type": "container", "x": 73, "y": y, "width": 576, "height": h, "children": [
+                {"name": desc, "type": "text", "x": 225, "y": y + 31, "width": 113 if len(desc) < 6 else 327,
+                 "height": 22, "visible": True, "textStyle": {"text": desc, "size": 22, "color": color, "align": "left"}},
+                {"name": "星", "type": "container", "x": 91, "y": sy, "width": 108, "height": 46, "children": [
+                    {"name": "5星", "type": "text", "x": 128, "y": sy, "width": 34, "height": 20, "visible": True,
+                     "textStyle": {"text": "5星", "size": 20, "color": "#ffffff"}}]},
+                img("img_wj_tfyshw", y + 6, 138, 70),
+                img("img_wj_tfysd", y + 1, 140, h),
+                img("img_com_ejklsctd", y, 576, h)]}
+        tpl = row("01", 257, 85, "基础怒气+2", "#069549", 281)
+        others = [
+            row("02", 349, 85, "增伤+20%", "#069549", 373),          # 同高、文案变体（同色）
+            row("03", 441, 85, "攻击敌方纵排，对其造成58%物理", "#62626C", 465),  # 同高、文案更长且换灰色
+            row("04", 533, 137, "攻击敌方纵排，对其造成58%物理", "#62626C", 583),  # 变高行：星条/文案整体下移
+            row("06", 769, 165, "攻击敌方纵排，对其造成58%物理", "#62626C", 833),  # 更高
+        ]
+        stats = {}
+        extras, notes = to_specs.merge_row_variants(tpl["children"], others, (73, 257, 649, 342), stats, "r1x5")
+        self.assertEqual([e["name"] for e in extras], [])             # 不应重复并入同名层
+        self.assertTrue(any("基础怒气+2" in x and "攻击敌方纵排" in x for x in notes), notes)
+        self.assertIn("并入 0 个独有状态元素", stats["list_notes"][-1])
+
     def test_promote_grids_4x2_and_3x1(self):
         # ---- 4x2：8 个加成格（两个已镶嵌「图标+文字+角标」，六个空槽「20-10 解锁」）+ 压在上面的提示气泡
         cells = []

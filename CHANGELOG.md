@@ -2,6 +2,19 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.17] - 2026-12-24
+
+修复 v1.6.11 `merge_row_variants` 在**变高 List**（技能说明行，高 85~165）上的重复合并：把随行高上下挪位置的同一批层当成「独有状态元素」重复并进 item 模板，item 里出现 `grp_*_2/_3` 嵌套、重叠文案和根层残留星条（时装天赋详情两屏渲染几乎空白）。
+
+### Fixed
+
+- `ts_lists.merge_row_variants` 第二轮新增「同一元素判定」：同基名同类的图片/容器（`img_com_ejklsctd`/`img_wj_tfysd`/`img_wj_tfyshw`/`星` 等）与同字号同对齐的文本（左对齐看左缘、居中看中心、同槽位或水平位置差 ≤10px；颜色可不同——首行高亮绿 `#069549` vs 后续行灰 `#62626C`）都记为同槽位**数据变体**（写进 decisions 变体清单），不再作为独有状态元素追加进模板。真正独有的状态元素（如名次数字 vs 徽章、领取按钮 vs 状态章）不受影响。
+- 实测时装稿 `FashionSkillDetailView` / `FashionAttrDetailView`：item 模板从 32 节点（嵌套重复、两个重叠文案）恢复为 9 节点（行底 + 内框 + 星条 prefab + 星数/说明两段文案），`并入 0 个独有状态元素`；`render_check` 详情两屏 MAE 34.1 → 30.97，5 个视图全部 VALID，`list_check` 2 个 List、嫌疑 0。
+
+### 兼容
+
+- `bt_cc03_v1613` 7 屏 `specs.json` 与修复前逐字节一致；单测 80 例全过（新增 `test_variable_height_rows_do_not_duplicate_template_nodes`）。
+
 ## [1.6.16] - 2026-12-24
 
 `to_specs.py` 从 3629 行单文件拆成 **7 个按职责分层的 `ts_*` 模块 + 精简入口**，并把 5 个最难读的长函数拆成阶段函数；**行为零变化**（真实工程 `specs.json` 逐字节一致、端到端 MAE 不变）。同时修掉一个跨画板 `id()` 复用导致的输出不确定隐患。
