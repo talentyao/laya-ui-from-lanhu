@@ -6,7 +6,7 @@ import re
 
 import ts_config as C
 from ts_config import _name_eq, alias_lookup
-from ts_assets import SearchIndex
+from ts_assets import SearchIndex, canvas_half_fit
 from ts_geom import (extent, _degenerate, _off_canvas, _rarea, _rinter, _fact_script,
                      _button_comps, detect_button_selected, find_button_label,
                      _is_multistate, _size_mismatch, _prefab_name, _text_center, _det_hit)
@@ -1117,12 +1117,14 @@ def _lookup_image_skin(n, nm0, w, h, t, ctx, stats, parent):
             elif cands:
                 skin, via = cands[0], "alias"
     hit, hit_rel, rej, bbfit = None, None, [], None
+    cvfit = None
     if not skin and ctx.search is not None:
         hit = ctx.search.lookup(nm0, w, h, nm0.startswith(C.NAMING["button_prefix"]))
         rej = list(getattr(ctx.search, "last_rejected", None) or [])
         if hit:
             hit_rel = ctx.search.rel(hit)
             bbfit = ctx.search.bbox_fit(hit, w, h)
+            cvfit = None if bbfit else ctx.search.canvas_fit(hit, w, h)
             if ctx.copy_found:
                 rel = ctx.import_found(hit)
                 if rel:
@@ -1130,6 +1132,9 @@ def _lookup_image_skin(n, nm0, w, h, t, ctx, stats, parent):
     if skin and not bbfit and via not in ("cover",):
         # 工程 atlas 里已有的切图（含上次 --copy-found 拷进来的）同样按透明留白内容区对齐
         bbfit = ctx.atlas.bbox_fit(skin, w, h)
+    if skin and not bbfit and not cvfit and via not in ("cover",):
+        # 已在 atlas 的整屏底图（上次 --copy-found 拷入的 .jpg，或工程原有）：同样按半幅美术认（jpg 无 alpha，bbox_fit 认不出）
+        cvfit = canvas_half_fit(ctx.atlas.natural_size(skin), w, h)
     cov = None
     if not skin and ctx.cover_missing:
         cov = ctx.cover_crop(n, w, h)
@@ -1162,6 +1167,11 @@ def _lookup_image_skin(n, nm0, w, h, t, ctx, stats, parent):
             nm0, w, h, n.get("x", 0), n.get("y", 0), skin))
     if cov:
         bx, by, bw_, bh_ = cov[1], cov[2], cov[3], cov[4]
+    elif cvfit:
+        # 整屏底图只有半幅美术（jpg 无 alpha，bbox_fit 认不出）：按原图自然尺寸顶对齐摆，不拉伸到整画布
+        bx, by, bw_, bh_ = n.get("x", 0), n.get("y", 0), cvfit[0], cvfit[1]
+        stats.setdefault("pxfit", []).append("%s: raw %sx%s@%s,%s -> 整屏底图取原图 %sx%s@%s,%s（半幅美术，顶对齐不拉伸）" % (
+            nm0, w, h, n.get("x", 0), n.get("y", 0), bw_, bh_, bx, by))
     elif bbfit:
         # 整张素材四周透明留白、内容区才是设计稿节点：整张按自然尺寸摆，内容区左上对齐节点 (x, y)
         nat = ctx.atlas.natural_size(skin) or ctx.search.size(hit) or (w, h)

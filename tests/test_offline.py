@@ -121,6 +121,21 @@ class TestRaw(unittest.TestCase):
         self.assertIn("组 7", raw["nodes"])
         self.assertEqual(len(raw["nodes"]["组 7"]), 4)
 
+    def test_negative_artboard_origin_clamped(self):
+        # v1.6.25：「秘境排行」画板组 left=-12、宽 732（overshoot 整板左侧 12px）。整板预览/游戏屏幕都从 0 起：
+        # 子节点坐标 = 整板绝对坐标（不再整体 +12），origin 记 0；越过左边界的负坐标保留（由屏幕裁掉）。
+        a = _artboard("秘境排行", -12, 0, [_img("bg_x", 0, 0, 720, 1280), _img("img_a", 17, 588, 100, 100)], w=732)
+        b = _artboard("特惠礼包", 760, 0, [_img("bg_y", 760, 0, 720, 1280)])
+        raw = LA.to_raw_design({"board": {"name": "d", "width": 1480, "height": 1280, "visible": [a, b]}})
+        m = {x["name"]: x for x in raw["artboards"]}
+        self.assertEqual((m["秘境排行"]["left"], m["秘境排行"]["top"]), (0, 0))
+        kids = {k["name"]: k for k in raw["nodes"]["秘境排行"]}
+        self.assertEqual((kids["bg_x"]["x"], kids["bg_x"]["y"]), (0, 0))
+        self.assertEqual(kids["img_a"]["x"], 17)
+        # 正常画板（正坐标）照旧相对自身左上角
+        self.assertEqual(raw["artboards"][1]["left"], 760)
+        self.assertEqual(raw["nodes"]["特惠礼包"][0]["x"], 0)
+
     def test_wide_artboard_canonical_size(self):
         # 被溢出元素撑到 803 宽的画板组仍是一屏，建屏时规范到 720 宽
         a = _artboard("组 255", 736, 0, [_img("img_a", 0, 0, 100, 100)], w=803)
@@ -2477,3 +2492,33 @@ class TestRulesExternalized(unittest.TestCase):
         finally:
             C.apply_rules(C.DEFAULT_RULES_DIR)
             shutil.rmtree(d)
+
+
+class TestFullCanvasBg(unittest.TestCase):
+    """v1.6.25：整画布底图（720x1280）配素材库半幅美术（同宽较矮 jpg）——取用并按原图尺寸顶对齐，不拉伸。"""
+
+    def setUp(self):
+        import ts_config as C
+        C.apply_rules(C.DEFAULT_RULES_DIR)
+
+    def test_half_canvas_art_accepted_and_sized(self):
+        from PIL import Image
+        import ts_assets
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        Image.new("RGB", (720, 594), (10, 200, 230)).save(os.path.join(d, "bg_demo_top.jpg"))
+        Image.new("RGB", (720, 300), (0, 0, 0)).save(os.path.join(d, "bg_demo_small.jpg"))
+        Image.new("RGB", (4568, 2591), (0, 0, 0)).save(os.path.join(d, "bg_demo_huge.jpg"))
+        si = ts_assets.SearchIndex([d])
+        q = si.lookup("bg_demo_top", 720, 1280, False)
+        self.assertIsNotNone(q)
+        self.assertTrue(q.endswith("bg_demo_top.jpg"))
+        # 原 fits 的尺寸/比例门禁仍拒绝它（所以必须另走画布半幅判定）
+        self.assertFalse(si.fits(q, 720, 1280, False))
+        self.assertEqual(si.canvas_fit(q, 720, 1280), (720, 594))
+        self.assertEqual(ts_assets.canvas_half_fit(Image.open(q).size, 720, 1280), (720, 594))
+        self.assertEqual(si.lookup("bg_demo_small", 720, 1280, False), os.path.join(d, "bg_demo_small.jpg"))
+        # 过大拼图仍被拒；非整画布图层不享受放宽
+        self.assertIsNone(si.lookup("bg_demo_huge", 720, 1280, False))
+        self.assertIsNone(ts_assets.canvas_half_fit((720, 594), 720, 600))
+        self.assertIsNone(ts_assets.canvas_half_fit((650, 594), 720, 1280))

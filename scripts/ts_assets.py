@@ -163,6 +163,23 @@ def _bbox_fit(bb, sz, w, h):
     return None
 
 
+def canvas_half_fit(sz, w, h):
+    """整屏底图的「半幅美术」：设计稿图层常是整画布位图（如 720x1280），素材库里只有切好的上/下半幅
+    （同宽或同高、较短，如 bg_xxx.jpg 720x594，无 alpha 的 jpg）。整画布图层允许取这张图按自然尺寸顶对齐摆放，
+    返回 (w, h)；其余情况返回 None。阈值见 geometry.search_fit.full_canvas。"""
+    if not sz or not w or not h or sz[0] <= 0 or sz[1] <= 0:
+        return None
+    fc = C.GEOM["search_fit"]["full_canvas"]
+    cw, ch = C.CANVAS_W, C.CANVAS_H
+    if w < cw * fc["node_min_frac"] or h < ch * fc["node_min_frac"]:
+        return None
+    if abs(sz[0] - cw) <= cw * fc["width_tol"] and sz[1] <= ch * (1 + fc["height_tol"]) and sz[1] < h * fc["shorter_max"]:
+        return tuple(sz)
+    if abs(sz[1] - ch) <= ch * fc["height_tol"] and sz[0] <= cw * (1 + fc["width_tol"]) and sz[0] < w * fc["shorter_max"]:
+        return tuple(sz)
+    return None
+
+
 class SearchIndex:
     """美术资源目录（如 .../ui_export）里的散图索引：切图名 -> 绝对路径。"""
     EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -243,6 +260,10 @@ class SearchIndex:
             return True
         return False
 
+    def canvas_fit(self, p, w, h):
+        """素材搜索候选的整画布·半幅美术判定（规则见 canvas_half_fit）。"""
+        return canvas_half_fit(self.size(p), w, h)
+
     def lookup(self, nm, w=None, h=None, is_btn=False):
         """按名（精确→归一→模糊）在素材目录找图；给了节点宽高时只认尺寸对得上的候选，
         对不上的记进 last_rejected（写进 missing.md，提示疑似同名误配）。"""
@@ -263,6 +284,8 @@ class SearchIndex:
             add(self.idx.get(c.lower()))
         for q in cands:
             if w is None or h is None or self.fits(q, w, h, is_btn):
+                return q
+            if w is not None and h is not None and self.canvas_fit(q, w, h):
                 return q
             sz = self.size(q) or (0, 0)
             self.last_rejected.append("%s %sx%s" % (self.rel(q), sz[0], sz[1]))

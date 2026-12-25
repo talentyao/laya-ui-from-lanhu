@@ -419,7 +419,10 @@ def _collect(sketch):
     seen = {}
     for si, s in enumerate(screens):
         g = s["group"]
-        ox, oy = s["left"], s["top"]
+        # NEG_ORIGIN_CLAMP：画板组越过整板左/上边界（如「秘境排行」left=-12、宽 732 盖住整板 -12..720）时，
+        # 整板预览和游戏屏幕都从 0 起——画板起点按 0 对齐，越界的那一截自然成为负坐标溢出（被屏幕裁掉）。
+        # 不夹的话子节点会全部按 -(-12)=+12 右移，右缘还丢 12px；origin 也随之记 0（对照图裁切才对得上预览）。
+        ox, oy = max(0, s["left"]), max(0, s["top"])
         if g is not None:
             gi = order[id(g)]
             above = [l for l in s["overlays"] if order[id(l)] < gi]

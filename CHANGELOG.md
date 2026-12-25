@@ -2,6 +2,25 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.25] - 2026-12-25
+
+秘境冲榜（特惠礼包 / 秘境排行两屏）实跑发现的两处坐标/素材门禁缺陷：**整屏底图只有半幅美术时被尺寸门禁误拒**、**画板组越过整板左边界时子节点整体右移**。都按通用规则修在脚本层（阈值外置 rules），并用同一稿回归。
+
+### Fixed
+
+- **整屏底图「半幅美术」误拒**（`ts_assets.canvas_half_fit` + `geometry.search_fit.full_canvas`）：设计稿图层常是整画布位图（如 720×1280），素材库里只有切好的上半幅 jpg（同宽或同高、较短、无 alpha，如 `切片库/bg_mjcb_tgdb.jpg` 720×594、`bg_mjcbcb_back.jpg` 720×531）。原先 `fits()` 按尺寸/比例拒绝、`bbox_fit` 又只认带 alpha 的留白 → 两屏主视觉被判缺图、整屏黑底。现整画布图层（≥0.96 画布）允许同宽较矮（或同高较窄、≤0.9 倍）的候选，取用后**按原图自然尺寸顶对齐摆放不拉伸**（`ts_build._lookup_image_skin` 的 `cvfit` 分支，atlas 已有 / 素材库新拷两条路径都认）；过大拼图（4568×2591）与非整画布图层仍拒。
+- **画板组越过整板左/上边界 → 子节点整体偏移**（`lanhu_api._collect`）：画板组 `left/top < 0`（如「秘境排行」left=-12、宽 732 盖住整板 -12..720，整板预览与游戏屏幕都从 0 起）时，origin 按 0 对齐（`ox = max(0, left)`），节点坐标 = 整板绝对坐标，越界部分保留为负坐标自然溢出被裁。原先按 left=-12 求相对坐标，子节点全体 +12 右移、右缘丢 12px，`render_check` 的参考图裁切也随之错位 12px。
+
+### Changed
+
+- `rules/geometry.json` → `search_fit.full_canvas`：`node_min_frac 0.96 / width_tol 0.03 / height_tol 0.03 / shorter_max 0.9`；`ts_build` 自 `ts_assets` 引入 `canvas_half_fit` 复用同一判定。
+- `tests/test_offline.py`：新增 `TestRaw.test_negative_artboard_origin_clamped`、`TestFullCanvasBg.test_half_canvas_art_accepted_and_sized`（共 91 例）。
+
+### 验证
+
+- 秘境冲榜 `mojinRank_v1625c`：5 个 `.lh` IDE VALID；补图 2 张（`atlas/mojinRank/bg_mjcb_tgdb.jpg`、`bg_mjcbcb_back.jpg`）；缺图由 5 → 3（`拆分`、`组 1`、`渐变底` 需美术）；自动稿 MAE：GiftView 110.0 → 61.53（底图 720×594 不拉伸后叠真彩底，再加模型补丁 `bgColor #f5fffe`、item 状态互斥 `visible:false`、名次 `FontClip`、语义命名）→ **10.82**；RankView 85.14 → **12.69**（补丁：`#f7fffe`、自身名次 `fcMyRank`、未上榜提示默认隐藏、语义命名）；`list_check`：`listTask` OK，`listRank` 嫌疑 8 层均为固定表头 `tableHeader` 与底部自排名行 `myRankBar`（设计稿即叠在滚动区上的固定层，可接受）。
+- 回归：`compileall` 通过，离线单测 90→**91 例**全过。
+
 ## [1.6.24] - 2026-12-24
 
 继续推进「脚本不写死项目规则」：把散落在 `scripts/` 里的业务常量 / 正则 / 阈值 / 文案 / 平台参数全部收进 `rules/*.json`，脚本只保留算法与通用兜底；`to_specs.py --rules <dir>` 经 `ts_config.apply_rules()` 一次性热加载全部规则（内置 `rules/` 打底、同名文件顶层键部分覆盖）。行为零变化：原有 86 例单测全过、各入口 `--help` 冒烟正常。

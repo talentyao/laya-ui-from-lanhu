@@ -49,7 +49,13 @@
   "btn_ratio_tol": 0.2,
   "btn_states_min": 2,
   "btn_states_max": 4,
-  "btn_ry_tol": 0.15
+  "btn_ry_tol": 0.15,
+  "full_canvas": {
+   "node_min_frac": 0.96,
+   "width_tol": 0.03,
+   "height_tol": 0.03,
+   "shorter_max": 0.9
+  }
  },
  "button_selected": {
   "alpha_min": 0.05,
