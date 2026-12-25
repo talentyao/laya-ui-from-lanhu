@@ -26,7 +26,7 @@ agent_created: true
 4. **更新后验收**：`python -m compileall -q <技能目录>/scripts`（时间允许再跑 `python -W ignore -m unittest discover -s <技能目录>/tests`）；失败就回滚（git：`git -C <技能目录> reset --hard <更新前 HEAD>`；压缩包：从备份拷回）。回滚后照旧用旧版继续干活，并把原因告诉用户。
 5. **汇报**：更新成功说一句 `技能已从 v<旧> 更新到 v<新>（git 快进 / 覆盖安装）` 即可；已是最新不提；跳过或失败说清原因。更新完直接接着做用户的设计稿，不用请示。
 
-## 完整流程（v1.6.25：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.26：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -81,6 +81,7 @@ agent_created: true
 6. **复杂列表项抽成独立 `.lh` + `List`**：底框+星级+多行描述这类复杂行（如天赋/技能效果说明，参考 `pages/lingqi/item/LingqiSkillItem.lh`、`LingqiSkillEffItem.lh` 与 `pages/lingqi/view/LingqiSkillView.lh`）不要逐行静态铺开：先建独立 item `.lh`（运行时字段标 `_$var:true`，底框用九宫格，星条用 `HeroStarListItem`，描述用 `wordWrap+fitContent=height`），再在视图里用 `List`（`repeatX/Y`、`spaceY`、`scrollType:2`、挂 `ItemListRenderHandler.ts`）且 `itemTemplate._$ref` 指向该 item 的 prefab 实例（带 `width/height`）。固定行高取能容纳最多文本行的折中值，逐行不同文本/星数由运行时 `array` 填。
 7. **组件名只用 ASCII 标识符**（`^[A-Za-z_][A-Za-z0-9_]*$`，Laya 代码里直接 `view.xxx` 取节点，中文/全角符号没法当属性名）：`to_specs.py` 会先清洗——中文名的 Image/Button 用切图的 ASCII 基名（如 `底`→`img_com_yqqhd`），Label 用 `txt`、容器用 `box` 等兜底占位名、同级重名 `_2`，改名明细写在 `specs.decisions.md`「节点名 ASCII 化」。**模型复核时把这些占位名改成贴切的英文语义名**（参考工程习惯：`card01`、`titleBox`、`skillBox`、`bottomBox`、`txt_name`、`txt_default`、`txt_atk/hp/pdef`、`txt_skillName`、`txt_bonusTitle`、`cardLeft/cardRight`、`skinBonusBox`、`bonusContent`），保留设计稿文本在 `props.text` 里、`name` 不动中文。
 8. **从视觉上重新分组、语义命名与 item 化（1:1 还原之后做）**：`auto_group` 只按几何给出第一版分组，名字是 `grp_*`/`box_*` 占位。落盘并看过 `check_NN_side.png` 之后，模型做一次语义重分组：
+   - **脏 bounds 画板组（v1.6.26）**：Sketch 画板组 `bounds` 被撑成整板（如 2220×1280）时，按子层递归紧包围盒 `_tight_box` 定内容范围；紧内容在整屏 ±48px 且自身面积 ≥1.5 倍 → 仍认作一屏，屏幕矩形右下角对齐整屏（左/上溢出裁掉）。出稿后先核对整板预览的分段块数（`preview.png` 按列亮度找非背景段）确认主体 UI 数与产物屏数一致，别只信脚本报的 artboards。
    - **整屏底图半幅美术（v1.6.25）**：设计稿整画布位图（如 720×1280）在素材库只有切好的上半幅 jpg（同宽较矮、无 alpha）时照常取用：`canvas_half_fit` 判整画布（≥0.96 画布）且同宽较矮（或同高较窄 ≤0.9 倍）→ 节点按**原图自然尺寸顶对齐**落盘（不拉伸到整画布）；阈值 `geometry.search_fit.full_canvas`；atlas 已有或素材库新拷都认（`--copy-found` 后 `.jpg` 也在 `assets/atlas/<out>/`）。
    - **画板组负原点（v1.6.25）**：画板组 `left/top < 0`（越过整板左/上边界，如 left=-12、宽 732）时，整板预览与游戏屏幕都从 0 起 → origin 夹到 0、子节点坐标 = 整板绝对坐标，越界部分为负坐标自然溢出被裁；不再整体右移 12px。
    - **写死点与模型判断边界（v1.6.24：规则全部集中 `rules/`，脚本只读规则）**：业务常量/正则/阈值/文案/平台参数都在 `rules/*.json`，`ts_config.apply_rules(rules_dir)` 一次热加载（内置 `rules/` 打底，`--rules <dir>` 同名文件**顶层键**部分覆盖）；脚本内不再写死项目 uuid/字体/平台地址/尺寸区间，规则缺项就跳过并记账：
@@ -251,7 +252,7 @@ laya-ui-from-lanhu/
            ts_config.py ts_names.py ts_assets.py ts_geom.py ts_layout.py ts_lists.py ts_build.py（to_specs 的按职责拆分子模块）
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索） asset_rules.json naming.json geometry.json styles.json scripts.json classify.json render.json lanhu.json bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（91 例离线单测）
+  tests/    test_offline.py（92 例离线单测）
 ```
 
 `to_specs.py` 是对外入口（CLI + 阶段编排 + 兼容 re-export，约 420 行），实现按职责在 `scripts/ts_*.py`，**改代码先看表**：

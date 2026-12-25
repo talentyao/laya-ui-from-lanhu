@@ -39,7 +39,10 @@
   "single_board_ratio": 2,
   "match_tol": 12,
   "stretched_min_layers": 4,
-  "overlay_max_dist": 160
+  "overlay_max_dist": 160,
+  "stretched_pad_w": 48,
+  "stretched_pad_h": 48,
+  "stretched_own_area_ratio": 1.5
  },
  "naming": {
   "floating_fmt": "散件屏@%s(%s)",

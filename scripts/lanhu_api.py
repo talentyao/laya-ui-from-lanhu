@@ -294,6 +294,57 @@ def _is_full_size_layer(l):
     return b["width"] >= det["full_min_w"] and b["height"] >= det["full_min_h"]
 
 
+def _tight_box(layer, _depth=0):
+    """递归收紧包围盒：Sketch 脏 bounds 的组（bounds 被撑成整板 2220x1280，子层其实只占一屏）
+    取其子层并集；正常组（不超出整屏容差）保持自身 bounds（子层可能带外扩光效/编号）。"""
+    lh = C.LANHU
+    det = lh["detect"]
+    cw, ch = _int_canvas()
+    own = layer_box(layer)
+    kids = [k for k in (layer.get("layers") or []) if isinstance(k, dict) and k.get("visible") is not False]
+    if not kids or layer.get("type") not in lh["board_types"]:
+        return own
+    boxes = [b for b in (_tight_box(k, _depth + 1) for k in kids) if b["width"] > 0 and b["height"] > 0]
+    if not boxes:
+        return own
+    l0 = min(b["left"] for b in boxes)
+    t0 = min(b["top"] for b in boxes)
+    l1 = max(b["left"] + b["width"] for b in boxes)
+    t1 = max(b["top"] + b["height"] for b in boxes)
+    u = {"left": l0, "top": t0, "width": l1 - l0, "height": t1 - t0}
+    if own["width"] <= cw + det["stretched_pad_w"] and own["height"] <= ch + det["stretched_pad_h"]:
+        return own
+    if u["width"] * u["height"] < own["width"] * own["height"]:
+        return u
+    return own
+
+
+def _stretched_screen(layer):
+    """脏 bounds 的画板组：组类型 + 多子层 + 自身 bounds 明显大于紧包围盒，且紧内容约一屏大小。
+    返回按紧包围盒右下角对齐到整屏的屏幕矩形（多出的左/上溢出像负原点一样被屏幕裁掉）；不是则 None。"""
+    lh = C.LANHU
+    det = lh["detect"]
+    cw, ch = _int_canvas()
+    if not isinstance(layer, dict) or layer.get("type") not in lh["board_types"]:
+        return None
+    if layer.get("visible") is False or layer.get("opacity") == 0 or _hidden_or_bg(layer):
+        return None
+    kids = layer.get("layers")
+    if not (isinstance(kids, list) and len(kids) >= det["stretched_min_layers"]):
+        return None
+    ob = layer_box(layer)
+    tb = _tight_box(layer)
+    if tb["width"] <= 0 or tb["height"] <= 0:
+        return None
+    if abs(tb["width"] - cw) > det["stretched_pad_w"] or abs(tb["height"] - ch) > det["stretched_pad_h"]:
+        return None
+    if ob["width"] * ob["height"] < tb["width"] * tb["height"] * det["stretched_own_area_ratio"]:
+        return None
+    ox = max(0, tb["left"] + tb["width"] - cw)
+    oy = max(0, tb["top"] + tb["height"] - ch)
+    return {"left": ox, "top": oy, "width": cw, "height": ch, "rect": (ox, oy, ox + cw, oy + ch)}
+
+
 def _canon_size(b):
     """画板组尺寸规范化：正常范围保留原值；被溢出撑大的组（如 803 宽）按 720x1280 建屏。"""
     det = C.LANHU["detect"]
@@ -319,7 +370,7 @@ def _collect(sketch):
     artboards, nodes = [], {}
     if not isinstance(vis, list):
         return artboards, nodes
-    cand = [l for l in vis if is_artboard_layer(l)]
+    cand = [l for l in vis if is_artboard_layer(l) or _stretched_screen(l)]
     cand_ids = {id(x) for x in cand}
     outside = [l for l in vis if id(l) not in cand_ids and not _hidden_or_bg(l)]
     lh = C.LANHU
@@ -343,6 +394,12 @@ def _collect(sketch):
     screens = []
     for g in cand:
         b = layer_box(g)
+        st = None if is_artboard_layer(g) else _stretched_screen(g)
+        if st:
+            # 脏 bounds 的画板组（如「排行奖励」bounds=整板 2220x1280）：按紧内容定屏幕矩形
+            screens.append({"left": st["left"], "top": st["top"], "width": st["width"], "height": st["height"],
+                            "rect": st["rect"], "group": g, "overlays": [], "bg_name": ""})
+            continue
         w, h = _canon_size(b)
         screens.append({"left": b["left"], "top": b["top"], "width": w, "height": h,
                         "rect": (b["left"], b["top"], b["left"] + b["width"], b["top"] + b["height"]),

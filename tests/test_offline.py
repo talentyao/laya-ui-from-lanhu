@@ -2522,3 +2522,37 @@ class TestFullCanvasBg(unittest.TestCase):
         self.assertIsNone(si.lookup("bg_demo_huge", 720, 1280, False))
         self.assertIsNone(ts_assets.canvas_half_fit((720, 594), 720, 600))
         self.assertIsNone(ts_assets.canvas_half_fit((650, 594), 720, 1280))
+
+
+class TestStretchedArtboard(unittest.TestCase):
+    """v1.6.26：Sketch 脏 bounds 画板组（bounds 被撑成整板 2220x1280，子层其实只占一屏）仍识别为画板。"""
+
+    def _lay(self, name, l, t, w, h, kids=None):
+        d = {"type": "layerSection" if kids else "layer", "name": name,
+             "bounds": {"left": l, "top": t, "right": l + w, "bottom": t + h}}
+        if kids:
+            d["layers"] = kids
+        return d
+
+    def test_stretched_bounds_group_detected_as_screen(self):
+        dirty_row = self._lay("1", 0, 0, 2220, 1280, [self._lay("img_row", 776, 596, 668, 128)])
+        content = self._lay("\u5185\u5bb9", 0, 0, 2220, 1280, [dirty_row, self._lay("2", 776, 729, 668, 128)])
+        stretched = self._lay("\u6392\u884c\u5956\u52b1", 0, 0, 2220, 1280, [
+            self._lay("\u5e95\u90e8", 750, 1142, 720, 138, [self._lay("img_hd", 750, 1142, 720, 138)]),
+            content,
+            self._lay("img_bg", 750, 0, 720, 1280),
+            self._lay("img_icon", 800, 600, 50, 50),
+        ])
+        normal = _artboard("\u79d8\u5883\u6392\u884c", 1500, 0, [_img("img_p", 1500, 0, 720, 1280), _img("img_q", 1520, 10, 20, 20)])
+        raw = LA.to_raw_design({"board": {"name": "d", "width": 2220, "height": 1280, "visible": [stretched, normal]}})
+        m = {a["name"]: a for a in raw["artboards"]}
+        self.assertEqual(len(raw["artboards"]), 2)
+        a = m["\u6392\u884c\u5956\u52b1"]
+        self.assertEqual((a["left"], a["top"], a["width"], a["height"]), (750, 0, 720, 1280))
+        kids = {k["name"]: k for k in raw["nodes"]["\u6392\u884c\u5956\u52b1"]}
+        self.assertEqual((kids["img_bg"]["x"], kids["img_bg"]["y"]), (0, 0))
+        self.assertEqual(kids["img_icon"]["x"], 50)
+        self.assertEqual(kids["\u5e95\u90e8"]["x"], 0)
+        # 普通画板（正坐标）照旧相对自身左上角
+        self.assertEqual(raw["artboards"][1]["left"], 1500)
+        self.assertEqual({k["name"]: k for k in raw["nodes"]["\u79d8\u5883\u6392\u884c"]}["img_q"]["x"], 20)

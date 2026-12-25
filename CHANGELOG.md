@@ -2,6 +2,22 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [1.6.26] - 2026-12-25
+
+秘境冲榜补漏：整板三屏只出了两屏。根因是 Sketch 里第三屏画板组「排行奖励」的 `bounds` 是脏数据（被撑成整板 2220×1280），`is_artboard_layer` 按尺寸判掉，落到 `outside` 后又因 `left=0 ≈ 秘境排行 left=-12`（差 12 ≤ match_tol）被当成重复屏丢掉。
+
+### Fixed
+
+- **脏 bounds 画板组识别**（`lanhu_api._tight_box` / `_stretched_screen` + `_collect`）：组类型 + ≥ `stretched_min_layers` 个子层 + 自身 bounds 面积 ≥ 紧包围盒 `stretched_own_area_ratio`（1.5）倍 + 紧包围盒尺寸在整屏 ±`stretched_pad_w/h`（48px）内 → 仍认作一屏；屏幕矩形按紧包围盒**右下角对齐整屏**（多出的左侧溢出像负原点一样被屏幕裁掉），子节点坐标 = 整板绝对坐标 − 屏幕左上角。嵌套脏组（`内容`、`1` 也是 2220×1280）由 `extent` 既有「容器取子层包围盒」逻辑兜住。
+- 规则：`rules/lanhu.json` → `detect.stretched_pad_w / stretched_pad_h / stretched_own_area_ratio`。
+
+### 验证
+
+- 秘境冲榜 `mojinRank_v1626`：识别 3 屏 `特惠礼包`(1500) / `排行奖励`(750) / `秘境排行`(0)，`排行奖励` 子节点 `imgTopBg x=0`、`rankPanel x=17`；产物 7 个 `.lh`（三屏 + 4 个 item：`MojinRankRewardItem.lh` 新增）IDE 全部 VALID。
+- 终稿 MAE：GiftView **10.82**、RewardView **24.33**、RankView **12.69**；`list_check`：Gift `listTask` OK；Reward `listRank` 嫌疑 7 层 = 固定自排名行 `myRankBar`（含其内 `rewardList`）+ 表头；`rewardList` OK；Rank `listRank` 嫌疑 8 层 = `myRankBar` + 表头，均为固定层可接受。
+- Reward 屏遗留（非结构问题）：`拆分`/`组 1` 缺图导致顶部英雄立绘缺失；奖励格是共用 `IconItem` prefab（运行时按数据填），行徽章默认行模板只画金 1 态。
+- 回归：`compileall` 通过，离线单测 91→**92 例**全过。
+
 ## [1.6.25] - 2026-12-25
 
 秘境冲榜（特惠礼包 / 秘境排行两屏）实跑发现的两处坐标/素材门禁缺陷：**整屏底图只有半幅美术时被尺寸门禁误拒**、**画板组越过整板左边界时子节点整体右移**。都按通用规则修在脚本层（阈值外置 rules），并用同一稿回归。
