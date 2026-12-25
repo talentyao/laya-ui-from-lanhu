@@ -1208,10 +1208,19 @@ def _button_state(n, ox, oy, props, base, skin, nat, w, h, stats, ctx):
     selected = False
     whole = False
     if nat and h > 0 and w > 0:
-        ratio = nat[1] / float(h)
-        for s_num in st["state_nums"]:
-            if abs(ratio - s_num) < st["state_ratio_tol"]:
-                sn = s_num
+        # 竖排多态整图（高 = 单态高 × 状态数）的两种设计稿导出形态：
+        #   a) 整图高 ≈ 节点高 × N（节点只露出/贴齐切图本身）；
+        #   b) 节点被整体等比缩放（如两态页签切图 120x204 在设计稿里缩到 104x87）：
+        #      整图高 / 单态应有高 = nat_h × (节点宽/切图宽) / 节点高 —— 不能只比自然高/节点高。
+        cands = [nat[1] / float(h)]
+        if nat[0]:
+            cands.append(nat[1] * float(w) / (nat[0] * float(h)))
+        for ratio in cands:
+            for s_num in st["state_nums"]:
+                if abs(ratio - s_num) < st["state_ratio_tol"]:
+                    sn = s_num
+                    break
+            if sn > 1:
                 break
         # 竖排两态整图页签（如 120x204，上暗态/下亮态，文字烤在切图里）：官方 Button.stateNum=2
         # 按竖直等比切分，节点尺寸必须等于单态，否则引擎会把单态压扁。
@@ -1299,8 +1308,10 @@ def _button_decision(n, ox, oy, stats, ctx, props, base, sn, selected, whole, la
         dec["how"] = "切图是竖排两态整图(高≈2×宽)，按官方 stateNum=2 取单态尺寸贴底并标 selected"
     elif selected:
         dec["how"] = "多态按钮：用 preview.png 裁剪区域与各 state 切图比像素，判定为选中态"
+    elif sn >= 2:
+        dec["how"] = "多态按钮：切图自然尺寸与节点尺寸的比例≈%d 个状态（竖排整图按状态切分、按节点尺寸缩放绘制），preview 比对为未选态" % sn
     else:
-        dec["how"] = "按切图自然高/节点高推断 stateNum"
+        dec["how"] = "按切图自然尺寸/节点尺寸比例推断 stateNum（单态）"
     if label_from and label_mode == "label":
         dec["how"] += "；吸收设计稿文本「%s」→ Button.label/labelColors" % label_from
     elif label_from and label_mode == "child":

@@ -2556,3 +2556,46 @@ class TestStretchedArtboard(unittest.TestCase):
         # 普通画板（正坐标）照旧相对自身左上角
         self.assertEqual(raw["artboards"][1]["left"], 1500)
         self.assertEqual({k["name"]: k for k in raw["nodes"]["\u79d8\u5883\u6392\u884c"]}["img_q"]["x"], 20)
+
+
+class TestScaledMultiStateButton(unittest.TestCase):
+    """v1.6.27：设计稿里被等比缩放的竖排多态按钮——按宽高比折算单态高推断 stateNum（不再把两态压成一态画）。"""
+
+    class _Ctx(object):
+        def preview(self):
+            return None
+
+    def setUp(self):
+        import ts_config as C
+        C.apply_rules(C.DEFAULT_RULES_DIR)
+
+    def test_scaled_two_state_button(self):
+        import ts_build
+        # btn_gm / btn_zhaunwgm：切图 120x204（上暗态/下亮态），设计稿节点被缩到 104x87
+        n = {"name": "btn_gm", "x": 360, "y": 1186, "width": 104, "height": 87}
+        props = {}
+        stats = {}
+        sn, selected, whole = ts_build._button_state(n, 0, 0, props, "btn_gm", "atlas/btnTab/btn_gm.png",
+                                                     (120, 204), 104, 87, stats, self._Ctx())
+        self.assertEqual(sn, 2)
+        self.assertFalse(whole)
+        self.assertFalse(selected)
+        # 节点尺寸保持设计稿值（按状态切分后按节点尺寸绘制），不被改成自然尺寸
+        self.assertEqual((props.get("width", 104), props.get("height", 87)), (104, 87))
+
+    def test_single_state_and_unscaled_tab_unchanged(self):
+        import ts_build
+        ctx = self._Ctx()
+        # 单态：自然尺寸 104x87
+        sn, _s, _w = ts_build._button_state({"name": "b", "x": 0, "y": 0}, 0, 0, {}, "b", "b.png",
+                                            (104, 87), 104, 87, {}, ctx)
+        self.assertEqual(sn, 1)
+        # 未缩放的整图两态（120x204 整张当一层）仍走 whole_tab 规范
+        props = {}
+        stats = {}
+        sn, selected, whole = ts_build._button_state({"name": "tab", "x": 0, "y": 0, "width": 120, "height": 204},
+                                                     0, 0, props, "tab", "tab.png", (120, 204), 120, 204, stats, ctx)
+        self.assertEqual(sn, 2)
+        self.assertTrue(whole)
+        self.assertEqual((props["width"], props["height"]), (120, 102))
+        # 未选/选中由 preview 像素比对决定（此处 ctx.preview() 为空 → 未选）
