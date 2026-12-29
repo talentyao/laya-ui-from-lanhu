@@ -161,6 +161,15 @@ class Fixer:
         # 脚本组件（Button.ts / Reddot.ts / ItemListRenderHandler.ts …）
         if props.get("_comp") is not None:
             self.setk(actual, "_$comp", props.get("_comp"))
+        # 隐藏态（v1.6.28：props.visible 对任意节点类型生效，此前只有 prefab 实例会写 visible；
+        # 模板里并入的「另一种状态/可选角标」默认 visible:false，渲染与 IDE 都不显示，运行时按数据切换）
+        if props.get("visible") is not None:
+            if bool(props["visible"]):
+                if actual.get("visible") is False:
+                    actual.pop("visible", None)
+                    self.n += 1
+            else:
+                self.setk(actual, "visible", False)
         if typ == "Image":
             self.setk(actual, "width", _num(props["width"]))
             self.setk(actual, "height", _num(props["height"]))

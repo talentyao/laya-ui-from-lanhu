@@ -26,7 +26,7 @@ agent_created: true
 4. **更新后验收**：`python -m compileall -q <技能目录>/scripts`（时间允许再跑 `python -W ignore -m unittest discover -s <技能目录>/tests`）；失败就回滚（git：`git -C <技能目录> reset --hard <更新前 HEAD>`；压缩包：从备份拷回）。回滚后照旧用旧版继续干活，并把原因告诉用户。
 5. **汇报**：更新成功说一句 `技能已从 v<旧> 更新到 v<新>（git 快进 / 覆盖安装）` 即可；已是最新不提；跳过或失败说清原因。更新完直接接着做用户的设计稿，不用请示。
 
-## 完整流程（v1.6.27：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
+## 完整流程（v1.6.28：没有跳过开关，大模型必须参与，含 List 区域静态模拟校验）
 
 **v1.3 起的功能一个不少，且都是流程必经**：`pipeline.py` 固定跑全套 `fetch_raw → to_specs（含 auto_group 视觉分组 + 图片拉伸优先/变形走九宫格）→ build_lh（落盘校正 + IDE VALID 校验）→ render_check（离线渲染 + 并排对比图 + MAE + placeholder/label_overflow）→ list_check（List 区域：模拟只放 1 个 / N 个静态 item + 扫描画在 List 之上的非联动层，出 `list_check.md` + `list_NN_<listName>.png`）`，并排图与校验数字都产出。**不提供 `--no-check` / `--no-fit` 之类的跳过开关**——这些本就是完整流程的一部分，脚本层面都很快（5 屏约十几秒）。
 
@@ -101,7 +101,7 @@ agent_created: true
 > 都是「脚本按图层类型兜底会做错」的场景，出现在 `specs.json` 里直接改节点即可（改完照常 `build_lh` + `render_check`）。
 
 1. **位图数字条 → `FontClip`（不是 `Image`）**：切图本身是 `0-9` 十个字形横排的条（如 `atlas/rank/img_phb_sz01.png` 320×36），设计稿里却只截一个 30×34 的数字层。按 `Image` 落盘会把整条 `0123456789` 压进 30px 变花字。改成 `{"type":"FontClip","props":{"name":"fcRank","x":..,"y":..,"width":63,"height":36,"interval":50,"skin":"atlas/rank/img_phb_sz01.png","sheet":"0123456789","spaceX":0,"spaceY":0,"align":"center","value":"4"}}`——写法照抄工程已有 FontClip（`Act10006RankItem.fcRank` / `RankMyItem.fcRank`：宽 63×36、`interval:50`、`sheet:"0123456789"`、`align:"center"`；`value` 按设计稿里显示的字符填，运行时用 `value`/`skin` 切名次）。`render_check` 会按 `sheet` 把条切成字形格、居中画 `value`。
-2. **item 模板的状态变体控件 → `Prefab` 实例带 `"visible": false`**：设计稿多行卡片各是一种行状态（可领取=黄按钮 Button1 / 前往=蓝按钮 Button2 / 已领取=印章图），一个 `itemRender` 只能放一份模板时，把**默认态**控件保持可见，其余状态控件以 `visible:false` 一起并进模板，运行时按行数据切显隐（例：`btnAction` 可见 + `btnGo`(Button2, visible:false) + `imgClaimed`(visible:false)）。`build_lh` 现在会把 prefab 实例的 `visible` 写进 `.lh`（`active/visible` 缺省即可见），普通节点同理；`render_check` 跳过 `visible:false` 的节点。
+2. **item 模板的状态变体控件 → `Prefab` 实例带 `"visible": false`**：设计稿多行卡片各是一种行状态（可领取=黄按钮 Button1 / 前往=蓝按钮 Button2 / 已领取=印章图），一个 `itemRender` 只能放一份模板时，把**默认态**控件保持可见，其余状态控件以 `visible:false` 一起并进模板，运行时按行数据切显隐（例：`btnAction` 可见 + `btnGo`(Button2, visible:false) + `imgClaimed`(visible:false)）。`build_lh` 会把 prefab 实例的 `visible` 写进 `.lh`（`active/visible` 缺省即可见）；**v1.6.28 起普通节点（Image/Label/Box/Button…）同样落盘 `props.visible`**：`false` → `visible:false`、`true` → 去掉已有 `visible:false`、不写不动——模板里并入的第二种状态层（免费购买文案、折扣角标、已售罄/未解锁遮罩、已领取印章…）默认隐藏，静态只呈现默认态；`render_check` 跳过 `visible:false` 的节点。
 3. **大背景缺图 → 根节点 `bgColor` 兜底**：`bg_*` 整屏底图在 atlas/素材库都没有时，根节点写 `"bgColor": "#rrggbb"`（取设计稿 preview 里非图案区域的底色，如榜类页 `#f7fffe`），避免渲染成黑底；汇报里仍要把缺的底图列进缺图清单，**不要**拿素材库里尺寸对不上的同名半截图充数。
 
 ### 改 `specs.json` 的格式速查
@@ -252,7 +252,7 @@ laya-ui-from-lanhu/
            ts_config.py ts_names.py ts_assets.py ts_geom.py ts_layout.py ts_lists.py ts_build.py（to_specs 的按职责拆分子模块）
   rules/    grid_db.json name_alias.json prefab_rules.json（分派线索） asset_rules.json naming.json geometry.json styles.json scripts.json classify.json render.json lanhu.json bootstrap.json
   vendor/   lanhu-mcp/（蓝湖 MCP fork 源码，用于自动安装与登录）
-  tests/    test_offline.py（94 例离线单测）
+  tests/    test_offline.py（95 例离线单测）
 ```
 
 `to_specs.py` 是对外入口（CLI + 阶段编排 + 兼容 re-export，约 420 行），实现按职责在 `scripts/ts_*.py`，**改代码先看表**：

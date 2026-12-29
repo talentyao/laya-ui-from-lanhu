@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.27** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.6.28** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -152,7 +152,7 @@ python scripts/render_check.py --specs work/specs.json --out-dir pages/<同名�
 ## 开发与测试
 
 ```bash
-python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置 / 版本与自动更新契约 / 规则外置契约 / 整屏半幅底图 / 负原点夹取 / 脏 bounds 画板 / 缩放两态按钮，共 94 例
+python -m unittest discover -s tests -v     # 离线测试：URL 解析 / raw 提取（浮层、散件屏、803 宽）/ 模糊名与括号 / 缺图分类 / 别名与纯色块 / 平铺行 List 与按钮 / 公共 prefab 装配 / 素材搜索导入与提醒 / 自动分组 / 视觉重分组 / preview 裁切兜底与占位拦截 / 素材搜索同名尺寸守卫 / 图片拉伸优先与九宫格 / 透明留白对齐 / 用户配置 / 版本与自动更新契约 / 规则外置契约 / 整屏半幅底图 / 负原点夹取 / 脏 bounds 画板 / 缩放两态按钮 / 通用节点隐藏态，共 95 例
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 时跑：Python 语法编译、离线单测（Ubuntu 上先装 `fonts-wqy-zenhei` 作为渲染兜底中文字体）、文本文件 LF 检查、常见密钥模式扫描。
@@ -188,7 +188,7 @@ rules/
   bg_rules.json              可选：按切图名指定背景层的 y/w/h（工程自备）
 vendor/lanhu-mcp/            蓝湖 MCP fork 源码（自动安装用）
 tests/
-  test_offline.py            离线单测（94 例）
+  test_offline.py            离线单测（95 例）
   mcp_stdio_test.mjs         手工冒烟：stdio 握手列出 lanhu-mcp 工具并真实调一次（需已安装）
 ```
 
@@ -210,6 +210,7 @@ tests/
 
 | 版本 | 要点 |
 |---|---|
+| v1.6.28 | `props.visible` 对任意节点类型生效（此前只有 prefab 实例支持）：模板里并入的第二种状态层（免费购买文案、折扣角标、已售罄/未解锁遮罩、已领取印章…）默认隐藏，运行时按数据切换；摘星秘藏02 七屏（拍脸图/商店/召唤达标×2/每日任务/排行奖励/登云排行）7 View+7 item 全 VALID，MAE 13.09–19.68；单测 95 例 |
 | v1.6.26 | 脏 bounds 画板组识别：Sketch 画板组 bounds 被撑成整板时按子层紧包围盒定屏（右下角对齐整屏，`_tight_box/_stretched_screen`）；秘境冲榜恢复第三屏「排行奖励」`MojinRankRewardView.lh`，三屏+4 item 7 个 `.lh` VALID，MAE 10.82/24.33/12.69；单测 92 例 |
 | v1.6.27 | 多态按钮推断补「自然尺寸 vs 节点尺寸等比折算」：被缩放的两态页签（120×204 切图 → 104×87 节点）判 stateNum=2 不再压成重影；战马共鸣 `HeroHorseResonanceView`+3 item 4 个 `.lh` VALID，MAE 25.10；单测 94 例 |
 | v1.6.25 | 秘境冲榜实跑修两处通用缺陷：① 整屏底图「半幅美术」（整画布图层配同宽较矮 jpg）按 `canvas_half_fit` 取用、原图尺寸顶对齐不拉伸（`geometry.search_fit.full_canvas`）；② 画板组 `left/top<0` 越过整板边界时 origin 夹到 0，子节点不再整体 +12 右移；两屏实测 MAE 61.53→10.82 / 47.75→12.69（含模型补丁 bgColor/状态隐藏/FontClip/语义命名）；单测 91 例 |

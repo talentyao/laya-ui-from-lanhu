@@ -9,3 +9,7 @@ lanhu_raw/
 .DS_Store
 Thumbs.db
 node_modules/
+
+# 本地 npm 构建产物/锁文件（bootstrap 安装时生成，不入库）
+vendor/lanhu-mcp/dist/
+vendor/lanhu-mcp/package-lock.json

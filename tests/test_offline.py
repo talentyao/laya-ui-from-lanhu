@@ -2599,3 +2599,37 @@ class TestScaledMultiStateButton(unittest.TestCase):
         self.assertTrue(whole)
         self.assertEqual((props["width"], props["height"]), (120, 102))
         # 未选/选中由 preview 像素比对决定（此处 ctx.preview() 为空 → 未选）
+
+
+class TestGenericVisible(unittest.TestCase):
+    """v1.6.28：props.visible 对任意节点类型生效（模板里并入的「另一种状态 / 可选角标」默认隐藏，运行时按数据切换）。"""
+
+    def setUp(self):
+        import ts_config as C
+        C.apply_rules(C.DEFAULT_RULES_DIR)
+        self.tmp = tempfile.mkdtemp(prefix="laya_skill_1628_")
+        self.assets = os.path.join(self.tmp, "assets")
+        os.makedirs(self.assets)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_fixer_non_prefab_visible(self):
+        import build_lh as BL
+        fx = BL.Fixer(self.assets)
+        # 默认隐藏：已售罄遮罩（Image）落盘 visible:false，渲染与 IDE 都不显示
+        img = {"_$type": "Image", "_$id": "m1", "name": "imgSoldOutMask", "x": 2, "y": 2, "width": 166, "height": 248}
+        hidden = {"type": "Image", "props": {"name": "imgSoldOutMask", "x": 2, "y": 2, "width": 166, "height": 248,
+                                              "skin": "atlas/shop/img_sd_ptm.png", "visible": False}}
+        fx.fix(img, hidden, "/itemRender/boxSoldOut/boxSoldOutMask")
+        self.assertIs(img.get("visible"), False)
+        # visible:true 回写为可见（去掉 visible:false，缺省即可见）
+        shown = {"type": "Image", "props": dict(hidden["props"], visible=True)}
+        fx.fix(img, shown, "/itemRender/boxSoldOut/boxSoldOutMask")
+        self.assertNotIn("visible", img)
+        # Label 同样受控（「免费购买」可选角标）；未写 visible 时不动已有状态
+        lbl = {"_$type": "Label", "_$id": "l1", "name": "txtFree", "text": "免费购买"}
+        fx.fix(lbl, {"type": "Label", "props": {"name": "txtFree", "text": "免费购买", "visible": False}}, "/itemRender/txtFree")
+        self.assertIs(lbl.get("visible"), False)
+        fx.fix(lbl, {"type": "Label", "props": {"name": "txtFree", "text": "免费购买"}}, "/itemRender/txtFree")
+        self.assertIs(lbl.get("visible"), False, "未声明 visible 不应改动已有隐藏态")
