@@ -4,7 +4,7 @@
 
 它同时是一个 [WorkBuddy](https://www.workbuddy.cn) 技能（`SKILL.md` 驱动智能体编排），也可以脱离智能体当纯命令行工具用。
 
-> 当前版本 **v1.6.28** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
+> 当前版本 **v1.7.0** · 更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ```
 蓝湖 URL ──► fetch_raw.py ──► raw-tree.json / meta.json / preview.png
@@ -204,12 +204,25 @@ tests/
 - 九宫格只在切图尺寸 ≠ 节点尺寸时套用；公共 prefab 实例的 image overrides（如 `PanelProgressBar` 的 `bgImg`/`pbImg`）同样按「`grid_db` 优先、切图 `.meta` 兜底」写 `sizeGrid`（v1.6.18），不然 prefab 里的图没有默认九宫格会被硬拉伸变形；`btn_` 切图按自然高 ÷ 节点高推断 `stateNum`（≈2/≈3 态），非整倍数的特殊切法识别不到，会退回 1 态。
 - 素材尺寸守卫只作用于「素材目录命中 → 是否导入」这一步：已经在工程 `assets/atlas` 里的图走 atlas 精确命中，不再校验尺寸。确认补进来的图不该留时，删掉文件并重跑 `to_specs`（**不要带 `--copy-found`**，否则同尺寸的命中会被再拷回来；被拒的会记进 `missing.md`「已拒绝（疑似误配）」）。
 
+## 动态 UI 与场景隔离
+
+有蓝湖链接即可开始。可选的需求文档用于核对数据量、滚动方向和状态切换。优先看生成目录的 `specs.dynamic.txt`，需要定位细节再查 `specs.dynamic.md` 与 `specs.dynamic.json`。样例预览只模拟设计值，不会向工程写入业务数据。
+
+已有预制体可直接检查，输出目录需已存在。
+
+```bash
+python scripts/dynamic_ui.py --project "<工程>" --lh "<已有预制体.lh>" --out "<工作目录>/review"
+```
+
+请在 LayaAir 3.3 编辑模式运行。生成期间 IDE 会短暂切换至临时场景，完成后恢复原场景。构建期间请避免手动切换场景。若当前 IDE 无法提供隔离环境，脚本会停止构建。
+
 ## 版本要点
 
 完整记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 | 版本 | 要点 |
 |---|---|
+| v1.7.0 | 商品网格与嵌套奖励列表、编号选择行、动态复核摘要、样例预览、IDE 临时场景隔离。124 项离线测试通过。 |
 | v1.6.28 | `props.visible` 对任意节点类型生效（此前只有 prefab 实例支持）：模板里并入的第二种状态层（免费购买文案、折扣角标、已售罄/未解锁遮罩、已领取印章…）默认隐藏，运行时按数据切换；摘星秘藏02 七屏（拍脸图/商店/召唤达标×2/每日任务/排行奖励/登云排行）7 View+7 item 全 VALID，MAE 13.09–19.68；单测 95 例 |
 | v1.6.26 | 脏 bounds 画板组识别：Sketch 画板组 bounds 被撑成整板时按子层紧包围盒定屏（右下角对齐整屏，`_tight_box/_stretched_screen`）；秘境冲榜恢复第三屏「排行奖励」`MojinRankRewardView.lh`，三屏+4 item 7 个 `.lh` VALID，MAE 10.82/24.33/12.69；单测 92 例 |
 | v1.6.27 | 多态按钮推断补「自然尺寸 vs 节点尺寸等比折算」：被缩放的两态页签（120×204 切图 → 104×87 节点）判 stateNum=2 不再压成重影；战马共鸣 `HeroHorseResonanceView`+3 item 4 个 `.lh` VALID，MAE 25.10；单测 94 例 |
