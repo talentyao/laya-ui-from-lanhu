@@ -53,23 +53,28 @@ def collect_lists(lh):
     """返回 .lh 里所有 List 节点（含绝对坐标矩形）。prefab 实例不展开（item 模板里的 List 不在本层看）。"""
     out = []
 
-    def walk(n, ox, oy, path):
+    def walk(n, ox, oy, path, sx=1, sy=1):
         if not isinstance(n, dict):
             return
         if n.get("_$prefab"):
             return
-        x = ox + (n.get("x") or 0)
-        y = oy + (n.get("y") or 0)
+        x = ox + (n.get("x") or 0)*sx
+        y = oy + (n.get("y") or 0)*sy
+        sx *= n.get("scaleX", 1)
+        sy *= n.get("scaleY", 1)
+        w, h = (n.get("width") or 0)*sx, (n.get("height") or 0)*sy
+        x -= w*(n.get("anchorX") or 0)
+        y -= h*(n.get("anchorY") or 0)
         nm = n.get("name") or "?"
         if n.get("_$type") == "List":
             tmpl = (n.get("_$child") or [{}])[0] or {}
             out.append({"name": nm, "path": path + "/" + nm, "x": x, "y": y,
-                        "w": n.get("width") or 0, "h": n.get("height") or 0,
+                        "w": w, "h": h,
                         "iw": tmpl.get("width") or 0, "ih": tmpl.get("height") or 0,
                         "rx": n.get("repeatX") or 1, "ry": n.get("repeatY") or 1,
                         "sx": n.get("spaceX") or 0, "sy": n.get("spaceY") or 0})
         for c in n.get("_$child") or []:
-            walk(c, x, y, path + "/" + nm)
+            walk(c, x, y, path + "/" + nm, sx, sy)
 
     for c in lh.get("_$child") or []:
         walk(c, 0, 0, "")

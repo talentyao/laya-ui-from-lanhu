@@ -397,7 +397,7 @@ def render_lh(d_lh, assets):
                             # 列表项模板是 prefab 实例：直接展开画（实例自带宽高），重复项不重复计数
                             if count and rr == 0 and cc == 0:
                                 stat["prefab"] += 1
-                            draw(tmpl, ix - tmpl.get("x", 0), iy - tmpl.get("y", 0), pdepth, False)
+                            draw(tmpl, ix - tmpl.get("x", 0)*sx1, iy - tmpl.get("y", 0)*sy1, pdepth, False, None, (sx1, sy1))
                         else:
                             if tmpl.get("_$type") in ("Image", "Button", "Label") and not tmpl.get("_$child"):
                                 # 列表项模板本身是叶子节点（如 HeroStarListItem 的 img_com_star）

@@ -104,3 +104,25 @@ class DynamicTest(unittest.TestCase):
         self.assertEqual(summary.count("核对点击范围"), 1)
         for finding in report["changes"] + report["review"]:
             self.assertIn(finding, summary)
+
+    def test_scaled_viewport_and_template(self):
+        import list_check as lc
+        import render_check as rc
+        from PIL import Image
+        assets = self.root / "assets"
+        assets.mkdir()
+        Image.new("RGBA", (20,20), "#ee1155").save(assets / "test.png")
+        item = {"_$type":"Box", "width":20,"height":20,"_$child":[
+            {"_$type":"Image","width":20,"height":20,"skin":"test.png"}]}
+        (assets/"Item.lh").write_text(json.dumps(item))
+        (assets/"Item.lh.meta").write_text(json.dumps({"uuid":"item"}))
+        view = {"_$child":[{"_$type":"List","name":"scaled","width":60,"height":20,
+            "scaleX":0.5,"scaleY":0.5,"x":10,"repeatX":2,"repeatY":1,"spaceX":20,
+            "_$child":[{"_$prefab":"item","width":20,"height":20}]}]}
+        rect = lc.collect_lists(view)[0]
+        self.assertEqual((rect["w"],rect["h"]),(30,10))
+        im, _, missing = rc.render_lh(view, str(assets))
+        self.assertFalse(missing)
+        self.assertEqual(im.getpixel((12,4)),(238,17,85))
+        self.assertNotEqual(im.getpixel((25,4)),(238,17,85))
+        self.assertEqual(im.getpixel((32,4)),(238,17,85))
