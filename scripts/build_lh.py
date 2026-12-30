@@ -35,11 +35,13 @@ export async function main(args) {
     const scene = Editor.sceneManager.activeScene;
     const root = scene.rootNode2D;
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    let owned;
     async function make(spec, parent) {
         if (spec.prefab) {
             const p = spec.props || {};
             let n = await scene.instantiatePrefab(spec.prefab, {name: p.name || "Prefab"}, parent);
             if (!n) throw new Error("instantiatePrefab failed: " + (p.name || spec.prefab));
+            if (spec === B.tree) owned = n;
             await scene.addNode(parent, n);
             if (p.x !== undefined) n.props.x = p.x;
             if (p.y !== undefined) n.props.y = p.y;
@@ -54,6 +56,7 @@ export async function main(args) {
         }
         let n = await scene.createNode(spec.type, spec.props, parent);
         if (!n) throw new Error("createNode failed: " + JSON.stringify(spec.props && spec.props.name));
+        if (spec === B.tree) owned = n;
         await scene.addNode(parent, n);
         await scene.syncNode(n);
         if (spec.children) {
@@ -61,14 +64,15 @@ export async function main(args) {
         }
         return n;
     }
-    let top;
-    try { top = await make(B.tree, root); }
-    catch (e) { return { error: "make: " + (e && e.stack || e) }; }
-    let saved;
-    try { saved = await scene.createPrefab(top.id, B.savePath, B.saveName); }
-    catch (e) { return { error: "createPrefab: " + (e && e.message || e) }; }
-    try { await scene.deleteNode(top); } catch (e) {}
-    return { ok: true, file: saved && saved.asset && saved.asset.file };
+    try {
+        const top = await make(B.tree, root);
+        const saved = await scene.createPrefab(top.id, B.savePath, B.saveName);
+        return { ok: true, file: saved && saved.asset && saved.asset.file };
+    } catch (e) {
+        return {error: String(e && e.stack || e)};
+    } finally {
+        if (owned) await scene.deleteNode(owned);
+    }
 }
 '''
 
@@ -90,23 +94,6 @@ export async function main(args) {
 '''
 
 
-CLEANUP_CODE = r'''
-export async function main(args) {
-    const scene = Editor.sceneManager.activeScene;
-    const root = scene.rootNode2D;
-    const removed = [];
-    for (const ch of [...(root.children || [])]) {
-        const nm = (ch.props || {}).name || "";
-        if (/^Root(_\d+)?$/.test(nm)) {
-            removed.push(nm);
-            try { await scene.deleteNode(ch); } catch (e) {}
-        }
-    }
-    return { removed, left: [...(root.children || [])].map(c => (c.props || {}).name) };
-}
-'''
-
-
 # ------------------------------------------------------------------ fix（按 spec 写回落盘偏差）
 class Fixer:
     def __init__(self, assets):
@@ -119,6 +106,8 @@ class Fixer:
             self.n += 1
 
     def fix(self, actual, spec, path=""):
+        if spec.get("_export") is True:
+            self.setk(actual, "_$var", True)
         if spec.get("prefab"):
             # prefab 实例节点：落盘只有 _$prefab + name/active/x/y/visible（+ 可选的宽高覆盖），子节点不在本文件里
             props = spec["props"]
@@ -216,7 +205,7 @@ class Fixer:
                 self.setk(actual, "height", _num(props["height"]))
         # 根节点对齐属性（spec 里可选）
         if path == "":
-            for k in ("bgColor", "mouseThrough"):
+            for k in ("bgColor", "mouseThrough", "left", "right", "top", "bottom"):
                 if k in props:
                     self.setk(actual, k, props[k])
         ach = actual.get(CH) or []
@@ -335,15 +324,6 @@ def main():
     mcp = LayaMcp()
     fixer = Fixer(assets)
 
-    def clean_temp():
-        try:
-            cr = mcp.tool("ExecutePluginScript", {"editorCode": CLEANUP_CODE, "args": {}, "timeoutMs": 60000})
-            cv = cr.get("data", cr).get("value", cr) if isinstance(cr, dict) else cr
-            if isinstance(cv, dict) and cv.get("removed"):
-                print("清理场景残留临时 Root:", cv["removed"])
-        except Exception as e:
-            print("cleanup warn:", str(e)[:120])
-
     # IDE 若停在某个 prefab 的编辑场景（如 Button1.lh），实例化同一 prefab 会报「不能将预制体加入自身」→ 先切回普通场景
     try:
         gr = mcp.tool("ExecutePluginScript", {"editorCode": SCENE_GUARD_CODE, "args": {}, "timeoutMs": 60000})
@@ -352,7 +332,6 @@ def main():
             print("IDE 场景守卫：已从%s切回普通场景（%s）" % ("预制体编辑" if gv.get("prefabMode") else "皮肤场景", gv.get("from")))
     except Exception as e:
         print("scene guard warn:", str(e)[:120])
-    clean_temp()
     # v1.6.7：itemRender 抽独立 .lh（工程惯例：List.itemTemplate 指向独立 <Xxx>Item.lh，不把 item 内联在 View 里）
     item_units, item_links = _extract_item_units(specs, out_dir)
     built_items = []
@@ -452,7 +431,6 @@ def main():
         val = _try_build()
         if isinstance(val, dict) and val.get("error"):
             # IDE 偶发把临时根挂到 3D 场景（不能插入2D节点到3D节点下）：清临时根后重试一次
-            clean_temp()
             time.sleep(0.3)
             val = _try_build()
         if isinstance(val, dict) and val.get("error"):
@@ -474,8 +452,6 @@ def main():
         print("[%d] %-24s OK  nodes=%d fixed=%d  %.1fs" % (u["index"], u["file"], node_count, nfix, time.time() - t0))
         built.append(u)
 
-    # 清掉可能残留的临时 Root（不保存场景）
-    clean_temp()
 
     # 校验
     mcp.tool("Laya_RefreshAssetDatabase", {})

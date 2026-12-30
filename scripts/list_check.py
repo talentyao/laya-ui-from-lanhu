@@ -89,61 +89,39 @@ def _find_list_node(lh, name):
     return None
 
 
-def _list_rect_spec(tree, name):
-    """在 specs 树里找同名 List，返回 (rect, path)。"""
-    hit = []
-
-    def walk(n, ox, oy, path):
-        if not isinstance(n, dict):
-            return
-        pr = n.get("props") or {}
-        nm = pr.get("name") or "?"
-        x = ox + (pr.get("x") or 0)
-        y = oy + (pr.get("y") or 0)
-        p = path + "/" + nm
-        if n.get("type") == "List" and nm == name:
-            hit.append(((x, y, x + (pr.get("width") or 0), y + (pr.get("height") or 0)), p))
-        for c in n.get("children") or []:
-            walk(c, x, y, p)
-
-    for c in tree.get("children") or []:
-        walk(c, 0, 0, "")
-    return hit[0] if hit else (None, None)
-
-
-def scan_unlinked(tree, list_name):
-    """扫描 specs 树：画在 List 之上（z 更高）且与 List 矩形相交、又不属于该 List 的绘制节点。
-    返回 (above, below_cnt)：above = [{name, type, rect, inter}]（嫌疑层），below_cnt = 被 List 盖住的下层绘制节点数（背景，不算嫌疑）。"""
-    lr, lpath = _list_rect_spec(tree, list_name)
-    if lr is None:
-        return [], 0
-    # 按 DFS 顺序（=绘制顺序：children 靠后画在上层）记每个节点的矩形、层级与是否属于某个 List
+def scan_unlinked(tree, list_name, project=None):
+    """Visible paint above a List. Use one traversal for target and occluders."""
+    from regroup import PSizes
+    sizes = PSizes(project)
     nodes = []
 
-    def walk2(n, ox, oy, path, list_idx_holder, desc):
+    def visit(n, ox, oy, sx, sy, inside):
         pr = n.get("props") or {}
-        nm = str(pr.get("name") or "")
-        x = ox + (pr.get("x") or 0)
-        y = oy + (pr.get("y") or 0)
-        w = pr.get("width") or 0
-        h = pr.get("height") or 0
-        p = path + "/" + nm
-        idx = len(nodes)
-        is_list = n.get("type") == "List" and p == lpath
-        if is_list:
-            list_idx_holder.append(idx)
-        nodes.append({"idx": idx, "type": n.get("type"), "name": nm, "path": p,
-                      "rect": (x, y, x + w, y + h), "desc": desc or is_list, "is_list": is_list})
-        for c in n.get("children") or []:
-            walk2(c, x, y, p, list_idx_holder, desc or is_list)
+        if pr.get("visible") is False or pr.get("active") is False or pr.get("alpha") == 0:
+            return
+        name = pr.get("name") or ""
+        w, h = sizes.wh(n)
+        x = ox + (pr.get("x") or 0) * sx
+        y = oy + (pr.get("y") or 0) * sy
+        sx *= pr.get("scaleX", 1)
+        sy *= pr.get("scaleY", 1)
+        x -= (pr.get("anchorX") or 0) * w * sx
+        y -= (pr.get("anchorY") or 0) * h * sy
+        x0, x1 = sorted((x, x+w*sx))
+        y0, y1 = sorted((y, y+h*sy))
+        target = n.get("type") == "List" and name == list_name
+        nodes.append(dict(idx=len(nodes), type=n.get("type"), name=name, rect=(x0,y0,x1,y1),
+                          desc=inside, is_list=target))
+        for child in n.get("children") or []:
+            visit(child, x, y, sx, sy, inside or target)
 
-    holder = []
-    for c in tree.get("children") or []:
-        walk2(c, 0, 0, "", holder, False)
-    if not holder:
+    for child in tree.get("children") or []:
+        visit(child, 0, 0, 1, 1, False)
+    hit = next((n for n in nodes if n["is_list"]), None)
+    if hit is None:
         return [], 0
-    lidx = holder[0]
-    lx0, ly0, lx1, ly1 = lr
+    lidx = hit["idx"]
+    lx0, ly0, lx1, ly1 = hit["rect"]
     above, below_cnt = [], 0
     for nd in nodes:
         if nd["desc"] or nd["is_list"]:
@@ -240,7 +218,7 @@ def main():
             ref = _crop_region(ref_frame, r) if ref_frame is not None else Image.new("RGB", _crop_region(multi_cache, r).size, (30, 30, 30))
             c_multi = _crop_region(multi_cache, r)
             c_one = _crop_region(one, r)
-            above, below_cnt = scan_unlinked(u["tree"], li["name"])
+            above, below_cnt = scan_unlinked(u["tree"], li["name"], args.project)
             # 并排图：设计稿 | 只放1个item | 按repeat静态铺开
             gap = 6
             bar_h = C.RENDER["list_check_label_height"]

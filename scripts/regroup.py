@@ -276,6 +276,8 @@ def main():
             print("  " + s)
     out = args.out or args.specs
     json.dump(specs, open(out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    from dynamic_ui import write_report
+    write_report(ps.project, specs, out)
     print("specs ->", out, " (接着重跑 build_lh.py + render_check.py 验证)")
 
 

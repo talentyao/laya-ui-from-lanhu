@@ -418,6 +418,9 @@ def main():
                     print("  [reuse] %s  %s -> %s（itemRender 结构一致，共用模板）" % (unit["file"], d["node"], d["prefab"]))
         total["prefab"] = sum(len(st.get("prefab") or []) for st in stats_all)
 
+    from dynamic_ui import write_report
+    write_report(args.project, out, out_path, apply=True)
+    print("动态交付复核", os.path.splitext(out_path)[0] + ".dynamic.md")
     json.dump(out, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     write_decisions(out_path, decs, ren_all)
     mp = os.path.splitext(out_path)[0] + ".missing.json"

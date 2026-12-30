@@ -97,7 +97,7 @@ def main():
     work = os.path.abspath(args.work or os.path.join(C.ASSET_RULES["default_work_dir"], name))
     os.makedirs(work, exist_ok=True)
     raw_args = [args.url, "--out", work]
-    run("fetch_raw.py", raw_args, allow_codes=(0, 2))
+    run("fetch_raw.py", raw_args)
     with open(os.path.join(work, "meta.json"), encoding="utf-8") as f:
         meta = json.load(f)
     if len(meta["artboards"]) > 1 and args.name and not args.names:
