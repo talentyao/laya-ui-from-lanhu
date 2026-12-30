@@ -2261,9 +2261,9 @@ class TestConfigDriven(unittest.TestCase):
     def test_build_lh_has_scene_guard(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         src = io.open(os.path.join(root, "scripts", "build_lh.py"), encoding="utf-8").read()
-        self.assertIn("SCENE_GUARD_CODE", src)
+        self.assertIn("sm.openScene(key, null)", src)
         self.assertIn("closeScene", src)
-        self.assertIn("scene guard warn", src)
+        self.assertNotIn("closeScene(original.sceneId)", src)
 
 
 class TestModuleSplit(unittest.TestCase):

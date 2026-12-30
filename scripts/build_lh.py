@@ -2,7 +2,7 @@
 """specs.json -> 通过 LayaAir IDE MCP 把节点树落成 .lh 皮肤，并做落盘校正 + IDE 校验。
 
 流程（每个画板/unit）:
-  1) ExecutePluginScript: scene.createNode 建树 -> scene.createPrefab(rootId, outDir, fileName) 落盘 -> 删临时根
+  1) 每份预制体在独立临时场景中创建、保存并移除实例，恢复原场景后关闭临时场景。
   2) fix: IDE 落盘时会把 Image 尺寸回退自然尺寸/useSourceSize 置 true、把 Box/List 宽高按场景重算、
           半像素取整、Root 改名 —— 这里按 spec 逐节点写回期望值（幂等）
   3) Laya_RefreshAssetDatabase + Laya_ValidateLayaAsset 校验
@@ -31,36 +31,41 @@ CH = "_$child"
 
 EDITOR_CODE = r'''
 export async function main(args) {
-    const B = args;
-    const scene = Editor.sceneManager.activeScene;
-    const root = scene.rootNode2D;
-    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-    let owned, replacement;
-    // In 3.3 the flattened hierarchy can retain rows after the scene is clean.
-    // Repair only a stale projection of our own removed objects. Never edit scene data here.
-    async function refreshOwnedRows() {
-        const panel = Editor.panelManager?.getPanel?.("HierarchyPanel");
-        const owns = row => row.node && (row.node === owned || row.node === replacement);
-        if (!Array.isArray(panel?._listData1) || !panel._listData1.some(owns)) return;
-        await sleep(100);
-        const tree = panel._rootItem, rows = panel._listData1;
-        if (!tree || !Array.isArray(rows) || !rows.some(owns) || panel._checkingChanges ||
-            Editor.sceneManager.activeScene !== scene || tree.node !== scene.rootNode ||
-            typeof panel.fillDescendants !== "function" || !Array.isArray(tree.children)) return;
-        const visible = [];
-        function collect(item) {
-            for (const child of item.children) {
-                visible.push(child);
-                if (child.expanded) collect(child);
-            }
+    const sm = Editor.sceneManager;
+    const original = sm.activeScene;
+    if (!original || !sm.sceneReady || !sm._scenes || sm._scenes[original.sceneId] !== original ||
+        sm.playingScene === original || sm.playingScene?.sourceScene === original)
+        throw Error("No editable scene for isolated build");
+    const key = "lh_build_" + Date.now() + "_" + Math.random().toString(36).slice(2);
+    if (sm._scenes[key]) throw Error("Temporary scene conflict");
+    let scratch;
+    try {
+        await sm.openScene(key, null);
+        scratch = sm._scenes[key];
+        if (!scratch || scratch === original || scratch.sceneId !== key ||
+            sm.activeScene !== scratch || scratch._sceneAsset || !scratch.rootNode2D)
+            throw Error("Temporary scene unavailable");
+        // createPrefab registers the replacement on the active scene in LayaAir 3.3.
+        // Keep scratch active through cleanup, then restore the original in finally.
+        return await build(args, scratch);
+    } finally {
+        const temp = sm._scenes[key];
+        if (temp && temp !== original && temp.sceneId === key && !temp._sceneAsset &&
+            (!scratch || temp === scratch)) {
+            if (sm.activeScene === temp && sm._scenes[original.sceneId] === original)
+                await sm.setActiveScene(original.sceneId);
+            if (sm.activeScene === temp || temp.rootNode2D?.children?.length)
+                throw Error("Temporary scene still in use: " + key);
+            await sm.closeScene(key);
+            if (sm._scenes[key]) throw Error("Temporary scene not closed: " + key);
         }
-        collect(tree);
-        if (visible.some(owns) || rows.some(row => owns(row) && row.node.parent)) return;
-        const keep = rows.filter(row => !owns(row));
-        if (keep.length !== visible.length || keep.some((row,i) => row !== visible[i])) return;
-        tree.descendantCount = rows.length;
-        panel.fillDescendants(tree);
     }
+}
+
+async function build(args, scene) {
+    const B = args;
+    const root = scene.rootNode2D;
+    let owned, replacement;
     async function make(spec, parent) {
         if (spec.prefab) {
             const p = spec.props || {};
@@ -91,6 +96,7 @@ export async function main(args) {
     }
     try {
         const top = await make(B.tree, root);
+        if (Editor.sceneManager.activeScene !== scene) throw Error("Scene changed during build");
         const saved = await scene.createPrefab(top.id, B.savePath, B.saveName);
         // LayaAir 3.3 detaches top, then inserts a new prefab instance in its place.
         replacement = saved && saved.newNode;
@@ -103,29 +109,9 @@ export async function main(args) {
         if (replacement && replacement !== owned && replacement.parent === root)
             await scene.deleteNode(replacement);
         if (owned && owned.parent === root) await scene.deleteNode(owned);
-        try { await refreshOwnedRows(); }
-        catch (e) { console.warn("Hierarchy refresh skipped", String(e)); }
     }
 }
 '''
-
-SCENE_GUARD_CODE = r'''
-export async function main(args) {
-    const sm = Editor.sceneManager;
-    const a = sm.activeScene;
-    const asset = a && a._sceneAsset;
-    const file = (asset && asset.file) || "";
-    const prefabMode = !!(a && a._prefabRootNode);
-    if (!prefabMode && !/\.lh$/i.test(file)) return { switched: false };
-    if (prefabMode && a && a.sceneId) { try { await sm.closeScene(a.sceneId); } catch (e) {} }
-    const ids = Object.keys(sm._scenes || {}).filter(k => k !== (a && a.sceneId));
-    const blank = ids.find(k => !(sm._scenes[k]._sceneAsset && sm._scenes[k]._sceneAsset.file));
-    if (blank) await sm.setActiveScene(blank);
-    else await sm.createScene();
-    return { switched: true, from: file, prefabMode };
-}
-'''
-
 
 # ------------------------------------------------------------------ fix（按 spec 写回落盘偏差）
 class Fixer:
@@ -333,8 +319,8 @@ def _build_one(mcp, tree, out_dir, file, abs_dir):
     r = mcp.tool("ExecutePluginScript", {"editorCode": EDITOR_CODE, "timeoutMs": 120000,
                                          "args": {"tree": tree, "savePath": out_dir, "saveName": file}})
     val = r.get("data", r).get("value", r) if isinstance(r, dict) else r
-    if isinstance(val, dict) and val.get("error"):
-        return False, 0, val["error"][:300]
+    if not isinstance(val, dict) or not val.get("ok"):
+        raise RuntimeError("IDE build failed: " + str(val)[:300])
     lh = os.path.join(abs_dir, file)
     if not os.path.exists(lh):
         return False, 0, "未找到落盘文件 %s" % lh
@@ -373,14 +359,6 @@ def main():
     mcp = LayaMcp()
     fixer = Fixer(assets)
 
-    # IDE 若停在某个 prefab 的编辑场景（如 Button1.lh），实例化同一 prefab 会报「不能将预制体加入自身」→ 先切回普通场景
-    try:
-        gr = mcp.tool("ExecutePluginScript", {"editorCode": SCENE_GUARD_CODE, "args": {}, "timeoutMs": 60000})
-        gv = gr.get("data", gr).get("value", gr) if isinstance(gr, dict) else gr
-        if isinstance(gv, dict) and gv.get("switched"):
-            print("IDE 场景守卫：已从%s切回普通场景（%s）" % ("预制体编辑" if gv.get("prefabMode") else "皮肤场景", gv.get("from")))
-    except Exception as e:
-        print("scene guard warn:", str(e)[:120])
     # v1.6.7：itemRender 抽独立 .lh（工程惯例：List.itemTemplate 指向独立 <Xxx>Item.lh，不把 item 内联在 View 里）
     item_units, item_links = _extract_item_units(specs, out_dir)
     built_items = []
@@ -473,19 +451,9 @@ def main():
         if args.only and u["index"] not in args.only:
             continue
         t0 = time.time()
-        def _try_build():
-            rr = mcp.tool("ExecutePluginScript", {"editorCode": EDITOR_CODE, "timeoutMs": 120000,
-                                                  "args": {"tree": u["tree"], "savePath": out_dir, "saveName": u["file"]}})
-            vv = rr.get("data", rr).get("value", rr) if isinstance(rr, dict) else rr
-            return vv
-        val = _try_build()
-        if isinstance(val, dict) and val.get("error"):
-            # IDE 偶发把临时根挂到 3D 场景（不能插入2D节点到3D节点下）：清临时根后重试一次
-            time.sleep(0.3)
-            val = _try_build()
-        if isinstance(val, dict) and val.get("error"):
-            print("[%d] %-24s BUILD FAIL %.1fs %s" % (u["index"], u["file"], time.time() - t0, val["error"][:300]))
-            continue
+        ok, _, msg = _build_one(mcp, u["tree"], out_dir, u["file"], abs_dir)
+        if not ok:
+            raise RuntimeError(msg)
         lh = os.path.join(abs_dir, u["file"])
         if not os.path.exists(lh):
             print("[%d] %-24s BUILD FAIL: 未找到落盘文件 %s" % (u["index"], u["file"], lh))

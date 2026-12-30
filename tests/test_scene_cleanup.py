@@ -1,4 +1,3 @@
-import json
 import shutil
 import subprocess
 import sys
@@ -15,46 +14,53 @@ class TemporaryInstanceTest(unittest.TestCase):
         script = EDITOR_CODE.replace("export async", "async") + """
 const assert = require('node:assert/strict');
 (async () => {
-  const root = {};
-  const keep = {name:'Root_3',parent:root};
-  const concurrent = {name:'Root',parent:root};
-  const active = new Set([keep]);
-  let mode;
-  const keepRow = {node:keep};
-  const tree = {node:{},children:[keepRow],descendantCount:-1};
-  const panel = {_rootItem:tree,_listData1:[keepRow],fillDescendants(t) {
-    assert.equal(t.descendantCount,this._listData1.length);
-    this._listData1=[...t.children];
-  }};
-  const scene = {
-    rootNode:tree.node,
-    rootNode2D:root,
-    createNode() {return {name:'Root',id:1};},
-    addNode(parent,child) {child.parent=parent;active.add(child);},
-    syncNode() {if(mode==='sync') throw Error('sync');},
-    deleteNode(n) {assert(active.delete(n)); n.parent=null;},
-    createPrefab() {
-      if(mode==='fail') throw Error('fail');
-      if(mode==='null') return null;
-      const top = [...active].find(x=>x.id===1);
-      if(mode==='same') return {asset:{},newNode:top};
-      if(mode!=='both') this.deleteNode(top);
-      const newNode={name:'Root'};
-      this.addNode(root,newNode);
-      if(mode==='replace'||mode==='unknown') panel._listData1.push({node:newNode});
-      if(mode==='unknown') panel._listData1.push({node:{name:"Root_5"}});
-      this.addNode(root,concurrent);
-      return {asset:{file:'Demo.lh'},newNode};
+  const original={sceneId:'user',rootNode2D:{children:[{name:'Root'}]},history:{count:12}};
+  const sm={
+    sceneReady:true, activeScene:original, _scenes:{user:original},
+    async openScene(key, asset){
+      assert.equal(asset,null);
+      const root={children:[]};
+      this.activeScene=this._scenes[key]={
+        sceneId:key,rootNode2D:root,
+        createNode(){assert.equal(sm.activeScene,this);return {id:1};},
+        addNode(parent,n){n.parent=parent;parent.children.push(n);},
+        syncNode(){if(mode==='sync') throw Error('sync');},
+        deleteNode(n){assert.equal(n.parent,root);root.children.splice(root.children.indexOf(n),1);n.parent=null;},
+        createPrefab(){
+          assert.equal(sm.activeScene,this);
+          if(mode==='fail')throw Error('fail');
+          if(mode==='null')return null;
+          const top=root.children[0];
+          if(mode==='same')return {asset:{},newNode:top};
+          if(mode!=='both')this.deleteNode(top);
+          const newNode={name:'Root'};
+          this.addNode(root,newNode);
+          return {asset:{file:'Demo.lh'},newNode};
+        }
+      };
+      if(mode==='open')throw Error('open');
+    },
+    async setActiveScene(id){this.activeScene=this._scenes[id];},
+    async closeScene(id){
+      assert.notEqual(id,'user');
+      assert.equal(this.activeScene,original);
+      assert.deepEqual(this._scenes[id].rootNode2D.children,[]);
+      delete this._scenes[id];
     }
   };
-  global.Editor={panelManager:{getPanel:()=>panel},sceneManager:{activeScene:scene}};
-  for(mode of ['sync','fail','null','same','replace','both','unknown']){
-    const result=await main({tree:{type:'Box',props:{}}});
-    assert.equal(!!result.ok,['same','replace','both','unknown'].includes(mode));
-    assert.equal(panel._listData1.length,mode==='unknown'?3:1);
-    assert.equal(panel._listData1[0],keepRow);
-    assert.deepEqual([...active],['replace','both','unknown'].includes(mode)?[keep,concurrent]:[keep]);
+  global.Editor={sceneManager:sm};
+  let mode;
+  const args={tree:{type:'Box',props:{}}};
+  for(mode of ['sync','fail','null','same','replace','both','open']){
+    if(mode==='open')await assert.rejects(main(args),/open/);
+    else assert.equal(!!(await main(args)).ok,['same','replace','both'].includes(mode));
+    assert.equal(sm.activeScene,original);
+    assert.deepEqual(Object.keys(sm._scenes),['user']);
+    assert.deepEqual(original.rootNode2D.children,[{name:'Root'}]);
+    assert.equal(original.history.count,12);
   }
+  sm.sceneReady=false;
+  await assert.rejects(main(args),/No editable scene/);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
         subprocess.run(["node","-"],input=script,text=True,encoding="utf8",check=True)
