@@ -159,6 +159,12 @@ def _fit_constraints(node, pw, ph):
             c["y"] = ph - ch - (c.get("bottom") or 0)
         elif c.get("centerY") is not None:
             c["y"] = (ph - ch) / 2.0 + (c.get("centerY") or 0)
+        # Constraint results above are edges, while draw() expects anchor positions.
+        for axis, span, start, end, center, anchor in (
+                ("x", cw, "left", "right", "centerX", "anchorX"),
+                ("y", ch, "top", "bottom", "centerY", "anchorY")):
+            if c.get(end) is not None or c.get(center) is not None:
+                c[axis] += span * (c.get(anchor) or 0)
     kids = c.get("_$child")
     if kids:
         nw, nh = c.get("width") or pw, c.get("height") or ph
@@ -547,6 +553,7 @@ def main():
         print("!! 没有预览图，跳过对比（仅渲染 .lh）")
     specs = json.load(open(args.specs, encoding="utf-8"))
     from ts_selectors import sample_view
+    from ts_cards import card_preview
     sample_index = AssetIndex(assets)
 
     def resolve_sample(uuid):
@@ -563,6 +570,9 @@ def main():
         img, stat, missing = render_lh(d, assets)
         img.save(os.path.join(specs_dir, "check_%02d_lh.png" % u["index"]))
         sample = sample_view(u, d, resolve_sample)
+        cards = card_preview(u["tree"], sample if sample is not None else d, resolve_sample)
+        if cards is not None:
+            sample = cards
         if sample is not None:
             filled, _, _ = render_lh(sample, assets)
             path = os.path.join(specs_dir, "check_%02d_samples.png" % u["index"])

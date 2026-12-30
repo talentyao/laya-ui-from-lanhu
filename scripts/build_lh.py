@@ -35,7 +35,7 @@ export async function main(args) {
     const scene = Editor.sceneManager.activeScene;
     const root = scene.rootNode2D;
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-    let owned;
+    let owned, replacement;
     async function make(spec, parent) {
         if (spec.prefab) {
             const p = spec.props || {};
@@ -67,11 +67,17 @@ export async function main(args) {
     try {
         const top = await make(B.tree, root);
         const saved = await scene.createPrefab(top.id, B.savePath, B.saveName);
-        return { ok: true, file: saved && saved.asset && saved.asset.file };
+        // LayaAir 3.3 detaches top, then inserts a new prefab instance in its place.
+        replacement = saved && saved.newNode;
+        if (!saved || !saved.asset) return {error: "createPrefab returned no asset"};
+        return { ok: true, file: saved.asset.file };
     } catch (e) {
         return {error: String(e && e.stack || e)};
     } finally {
-        if (owned) await scene.deleteNode(owned);
+        // Use object identity, never a name, selection or scene-wide sweep.
+        if (replacement && replacement !== owned && replacement.parent === root)
+            await scene.deleteNode(replacement);
+        if (owned && owned.parent === root) await scene.deleteNode(owned);
     }
 }
 '''
@@ -279,6 +285,22 @@ def _extract_item_units(specs, out_dir):
     return units, links
 
 
+def _build_order(units):
+    """Postorder for nested templates; preserve order for independent lists."""
+    owners = {id(u["_list"]): u for u in units}
+    ordered = []
+    def visit(node):
+        for child in node.get("children", []):
+            visit(child)
+        unit = owners.pop(id(node), None)
+        if unit:
+            ordered.append(unit)
+    for unit in units:
+        if id(unit["_list"]) in owners:
+            visit(unit["_list"])
+    return ordered
+
+
 def _build_one(mcp, tree, out_dir, file, abs_dir):
     """建一个 .lh 并返回 (ok, node_count, msg)。"""
     r = mcp.tool("ExecutePluginScript", {"editorCode": EDITOR_CODE, "timeoutMs": 120000,
@@ -335,7 +357,8 @@ def main():
     # v1.6.7：itemRender 抽独立 .lh（工程惯例：List.itemTemplate 指向独立 <Xxx>Item.lh，不把 item 内联在 View 里）
     item_units, item_links = _extract_item_units(specs, out_dir)
     built_items = []
-    for iu in item_units:
+    # Inner templates must exist before saving the enclosing item.
+    for iu in _build_order(item_units):
         t0 = time.time()
         ok, _nc, emsg = _build_one(mcp, iu["tree"], out_dir, iu["file"], abs_dir)
         if not ok:
@@ -455,7 +478,8 @@ def main():
 
     # 校验
     mcp.tool("Laya_RefreshAssetDatabase", {})
-    bad = 0
+    expected = sum(not args.only or u["index"] in args.only for u in specs)
+    bad = len(item_units) - len(built_items) + expected - len(built)
     for u in built_items + built:
         rel = "assets/" + out_dir + "/" + u["file"]
         vr = mcp.tool("Laya_ValidateLayaAsset", {"file_path": rel})
