@@ -546,6 +546,15 @@ def main():
     if shot is None:
         print("!! 没有预览图，跳过对比（仅渲染 .lh）")
     specs = json.load(open(args.specs, encoding="utf-8"))
+    from ts_selectors import sample_view
+    sample_index = AssetIndex(assets)
+
+    def resolve_sample(uuid):
+        path = sample_index.lookup(uuid)
+        if path and path.lower().endswith(".lh"):
+            with open(path, encoding="utf-8-sig") as handle:
+                return json.load(handle)
+
     thumbs = []
     for u in specs:
         if args.only and u["index"] not in args.only:
@@ -553,6 +562,12 @@ def main():
         d = json.load(open(os.path.join(lh_dir, u["file"]), encoding="utf-8"))
         img, stat, missing = render_lh(d, assets)
         img.save(os.path.join(specs_dir, "check_%02d_lh.png" % u["index"]))
+        sample = sample_view(u, d, resolve_sample)
+        if sample is not None:
+            filled, _, _ = render_lh(sample, assets)
+            path = os.path.join(specs_dir, "check_%02d_samples.png" % u["index"])
+            filled.save(path)
+            print("设计样例模拟（不计入 MAE）", path)
         if shot is not None:
             ox, oy = int(round(u["origin"][0])), int(round(u["origin"][1]))
             ref = Image.new("RGB", (W, H), (30, 30, 30))

@@ -1,4 +1,5 @@
 {
+ "selector": {"background": "atlas/friendjb/img_jbxt_klsdi.png", "size_grid": "10,10,10,10,0", "arrow": "atlas/breakThrough/img_ggzj_jtou.png", "arrow_size": [33, 25], "popup": "atlas/common/img_com_tipsak.png", "check": "atlas/common/img_mpfj_daguo.png"},
  "_doc": "默认控件样式约定：Button 多态/页签状态推断、选中态文字色、默认字号、子 Label 兜底名等。ts_build 生成 Button/Label 与 render_check 渲染默认值都从这里取。",
  "button": {
   "state_nums": [

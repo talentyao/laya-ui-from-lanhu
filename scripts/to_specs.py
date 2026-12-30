@@ -160,6 +160,8 @@ def build_unit(a, vn, i, node_list, args, ctx):
     sanitize_names(kids, renames)
     if not args.no_tidy:
         kids = polish_tree(kids, stats)
+    from ts_selectors import promote_selectors
+    promote_selectors(kids, nodes, ctx, stats)
     stats["list"] = len(stats["lists"]) - stats.get("_merged", 0)
     aw, ah = a.get("width") or C.CANVAS_W, a.get("height") or C.CANVAS_H
     cm = C.GEOM["canvas_match"]
