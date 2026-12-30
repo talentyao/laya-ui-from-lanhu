@@ -36,6 +36,31 @@ export async function main(args) {
     const root = scene.rootNode2D;
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     let owned, replacement;
+    // In 3.3 the flattened hierarchy can retain rows after the scene is clean.
+    // Repair only a stale projection of our own removed objects. Never edit scene data here.
+    async function refreshOwnedRows() {
+        const panel = Editor.panelManager?.getPanel?.("HierarchyPanel");
+        const owns = row => row.node && (row.node === owned || row.node === replacement);
+        if (!Array.isArray(panel?._listData1) || !panel._listData1.some(owns)) return;
+        await sleep(100);
+        const tree = panel._rootItem, rows = panel._listData1;
+        if (!tree || !Array.isArray(rows) || !rows.some(owns) || panel._checkingChanges ||
+            Editor.sceneManager.activeScene !== scene || tree.node !== scene.rootNode ||
+            typeof panel.fillDescendants !== "function" || !Array.isArray(tree.children)) return;
+        const visible = [];
+        function collect(item) {
+            for (const child of item.children) {
+                visible.push(child);
+                if (child.expanded) collect(child);
+            }
+        }
+        collect(tree);
+        if (visible.some(owns) || rows.some(row => owns(row) && row.node.parent)) return;
+        const keep = rows.filter(row => !owns(row));
+        if (keep.length !== visible.length || keep.some((row,i) => row !== visible[i])) return;
+        tree.descendantCount = rows.length;
+        panel.fillDescendants(tree);
+    }
     async function make(spec, parent) {
         if (spec.prefab) {
             const p = spec.props || {};
@@ -78,6 +103,8 @@ export async function main(args) {
         if (replacement && replacement !== owned && replacement.parent === root)
             await scene.deleteNode(replacement);
         if (owned && owned.parent === root) await scene.deleteNode(owned);
+        try { await refreshOwnedRows(); }
+        catch (e) { console.warn("Hierarchy refresh skipped", String(e)); }
     }
 }
 '''

@@ -20,7 +20,14 @@ const assert = require('node:assert/strict');
   const concurrent = {name:'Root',parent:root};
   const active = new Set([keep]);
   let mode;
+  const keepRow = {node:keep};
+  const tree = {node:{},children:[keepRow],descendantCount:-1};
+  const panel = {_rootItem:tree,_listData1:[keepRow],fillDescendants(t) {
+    assert.equal(t.descendantCount,this._listData1.length);
+    this._listData1=[...t.children];
+  }};
   const scene = {
+    rootNode:tree.node,
     rootNode2D:root,
     createNode() {return {name:'Root',id:1};},
     addNode(parent,child) {child.parent=parent;active.add(child);},
@@ -31,18 +38,22 @@ const assert = require('node:assert/strict');
       if(mode==='null') return null;
       const top = [...active].find(x=>x.id===1);
       if(mode==='same') return {asset:{},newNode:top};
-      if(mode==='replace') this.deleteNode(top);
+      if(mode!=='both') this.deleteNode(top);
       const newNode={name:'Root'};
       this.addNode(root,newNode);
+      if(mode==='replace'||mode==='unknown') panel._listData1.push({node:newNode});
+      if(mode==='unknown') panel._listData1.push({node:{name:"Root_5"}});
       this.addNode(root,concurrent);
       return {asset:{file:'Demo.lh'},newNode};
     }
   };
-  global.Editor={sceneManager:{activeScene:scene}};
-  for(mode of ['sync','fail','null','same','replace','both']){
+  global.Editor={panelManager:{getPanel:()=>panel},sceneManager:{activeScene:scene}};
+  for(mode of ['sync','fail','null','same','replace','both','unknown']){
     const result=await main({tree:{type:'Box',props:{}}});
-    assert.equal(!!result.ok,['same','replace','both'].includes(mode));
-    assert.deepEqual([...active],['replace','both'].includes(mode)?[keep,concurrent]:[keep]);
+    assert.equal(!!result.ok,['same','replace','both','unknown'].includes(mode));
+    assert.equal(panel._listData1.length,mode==='unknown'?3:1);
+    assert.equal(panel._listData1[0],keepRow);
+    assert.deepEqual([...active],['replace','both','unknown'].includes(mode)?[keep,concurrent]:[keep]);
   }
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """
