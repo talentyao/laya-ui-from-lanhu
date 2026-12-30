@@ -65,6 +65,45 @@ def classify(node):
     return None
 
 
+def layout_checks(tree, parent=""):
+    """Surface repeated cards and single-row scroll ambiguity without editing geometry."""
+    p = tree["props"]
+    path = parent + "/" + str(p.get("name") or tree["type"])
+    if tree["type"] == "List":
+        if (p.get("repeatY") == 1 and isinstance(p.get("repeatX"), (int, float))
+                and p["repeatX"] > 1 and p.get("scrollType") == 2):
+            yield f"{path} 单行多列配置纵向滚动，核对横滑或换行、实际可见数和溢出提示"
+    groups = defaultdict(list)
+    for child in tree.get("children", []):
+        yield from layout_checks(child, path)
+        q = child["props"]
+        if child["type"] != "Box" or q.get("visible") is False:
+            continue
+        dims = q.get("width"), q.get("height")
+        xy = q.get("x", 0), q.get("y", 0)
+        if not all(isinstance(v, (float, int)) for v in dims + xy) or min(dims) <= 0:
+            continue
+        # Require two common text slots, but allow other badges and controls to vary.
+        labels = {str(c["props"].get("text") or "").strip() for c in child.get("children", [])
+                  if c["type"] in ("Text", "Label")}
+        for label in sorted(labels - {""}):
+            groups[dims, label].append((xy, labels))
+    seen = set()
+    for (dims, _), cards in groups.items():
+        positions = frozenset(xy for xy, labels in cards)
+        if len(positions) < 4 or len(positions) != len(cards) or positions in seen:
+            continue
+        xs, ys = (sorted({pt[i] for pt in positions}) for i in (0, 1))
+        if (min(len(xs), len(ys)) < 2 or len(xs) * len(ys) > len(cards) * 1.5
+                or len(set.intersection(*(labels for xy, labels in cards)) - {""}) < 2):
+            continue
+        if any(min(b-a for a, b in zip(axis, axis[1:])) < size * .9
+               for axis, size in zip((xs, ys), dims)):
+            continue
+        seen.add(positions)
+        yield f"{path} {len(cards)} 个同尺寸卡片分布在 {len(xs)} 列 {len(ys)} 行，核对网格 List、差异状态和独立遮罩"
+
+
 def inspect_unit(project, unit, apply=False):
     tree = unit["tree"]
     props = tree["props"]
@@ -93,6 +132,7 @@ def inspect_unit(project, unit, apply=False):
                         rows.append([sub, *desc])
                     if child["props"].get("visible") is False:
                         rows.append([sub, "模板隐藏态", "高", "复用时重置"])
+    issues.extend(layout_checks(tree))
     try:
         ref = reference(project, unit["file"])
     except (OSError, ValueError) as exc:
@@ -135,6 +175,11 @@ def inspect_unit(project, unit, apply=False):
 def compact(reports):
     """Group identical checks without dropping node paths or findings."""
     lines = []
+    common = []
+    if len(reports) > 1:
+        common = [msg for msg in dict.fromkeys(reports[0]["review"])
+                  if all(msg in r["review"] for r in reports[1:])]
+        lines.extend("! 全部画板 · " + msg for msg in common)
     for r in reports:
         lines.append(f"{r['file']} ← {r['reference'] or '无参照'}")
         groups = defaultdict(list)
@@ -143,7 +188,7 @@ def compact(reports):
         for (role, confidence, reason), names in groups.items():
             lines.append(f"{role}({confidence}) {' '.join(names)} · {reason}")
         lines.extend("+ " + x for x in r["changes"])
-        lines.extend("! " + x for x in r["review"])
+        lines.extend("! " + x for x in r["review"] if x not in common)
     return "\n".join(lines) + "\n"
 
 
