@@ -91,3 +91,16 @@ class DynamicTest(unittest.TestCase):
         self.assertEqual(above[0]["rect"], (260,1048,460,1121))
         btn["props"]["visible"] = False
         self.assertFalse(scan_unlinked(self.tree, "friendList", self.root)[0])
+
+    def test_compact_keeps_all_evidence(self):
+        from dynamic_ui import compact
+        self.reference()
+        self.kids.append(node("backBtn", "Button"))
+        report = inspect_unit(self.root, self.unit, True)
+        summary = compact([report])
+        for path, role, confidence, reason in report["nodes"]:
+            for part in (path.removeprefix("/Root/"), role, confidence, reason):
+                self.assertIn(part, summary)
+        self.assertEqual(summary.count("核对点击范围"), 1)
+        for finding in report["changes"] + report["review"]:
+            self.assertIn(finding, summary)

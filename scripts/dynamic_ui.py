@@ -132,9 +132,25 @@ def inspect_unit(project, unit, apply=False):
                 nodes=rows, review=issues, changes=changes)
 
 
+def compact(reports):
+    """Group identical checks without dropping node paths or findings."""
+    lines = []
+    for r in reports:
+        lines.append(f"{r['file']} ← {r['reference'] or '无参照'}")
+        groups = defaultdict(list)
+        for path, role, confidence, reason in r["nodes"]:
+            groups[role, confidence, reason].append(path.removeprefix("/Root/"))
+        for (role, confidence, reason), names in groups.items():
+            lines.append(f"{role}({confidence}) {' '.join(names)} · {reason}")
+        lines.extend("+ " + x for x in r["changes"])
+        lines.extend("! " + x for x in r["review"])
+    return "\n".join(lines) + "\n"
+
+
 def write_report(project, units, out, apply=False):
     reports = [inspect_unit(Path(project), u, apply) for u in units]
     base = Path(out)
+    base.with_suffix(".dynamic.txt").write_text(compact(reports), "utf8")
     base.with_suffix(".dynamic.json").write_text(json.dumps(reports, ensure_ascii=False, indent=2), "utf8")
     lines = ["# UI 动态交付复核", "", "置信度仅针对节点特征。业务行为与运行效果需另行验证。"]
     for r in reports:
